@@ -94,7 +94,9 @@ test('the Cloud scenario carries a large team and every Teams route the page use
   await fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'cloud' }) })
   const teams = (method, path, body) => api.call(method, '/cloud/teams' + path, body)
   const list = await teams('GET', '')
-  assert.deepEqual(list.teams.map(({ id }) => id), ['product', 'design', 'research'])
+  // Its id is a real one, so an address can name it.
+  const small = '5b0c3a52-7f3e-4c0e-9d55-2f6a1c9e8b10'
+  assert.deepEqual(list.teams.map(({ id }) => id), ['product', 'design', 'research', small])
   assert.deepEqual(list.invites.map(({ team_id }) => team_id), ['support'])
   assert.deepEqual(list.joinable.map(({ id }) => id), ['platform'])
 
@@ -108,14 +110,14 @@ test('the Cloud scenario carries a large team and every Teams route the page use
   assert.equal(sent.invites.length, 1)
   assert.deepEqual(sent.skipped.map(({ reason }) => reason).sort(), ['already_member', 'invalid_email'])
 
-  // Renewing sends an invited address again: a new id and code replace the old ones.
+  // Inviting an address again keeps its invitation, so an email already sent still works.
   const before = (await teams('GET', '/product')).invites.filter(({ email }) => email === 'a@example.test')
   const renewed = await teams('POST', '/product/invites', { emails: ['a@example.test'], role: 'member' })
   const now = (await teams('GET', '/product')).invites.filter(({ email }) => email === 'a@example.test')
   assert.equal(now.length, 1)
-  assert.notEqual(now[0].id, before[0].id)
+  assert.equal(now[0].id, before[0].id)
   assert.equal(renewed.invites[0].id, now[0].id)
-  assert.ok(renewed.invites[0].code)
+  assert.equal(renewed.invites[0].code, sent.invites[0].code)
 
   const batch = await teams('PATCH', '/product/members', { account_ids: ['preview-10', 'preview-11'], role: 'viewer' })
   assert.deepEqual(batch.changed, ['preview-10', 'preview-11'])
@@ -130,7 +132,7 @@ test('the Cloud scenario carries a large team and every Teams route the page use
   await teams('POST', '/invites/accept', { invite_id: list.invites[0].id })
   await teams('POST', '/invites/accept', { team_id: 'platform' })
   const after = await teams('GET', '')
-  assert.deepEqual(after.teams.map(({ id }) => id).sort(), ['design', 'platform', 'product', 'research', 'support'])
+  assert.deepEqual(after.teams.map(({ id }) => id).sort(), [small, 'design', 'platform', 'product', 'research', 'support'])
   assert.deepEqual([after.invites.length, after.joinable.length], [0, 0])
 
   await assert.rejects(teams('DELETE', '/design/members/preview-ria'), (error) => error.status === 409 && error.code === 'last_owner')

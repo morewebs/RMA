@@ -5,28 +5,19 @@ import TeamPeople from './TeamPeople.jsx'
 import TeamApps from './TeamApps.jsx'
 import TeamSettings from './TeamSettings.jsx'
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
-import { CaretDown, Check, DownloadSimple, Plus, Ticket, UserPlus, X } from '@phosphor-icons/react'
-import {
-  DEFAULT_SORT, csvFileName, initials, rosterCsv, rosterRows, setupSteps, sortRoster, standing, teamHue, teamsProblem,
-} from './cloud-teams.js'
+import { createPortal } from 'react-dom'
+import { CaretDown, Plus, Ticket } from '@phosphor-icons/react'
+import { changeProblem, joinCode, teamsProblem } from './cloud-teams.js'
 import { useTeamDetail } from './use-team.js'
 import { useCloudSignIn } from './use-cloud-sign-in.js'
 import CloudSignInLink from './CloudSignInLink.jsx'
 import { isMobile } from './platform.js'
 import { followSelection } from './surface-motion.js'
-import { PhoneAction } from './phone/PhoneHeader.jsx'
+import { usePhoneHeader } from './phone/PhoneHeader.jsx'
 import './cloud-teams.css'
 import './panels.css'
 
 export { useTeams } from './use-team.js'
-
-export function Mark({ name, hueKey, small = false }) {
-  return (
-    <span className={small ? 'teams-mark is-small' : 'teams-mark'} style={{ '--tm-hue': teamHue(hueKey) }} aria-hidden="true">
-      {initials(name)}
-    </span>
-  )
-}
 
 const people = (count) => `${count} ${count === 1 ? 'member' : 'members'}`
 
@@ -56,7 +47,7 @@ export function Offers({ invites, joinable, request, onJoined, short = false }) 
   const rows = [
     ...invites.map((row) => ({
       key: 'invite:' + row.id, team: row.team_id, name: row.team_name, count: row.member_count,
-      line: `Invited you as ${row.role === 'admin' ? 'an admin' : `a ${row.role}`}`, body: { invite_id: row.id },
+      line: `${row.invited_by ? `${row.invited_by} invited you` : 'You’re invited'} as ${row.role === 'admin' ? 'an admin' : `a ${row.role}`}`, body: { invite_id: row.id },
     })),
     ...joinable.map((row) => ({
       key: 'domain:' + row.id, team: row.id, name: row.name, count: row.member_count,
@@ -93,20 +84,19 @@ export function Offers({ invites, joinable, request, onJoined, short = false }) 
       <ul>
         {(everyOffer ? rows : rows.slice(0, OFFERS_SHOWN)).map((row) => (
           <li key={row.key}>
-            <Mark name={row.name} hueKey={row.team} small />
             <div className="teams-offer-text">
               <strong className="pv">{row.name}</strong>
               <small>{row.line}{Number.isFinite(row.count) ? `, ${people(row.count)}` : ''}</small>
               {problem?.key === row.key && <small className="is-problem" role="alert">{problem.text}</small>}
             </div>
-            <button type="button" className="teams-btn is-primary" disabled={Boolean(pending)} onClick={() => join(row)}>
+            <button type="button" className="teams-btn" disabled={Boolean(pending)} onClick={() => join(row)}>
               {pending === row.key ? 'Joining...' : 'Join'}
             </button>
           </li>
         ))}
       </ul>
       {rows.length > OFFERS_SHOWN && (
-        <button type="button" className="teams-btn is-quiet teams-offers-more" aria-expanded={everyOffer} onClick={() => setEveryOffer((open) => !open)}>
+        <button type="button" className="teams-text-btn teams-offers-more" aria-expanded={everyOffer} onClick={() => setEveryOffer((open) => !open)}>
           {everyOffer ? 'Show fewer' : `Show ${rows.length - OFFERS_SHOWN} more`}
         </button>
       )}
@@ -115,148 +105,168 @@ export function Offers({ invites, joinable, request, onJoined, short = false }) 
   )
 }
 
-// A new team's two steps: people, and word on how it signs in to Apps. It
-// shows only to the people who can do them, folds away once both are done,
-// and stays hidden on this device once dismissed.
-const STEPS = {
-  invite: { title: 'Invite your team', hint: 'Paste a list of emails, or drop a CSV file from your directory.', action: 'Invite people' },
-  apps: { title: 'Say how the team signs in to Apps', hint: 'A company plan, a gateway, Bedrock or Vertex. People sign in on their own machines.', action: 'Add App' },
-}
-const hiddenKey = (teamId) => 'rma.teams.setup-hidden.' + teamId
-
-function SetupGuide({ teamId, detail, onStep }) {
+// An account from before RMA asked for proof of its email cannot send
+// invitations by email, or be shown the ones waiting for it. A code sent to
+// that address settles it here.
+function VerifyEmail({ email, request, onVerified }) {
   const id = useId()
-  const steps = setupSteps(detail)
-  const done = steps.filter((step) => step.done).length
-  const complete = done === steps.length
-  const [hidden, setHidden] = useState(() => {
+  const [sent, setSent] = useState(false)
+  const [code, setCode] = useState('')
+  const [pending, setPending] = useState(false)
+  const [note, setNote] = useState(null)
+  const field = useRef(null)
+  useEffect(() => { if (sent) field.current?.focus() }, [sent])
+  const perform = async (work) => {
+    if (pending) return
+    setPending(true)
+    setNote(null)
     try {
-      return globalThis.localStorage?.getItem(hiddenKey(teamId)) === '1'
-    } catch {
-      return false
-    }
-  })
-  // A team that was already set up never shows it; one finished here keeps
-  // it a moment, so the last check is seen before it folds away.
-  const [needed] = useState(!complete)
-  const [finished, setFinished] = useState(false)
-  // It arrives with the team, after the rows took the skeleton's place, and
-  // unfolds above them rather than landing on top of where they were.
-  const [arrived, setArrived] = useState(false)
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setArrived(true))
-    return () => cancelAnimationFrame(frame)
-  }, [])
-  useEffect(() => {
-    if (!complete || !needed) return undefined
-    const timer = setTimeout(() => setFinished(true), 1200)
-    return () => clearTimeout(timer)
-  }, [complete, needed])
-  const hide = () => {
-    setHidden(true)
-    try {
-      globalThis.localStorage?.setItem(hiddenKey(teamId), '1')
-    } catch {
-      // Hidden for this visit only.
+      await work()
+    } catch (reason) {
+      setNote({ text: changeProblem(reason), problem: true })
+    } finally {
+      setPending(false)
     }
   }
+  const send = () => perform(async () => {
+    const answer = await request('POST', '/email', {})
+    if (answer?.verified) return onVerified()
+    if (sent) setNote({ text: 'New code sent.' })
+    setSent(true)
+  })
+  const confirm = (event) => {
+    event.preventDefault()
+    if (code.trim()) perform(async () => {
+      await request('POST', '/email/confirm', { code: code.trim() })
+      onVerified()
+    })
+  }
   return (
-    <MotionFold open={arrived && needed && !hidden && !finished}>
-      <section className="teams-setup" aria-labelledby={id}>
-        <div className="teams-setup-head">
-          <h3 id={id}>Set up <span className="pv">{detail.name}</span></h3>
-          <span className="teams-setup-progress" aria-label={`${done} of ${steps.length} steps done`}>
-            <span className="teams-setup-meter" aria-hidden="true">
-              {steps.map((step) => <span key={step.key} data-done={step.done || undefined} />)}
-            </span>
-            {done} of {steps.length} done
-          </span>
-          <button type="button" className="teams-icon-btn" aria-label="Hide setup" title="Hide" onClick={hide}><X size={15} aria-hidden="true" /></button>
-        </div>
-        <ul>
-          {steps.map((step) => (
-            <li key={step.key} data-done={step.done || undefined}>
-              <span className="teams-setup-check" aria-hidden="true"><Check size={11} weight="bold" /></span>
-              <div>
-                <strong>{STEPS[step.key].title}</strong>
-                <small>{step.done ? 'Done' : STEPS[step.key].hint}</small>
-              </div>
-              {!step.done && <button type="button" className="teams-btn" onClick={() => onStep(step.key)}>{STEPS[step.key].action}</button>}
-            </li>
-          ))}
-        </ul>
-      </section>
-    </MotionFold>
+    <section className="teams-verify" aria-label="Verify your email">
+      <p>
+        {sent ? <>Enter the code sent to <span className="pv">{email}</span>.</>
+          : <>Verify <span className="pv">{email}</span> to send invitations by email and see the ones waiting for you.</>}
+      </p>
+      {sent ? (
+        <form className="teams-line" onSubmit={confirm}>
+          <input ref={field} className="teams-field teams-code" value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={6}
+            aria-label="Code from the email" aria-describedby={id} onChange={(event) => setCode(event.target.value)} />
+          <button type="submit" className="teams-btn is-primary" disabled={pending || !code.trim()}>Verify</button>
+          <button type="button" className="teams-text-btn" disabled={pending} onClick={send}>Send a new code</button>
+        </form>
+      ) : (
+        <button type="button" className="teams-btn" disabled={pending} onClick={send}>{pending ? 'Sending...' : 'Verify email'}</button>
+      )}
+      {(sent || note) && <p id={id} className={note?.problem ? 'teams-hint is-problem' : 'teams-hint'} role="status">{note?.text}</p>}
+    </section>
   )
 }
 
-// The roster's own shape while a team loads, so the rows that arrive land
+// One field: a name starts a team, a code or link joins one.
+const START = {
+  create: { label: 'Name your team', action: 'Create team', busy: 'Creating...', hint: 'Next, you invite people by email or with a link.', limit: 80 },
+  join: { label: 'Invitation code or link', action: 'Join team', busy: 'Joining...', hint: 'Paste what you were sent.', limit: 400 },
+}
+
+function StartTeam({ kind, request, onDone, onCancel, asked = false }) {
+  const id = useId()
+  const [value, setValue] = useState('')
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const createId = useRef(null)
+  const field = useRef(null)
+  const words = START[kind]
+  useEffect(() => { if (asked) field.current?.focus() }, [asked, kind])
+  const submit = async (event) => {
+    event.preventDefault()
+    if (!value.trim() || pending) return
+    setError('')
+    setPending(true)
+    try {
+      // The same id on a retry, so a lost answer never makes a second team.
+      if (kind === 'create') createId.current ??= globalThis.crypto?.randomUUID?.()
+      const team = kind === 'create'
+        ? await request('POST', '', { name: value.trim(), request_id: createId.current })
+        : await request('POST', '/invites/accept', { code: joinCode(value) })
+      onDone(team?.id, kind)
+    } catch (reason) {
+      setError(teamsProblem(reason))
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <form className="teams-start" onSubmit={submit}>
+      <label className="teams-label" htmlFor={id}>{words.label}</label>
+      <div className="teams-line">
+        <input ref={field} id={id} className="teams-field" value={value} required disabled={pending} maxLength={words.limit} autoComplete="off"
+          spellCheck={kind === 'create'} aria-describedby={id + '-hint'}
+          onChange={(event) => { createId.current = null; setValue(event.target.value) }} />
+        <button type="submit" className="teams-btn is-primary" disabled={pending}>{pending ? words.busy : words.action}</button>
+        {onCancel && <button type="button" className="teams-text-btn" onClick={onCancel}>Cancel</button>}
+      </div>
+      <p id={id + '-hint'} className={error ? 'teams-hint is-problem' : 'teams-hint'} role={error ? 'alert' : undefined}>{error || words.hint}</p>
+    </form>
+  )
+}
+
+// The page's own shape while a team loads, so the rows that arrive land
 // where the placeholders were.
 function RosterSkeleton() {
   return (
     <div className="teams-skeleton" role="status" aria-label="Loading team">
       <span className="skeleton-shape teams-skeleton-bar" />
-      {Array.from({ length: 8 }, (_, index) => (
-        <span key={index} className="teams-skeleton-row"><i className="skeleton-shape" /><i className="skeleton-shape" /><i className="skeleton-shape" /></span>
+      {Array.from({ length: 3 }, (_, index) => (
+        <span key={index} className="teams-skeleton-row"><i className="skeleton-shape" /><i className="skeleton-shape" /></span>
       ))}
     </div>
   )
 }
 
-function TeamSwitcher({ team, name, teams, onSelect, headingId }) {
+// The team's name is the page's name, and opens the way to every other team.
+// On a phone it stands in the one header.
+const SEARCH_TEAMS = 8
+
+function TeamSwitcher({ team, name, teams, onSelect, onStart, headingId }) {
+  const phone = usePhoneHeader()
   const [open, setOpen] = useState(false)
-  if (teams.length < 2) {
-    return (
-      <div className="teams-switcher is-single">
-        <Mark name={name} hueKey={team.id} />
-        <h2 id={headingId} className="pv">{name}</h2>
-      </div>
-    )
+  const opener = useRef(null)
+  const start = (kind) => {
+    setOpen(false)
+    onStart(kind)
   }
+  const button = (
+    <button ref={opener} type="button" className="teams-switch" aria-haspopup="listbox" aria-expanded={open} data-picker="team"
+      title="Switch team" onClick={() => setOpen((value) => !value)}>
+      <span className="pv">{name}</span><CaretDown size={14} weight="bold" aria-hidden="true" />
+    </button>
+  )
   return (
-    <div className="teams-switcher">
-      <button type="button" className="teams-switcher-btn" aria-haspopup="listbox" aria-expanded={open} data-picker="team"
-        aria-label={`Team: ${name}. Switch team`} onClick={() => setOpen((value) => !value)}>
-        <Mark name={name} hueKey={team.id} />
-        <h2 id={headingId} className="pv">{name}</h2>
-        <CaretDown size={14} weight="bold" aria-hidden="true" />
-      </button>
+    <>
+      {phone?.title ? createPortal(<h1 className="ph-name">{button}</h1>, phone.title)
+        : <h1 id={headingId} className="teams-title">{button}</h1>}
       {open && (
-        <PickerMenu label="Your teams" searchPlaceholder={`Search ${teams.length} teams`} items={teams} selectedId={team.id} portal
-          renderIcon={(item) => <Mark name={item.name} hueKey={item.id} small />}
-          renderTrailing={(item) => Number.isFinite(item.member_count) ? <span className="teams-picker-count">{item.member_count}</span> : null}
+        <PickerMenu label="Teams" searchPlaceholder={`Search ${teams.length} teams`} portal selectedId={team.id} opener={opener.current}
+          items={teams.map((row) => ({ ...row, veiled: true }))} hideSearch={teams.length <= SEARCH_TEAMS}
+          footer={<>
+            <button type="button" onClick={() => start('create')}><Plus size={14} aria-hidden="true" />New team</button>
+            <button type="button" onClick={() => start('join')}><Ticket size={14} aria-hidden="true" />Join with a code</button>
+          </>}
           onClose={() => setOpen(false)} onChoose={(id) => {
             onSelect(id)
             setOpen(false)
           }} />
       )}
-    </div>
+    </>
   )
 }
 
 const TABS = [['people', 'People'], ['apps', 'Apps'], ['settings', 'Settings']]
 
-// Everyone on the team and everyone invited, whatever the filter, in the
-// roster's default order, as a file the browser saves.
-function exportRoster(detail) {
-  const link = document.createElement('a')
-  link.href = `data:text/csv;charset=utf-8,${encodeURIComponent('\ufeff' + rosterCsv(sortRoster(rosterRows(detail), DEFAULT_SORT)))}`
-  link.download = csvFileName(detail.name)
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-}
-
-function Team({ team, teams, onSelect, request, self, reload, harnesses, renderApps }) {
+function Team({ team, fresh, request, self, reload, harnesses, renderApps }) {
   const id = useId()
   const { path, detail, problem, refresh, retry } = useTeamDetail(request, team.id, `${team.role}:${team.member_count ?? ''}`)
   const [tab, setTab] = useState('people')
-  // The tab row carries each tab's main action. Apps opens its form through
-  // a one-shot ask the tab clears; People's invite form is held here so its
-  // button can say whether it is open.
-  const [asked, setAsked] = useState(null)
-  const [inviting, setInviting] = useState(false)
-  const [inviteFocus, setInviteFocus] = useState(0)
   const tabRefs = useRef({})
   const body = useRef(null)
   const held = useRef(0)
@@ -266,23 +276,11 @@ function Team({ team, teams, onSelect, request, self, reload, harnesses, renderA
   if (shown !== path) {
     held.current = body.current?.offsetHeight ?? 0
     setShown(path)
-    setInviting(false)
+    if (fresh) setTab('people')
   }
   if (detail) held.current = 0
-  const myRole = detail?.role ?? team.role
   const name = detail?.name ?? team.name
   const count = detail?.member_count ?? detail?.members?.length ?? team.member_count
-  const manager = myRole === 'owner' || myRole === 'admin'
-  const step = (key) => {
-    if (key === 'invite') {
-      setTab('people')
-      setInviting(true)
-      setInviteFocus((n) => n + 1)
-    } else {
-      setTab('apps')
-      setAsked('apps')
-    }
-  }
   const move = (event, index) => {
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
     const to = event.key === 'Home' ? 0 : event.key === 'End' ? TABS.length - 1 : (index + step + TABS.length) % TABS.length
@@ -292,44 +290,16 @@ function Team({ team, teams, onSelect, request, self, reload, harnesses, renderA
     tabRefs.current[TABS[to][0]]?.focus()
   }
   return (
-    <section className="teams-team" style={{ '--tm-hue': teamHue(team.id) }} aria-labelledby={id + '-name'}>
-      <header className="teams-team-head">
-        <TeamSwitcher team={team} name={name} teams={teams} onSelect={onSelect} headingId={id + '-name'} />
-        <p className="teams-team-meta">
-          {Number.isFinite(count) && <span>{people(count)}</span>}
-          {standing(myRole) && <span className="teams-standing">{standing(myRole)}</span>}
-        </p>
-      </header>
-      <div className="teams-tabbar">
-        <div className="teams-tabs" role="tablist" aria-label={`${name} sections`} onClickCapture={followSelection}>
-          {TABS.map(([key, label], index) => (
-            <button key={key} type="button" role="tab" id={`${id}-tab-${key}`} aria-controls={`${id}-panel`}
-              aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} ref={(node) => { tabRefs.current[key] = node }}
-              onClick={() => setTab(key)} onKeyDown={(event) => move(event, index)}>
-              {label}
-              {key === 'people' && Number.isFinite(count) && <span className="teams-tab-count">{count}</span>}
-            </button>
-          ))}
-        </div>
-        {detail && manager && tab === 'people' && (
-          <div className="teams-tab-actions">
-            <button type="button" className="teams-btn teams-export" aria-label="Export" onClick={() => exportRoster(detail)}
-              title="Download everyone on the team as a CSV file">
-              <DownloadSimple size={15} aria-hidden="true" /><span className="teams-btn-label">Export</span>
-            </button>
-            <button type="button" className="teams-btn is-primary teams-invite-btn" aria-label="Invite people" aria-expanded={inviting}
-              onClick={() => setInviting((open) => !open)}>
-              <UserPlus size={15} aria-hidden="true" /><span className="teams-btn-label">Invite<span className="teams-btn-more"> people</span></span>
-            </button>
-          </div>
-        )}
-        {detail && manager && tab === 'apps' && (
-          <div className="teams-tab-actions">
-            <button type="button" className="teams-btn" onClick={() => setAsked('apps')}>
-              <Plus size={14} weight="bold" aria-hidden="true" />Add App
-            </button>
-          </div>
-        )}
+    <section className="teams-team" aria-label={name}>
+      <div className="teams-tabs" role="tablist" aria-label={`${name} sections`} onClickCapture={followSelection}>
+        {TABS.map(([key, label], index) => (
+          <button key={key} type="button" role="tab" id={`${id}-tab-${key}`} aria-controls={`${id}-panel`}
+            aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} ref={(node) => { tabRefs.current[key] = node }}
+            onClick={() => setTab(key)} onKeyDown={(event) => move(event, index)}>
+            {label}
+            {key === 'people' && count > 1 && <span className="teams-count">{count}</span>}
+          </button>
+        ))}
       </div>
       <div ref={body} className="teams-tabpanel" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${tab}`}
         aria-busy={!detail && !problem} style={!detail && held.current ? { minHeight: held.current } : undefined}>
@@ -340,30 +310,18 @@ function Team({ team, teams, onSelect, request, self, reload, harnesses, renderA
           </div>
         ) : !detail ? (
           <RosterSkeleton />
+        ) : tab === 'people' ? (
+          <TeamPeople key={path} detail={detail} path={path} request={request} self={self} refresh={refresh} reload={reload} fresh={fresh} />
+        ) : tab === 'apps' ? (
+          <TeamApps detail={detail} path={path} request={request} refresh={refresh} reload={reload} harnesses={harnesses} renderApps={renderApps} />
         ) : (
-          <>
-            {manager && <SetupGuide key={team.id} teamId={team.id} detail={detail} onStep={step} />}
-            {tab === 'people' ? (
-              <TeamPeople detail={detail} path={path} request={request} self={self} refresh={refresh} reload={reload}
-                inviting={inviting} onInviting={setInviting} inviteFocus={inviteFocus} />
-            ) : tab === 'apps' ? (
-              <TeamApps detail={detail} path={path} request={request} refresh={refresh} reload={reload} harnesses={harnesses} renderApps={renderApps}
-                askAdd={asked === 'apps'} onAsked={() => setAsked(null)} />
-            ) : (
-              <TeamSettings detail={detail} path={path} request={request} self={self} refresh={refresh} reload={reload} />
-            )}
-          </>
+          <TeamSettings detail={detail} path={path} request={request} self={self} refresh={refresh} reload={reload} />
         )}
       </div>
     </section>
   )
 }
 
-/**
- * Teams, in one place: the teams waiting for you, each team's people, how it
- * signs in to Apps, and its settings. `renderApps` draws this machine's App
- * manager where the host has one; the web door has none.
- */
 // Teams works through the Cloud account, so its signed-out page starts that
 // sign-in on the spot, the way Account's row does, rather than sending the
 // person to Account to press the same button there. `ended` is a computer that
@@ -379,7 +337,7 @@ function TeamsSignIn({ headingId, ended = false }) {
   const alert = signIn.alertFor(body)
   return (
     <section className="teams-blank" aria-labelledby={headingId}>
-      <h2 id={headingId}>{ended ? 'Sign in again to use Teams' : 'Sign in to use Teams'}</h2>
+      <h1 id={headingId}>{ended ? 'Sign in again to use Teams' : 'Sign in to use Teams'}</h1>
       <p>{body}</p>
       {alert && <p className="teams-blank-alert is-problem" role="alert">{alert}</p>}
       {signIn.link && <div className="teams-blank-link"><CloudSignInLink link={signIn.link} inRow /></div>}
@@ -388,7 +346,7 @@ function TeamsSignIn({ headingId, ended = false }) {
           <>
             <button type="button" className="teams-btn is-primary" onClick={signIn.open} disabled={signIn.busy}>Open browser</button>
             <button type="button" className="teams-btn" onClick={signIn.copy} disabled={signIn.busy}>{signIn.copied ? 'Link copied' : 'Copy link'}</button>
-            <button type="button" className="teams-btn is-quiet" onClick={signIn.cancel}>Cancel</button>
+            <button type="button" className="teams-btn" onClick={signIn.cancel}>Cancel</button>
           </>
         ) : (
           <button type="button" className="teams-btn is-primary" onClick={signIn.start} disabled={signIn.busy || !signIn.ready}
@@ -401,103 +359,57 @@ function TeamsSignIn({ headingId, ended = false }) {
   )
 }
 
+/**
+ * Teams, in one place. The team is the page: its name is the heading and the
+ * way to another team, and its people, Apps and settings are under it. Teams
+ * waiting for you come first. `renderApps` draws this machine's App manager
+ * where the host has one; the web door has none.
+ */
 export default function TeamsView({ directory, email, signedIn: inCloud, signInEnded = false, headingId, harnesses = null, renderApps = null }) {
   const id = useId()
   const [form, setForm] = useState(null)
-  const [value, setValue] = useState('')
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState('')
-  const createId = useRef(null)
-  const formField = useRef(null)
-  const { state, teams, invites, joinable, request, reload, selected, selectTeam } = directory
-  useEffect(() => { if (form) formField.current?.focus() }, [form])
-  const show = (next) => {
-    createId.current = null
-    setError('')
-    setValue('')
-    setForm(next)
-  }
-  const joined = (teamId) => {
+  // The team just made here opens on inviting.
+  const [made, setMade] = useState(null)
+  const { state, teams, invites, joinable, unverified, request, reload, selected, selectTeam } = directory
+  const joined = (teamId, kind) => {
+    if (kind === 'create') setMade(teamId)
     if (teamId) selectTeam(teamId)
+    setForm(null)
     reload()
-  }
-  const submit = async (event) => {
-    event.preventDefault()
-    if (!value.trim() || pending) return
-    setError('')
-    setPending(true)
-    try {
-      if (form === 'create') createId.current ??= globalThis.crypto?.randomUUID?.()
-      const team = form === 'create'
-        ? await request('POST', '', { name: value.trim(), request_id: createId.current })
-        : await request('POST', '/invites/accept', { code: value.trim() })
-      show(null)
-      joined(team?.id)
-    } catch (reason) {
-      setError(teamsProblem(reason))
-      if (form === 'join') reload()
-    } finally {
-      setPending(false)
-    }
   }
   const signedIn = inCloud && !signInEnded
   const ready = signedIn && state && !state.error
-  const creating = form === 'create'
-  const toggle = (next) => show(form === next ? null : next)
-  const waiting = invites.length + joinable.length > 0
+  const waiting = ready && invites.length + joinable.length > 0
   const shortWindow = useShortWindow()
+  const heading = headingId ?? id + '-heading'
 
+  if (!signedIn) {
+    return (
+      <div className="panel teams-panel"><div className="teams-content">
+        <TeamsSignIn headingId={heading} ended={signInEnded} />
+      </div></div>
+    )
+  }
   return (
     <div className="panel teams-panel">
       <div className="teams-content">
-        {signedIn && <>
-          <PhoneAction icon={Ticket} label="Join with code" aria-expanded={form === 'join'} disabled={pending || !ready} onClick={() => toggle('join')} />
-          <PhoneAction icon={Plus} label="New team" aria-expanded={creating} disabled={pending || !ready} onClick={() => toggle('create')} />
-        </>}
-        <header className="teams-head" data-page-head="">
-          <div>
-            <h1 id={headingId}>Teams</h1>
-            <p>Who is on your teams, how they sign in to Apps, and who can join.</p>
-          </div>
-          {signedIn && (
-            <div className="teams-head-actions">
-              <button type="button" className="teams-btn" aria-expanded={form === 'join'} disabled={pending || !ready} onClick={() => toggle('join')}>
-                <Ticket size={15} aria-hidden="true" />Join with code
-              </button>
-              <button type="button" className="teams-btn is-primary" aria-expanded={creating} disabled={pending || !ready} onClick={() => toggle('create')}>
-                <Plus size={15} weight="bold" aria-hidden="true" />New team
-              </button>
-            </div>
-          )}
-        </header>
+        {ready && selected
+          ? <TeamSwitcher team={selected} name={selected.name} teams={teams} onSelect={selectTeam} onStart={setForm} headingId={heading} />
+          : <h1 id={heading} className="teams-title" data-page-head="">Teams</h1>}
 
-        {ready && (
-          <MotionFold open={!!form}>
-            <form className="teams-start" onSubmit={submit}>
-              <label htmlFor={id + '-field'}>{creating ? 'Team name' : 'Invite code'}</label>
-              <div className="teams-start-row">
-                <input ref={formField} id={id + '-field'} className="teams-field" value={value} required disabled={pending} maxLength={80} autoComplete="off" spellCheck={creating}
-                  placeholder={creating ? 'Design, Platform, Weekend project...' : 'Paste the code you were sent'}
-                  aria-describedby={id + '-hint'} onChange={(event) => { createId.current = null; setValue(event.target.value) }} />
-                <button type="submit" className="teams-btn is-primary" disabled={pending}>{pending ? (creating ? 'Creating...' : 'Joining...') : creating ? 'Create team' : 'Join team'}</button>
-                <button type="button" className="teams-btn is-quiet" onClick={() => show(null)}>Cancel</button>
-              </div>
-              <p id={id + '-hint'} className={error ? 'teams-start-hint is-problem' : 'teams-start-hint'} role={error ? 'alert' : undefined}>
-                {error || (creating ? 'You’ll own it, and can invite people right away.' : 'A code works once, with the email it was sent to.')}
-              </p>
-            </form>
+        {ready && selected && (
+          <MotionFold open={Boolean(form)}>
+            {form && <StartTeam key={form} kind={form} request={request} onDone={joined} onCancel={() => setForm(null)} asked />}
           </MotionFold>
         )}
+        <MotionFold open={Boolean(ready && unverified)}>
+          {ready && unverified && <VerifyEmail email={directory.email ?? email} request={request} onVerified={reload} />}
+        </MotionFold>
+        <MotionFold open={Boolean(waiting)}>
+          {waiting && <Offers invites={invites} joinable={joinable} request={request} onJoined={joined} short={shortWindow && Boolean(selected)} />}
+        </MotionFold>
 
-        {ready && (
-          <MotionFold open={waiting}>
-            <Offers invites={invites} joinable={joinable} request={request} onJoined={joined} short={shortWindow} />
-          </MotionFold>
-        )}
-
-        {!signedIn ? (
-          <TeamsSignIn headingId={id + '-blank'} ended={signInEnded} />
-        ) : !state ? (
+        {!state ? (
           <LoadingIndicator skeleton label="Loading your teams" />
         ) : state.error ? (
           <div className="teams-problem" role="status">
@@ -505,14 +417,14 @@ export default function TeamsView({ directory, email, signedIn: inCloud, signInE
             <button type="button" className="teams-btn" onClick={reload}>Retry</button>
           </div>
         ) : !selected ? (
-          !waiting && (
-            <section className="teams-blank" aria-labelledby={id + '-blank'}>
-              <h2 id={id + '-blank'}>You’re not on a team yet</h2>
-              <p>Start one with New team and invite the people you work with. Invitations sent to your email show up here.</p>
-            </section>
-          )
+          <div className="teams-first">
+            <StartTeam key={form ?? 'create'} kind={form ?? 'create'} request={request} onDone={joined} asked={Boolean(form)} />
+            <button type="button" className="teams-text-btn" onClick={() => setForm(form === 'join' ? 'create' : 'join')}>
+              {form === 'join' ? 'Start a team instead' : 'Join with a code'}
+            </button>
+          </div>
         ) : (
-          <Team team={selected} teams={teams} onSelect={selectTeam} request={request} self={email} reload={reload}
+          <Team team={selected} fresh={made === selected.id} request={request} self={email} reload={reload}
             harnesses={harnesses} renderApps={renderApps} />
         )}
       </div>

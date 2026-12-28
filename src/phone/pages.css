@@ -67,7 +67,7 @@
 .is-mobile > .app-sheet .skills-plugins-head nav button > svg { display: none; }
 
 /* A count is a number beside its name. */
-.is-mobile > .app-sheet :is(.bs-count, .am-tab-count, .op-tab-count, .teams-count, .teams-tab-count, .am-review-filters button span, .teams-filters button span) {
+.is-mobile > .app-sheet :is(.bs-count, .am-tab-count, .op-tab-count, .teams-count, .am-review-filters button span, .teams-filters button span) {
   min-width: 0;
   height: auto;
   padding: 0;
@@ -142,7 +142,6 @@
 
 .is-mobile > .app-sheet :is(.bs-card, .bs-list, .bs-empty-box, .bs-standalone-canvas, .op-empty-box, .op-row-detail,
   .machines-roster, .am-overview, .am-empty, .am-rule-detail, .bd-col, .bd-card, .bd-editor, .bd-empty-results,
-  .teams-offers, .teams-guide, .teams-blank, .teams-start, .teams-invite, .teams-setup, .teams-guide-editor,
   .pg-installed-list, .pg-installed-detail, .pg-installed-empty, .pg-builtin-row, .pg-mkt-list) {
   padding: 0;
   border: 0;
@@ -164,7 +163,7 @@
 }
 
 /* Labels are words. */
-.is-mobile > .app-sheet :is(.bs-badge, .op-chip, .pg-chip, .pg-badge-harness, .pg-badge-marketplace, .teams-pill, .teams-pill.is-you, .teams-standing, .machines-self-label) {
+.is-mobile > .app-sheet :is(.bs-badge, .op-chip, .pg-chip, .pg-badge-harness, .pg-badge-marketplace, .machines-self-label) {
   padding: 0;
   border: 0;
   background: none;
@@ -175,7 +174,7 @@
 
 /* Rows part by space, not by rules. */
 .is-mobile > .app-sheet :is(.bs-row, .op-list-item + .op-list-item, .machines-list > li + li, .am-rule, .am-rule:last-child, .am-run-row,
-  .teams-offers li + li, .pg-installed-item + .pg-installed-item, .pg-mkt-list li + li, .teams-setup li + li) { border: 0; }
+  .pg-installed-item + .pg-installed-item, .pg-mkt-list li + li) { border: 0; }
 
 /* ---- buttons ---- */
 
@@ -336,22 +335,14 @@
 
 /* ---- Teams ---- */
 
-.is-mobile > .app-sheet .teams-offers { padding-bottom: 12px; }
-.is-mobile > .app-sheet .teams-tabbar { border: 0; }
 .is-mobile > .app-sheet .teams-filters { padding-right: 28px; }
-.is-mobile > .app-sheet .teams-colhead { padding-inline: 0; border: 0; }
-.is-mobile > .app-sheet .teams-domain-row { min-width: 0; border-radius: 12px; background: var(--surface-field); }
-.is-mobile > .app-sheet .teams-domain-row .teams-field { flex: 1; width: 0; min-width: 0; padding-left: 4px; background: none; }
-.is-mobile > .app-sheet .teams-domain-at { padding: 0 0 0 14px; border: 0; background: none; font-size: 16px; }
-.is-mobile > .app-sheet .teams-switcher-btn { padding-left: 0; }
-.is-mobile > .app-sheet .teams-guide { padding: 12px 0; }
-.is-mobile > .app-sheet .teams-guide-method { color: var(--text-2); }
-.is-mobile > .app-sheet .teams-guide-mark { border: 0; background: none; }
-.is-mobile > .app-sheet .teams-guide-foot { padding-top: 0; border: 0; }
-.is-mobile > .app-sheet .teams-row { border: 0; }
-.is-mobile > .app-sheet .teams-setting { border: 0; }
+.is-mobile > .app-sheet .teams-team > .teams-tabs { margin-top: 12px; }
+.is-mobile > .app-sheet .teams-line textarea.teams-field { height: auto; min-height: 48px; padding-block: 13px; }
+.is-mobile > .app-sheet .teams-domain-row .teams-field { padding-left: 34px; }
+.is-mobile > .app-sheet .teams-row .teams-btn { height: 36px; }
 .is-mobile > .app-sheet .teams-blank { padding: 8px 0; }
-.is-mobile > .app-sheet .teams-blank p { font-size: 15px; line-height: 21px; }
+.ph .teams-switch { min-height: 44px; margin: 0 0 0 -8px; }
+.ph .teams-switch > .pv { overflow: hidden; text-overflow: ellipsis; }
 
 /* ---- Skills and Plugins ---- */
 

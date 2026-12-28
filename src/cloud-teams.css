@@ -1,20 +1,16 @@
 /* Teams draws inside two hosts: the console pane and the web door. Both
    read the same local properties; each host only changes their values.
-   One scale throughout: radii 6, 8, 12, pills and circles; type 11 to 15,
-   22 for a team and 32 for the page. */
+   Everything sits on the page. Only fields and buttons have an edge or a
+   fill, and rows and choices while they are pointed at or chosen. */
 .panel.teams-panel {
   --tm-canvas: var(--surface-canvas);
-  --tm-surface: var(--surface-rail);
-  --tm-surface-soft: var(--surface-field);
   --tm-control: var(--surface-control);
   --tm-well: var(--surface-well);
-  --tm-line: var(--line);
   --tm-line-strong: var(--line-control);
   --tm-text: var(--text-1);
   --tm-muted: var(--text-2);
   --tm-subtle: var(--text-3);
   --tm-focus: var(--focus-ring);
-  --tm-radius: var(--radius-panel);
   --tm-field-radius: var(--radius-control);
   --tm-btn-radius: var(--radius-control);
   --tm-title: 600 var(--type-title) var(--font-sans);
@@ -27,43 +23,41 @@
   overflow: auto;
   container: teams / inline-size;
 }
-/* The team's own colour comes from its id. Declared where the hue is set,
-   so each team resolves its own rather than inheriting the page default. */
-.panel.teams-panel, .teams-team {
-  --tm-accent: oklch(0.8 0.11 var(--tm-hue, 214));
-  --tm-tint: oklch(0.42 0.08 var(--tm-hue, 214) / 0.32);
-}
 
 .teams-content {
   width: 100%;
-  max-width: 980px;
+  max-width: 860px;
   margin-inline: auto;
   padding: 28px clamp(16px, 5cqi, 48px) 48px;
   color: var(--tm-text);
 }
-.teams-content :is(h1, h2, h3, h4, p) { margin: 0; overflow-wrap: anywhere; }
+.teams-content :is(h1, h3, h4, p) { margin: 0; overflow-wrap: anywhere; }
 .teams-content :is(button, input, textarea, a):focus-visible { outline: 2px solid var(--tm-focus); outline-offset: 2px; }
-.teams-visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
+.teams-content .is-problem { color: var(--tm-warn, var(--attention)); }
+/* Folded content keeps its margins inside the fold, which animates height. */
+.teams-content .motion-fold > div { display: flow-root; }
 
-/* Page head */
-.teams-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 14px 24px;
-  margin-bottom: 20px;
+/* The team's name: the page's heading, and the way to another team. */
+.teams-title { font: var(--tm-title); letter-spacing: -0.02em; }
+.teams-switch {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 8px;
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--tm-btn-radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--motion-feedback) ease;
 }
-.teams-panel .teams-head h1 { font: var(--tm-title); letter-spacing: -0.02em; }
-.teams-head p { max-width: 60ch; margin-top: 6px; color: var(--tm-muted); font-size: 14px; line-height: 1.55; }
-.teams-head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.teams-switch > svg { flex: none; color: var(--tm-subtle); }
+.teams-switch:hover, .teams-switch[aria-expanded='true'] { background: var(--tm-control); }
 
 /* Controls */
 .teams-btn {
@@ -90,9 +84,6 @@
 .teams-btn[aria-expanded='true']:not(.is-primary) { background: rgb(255 255 255 / 11%); border-color: rgb(255 255 255 / 30%); }
 .teams-btn.is-primary { border-color: var(--tm-text); background: var(--tm-text); color: var(--tm-on-ink, var(--surface-canvas)); }
 .teams-btn.is-primary:hover:not(:disabled) { border-color: var(--tm-strong, var(--text-strong)); background: var(--tm-strong, var(--text-strong)); }
-.teams-btn.is-primary[aria-expanded='true'] { box-shadow: 0 0 0 3px rgb(255 255 255 / 16%); }
-.teams-btn.is-quiet { border-color: transparent; background: transparent; color: var(--tm-muted); }
-.teams-btn.is-quiet:hover:not(:disabled) { border-color: transparent; background: var(--tm-control); color: var(--tm-text); }
 .teams-btn.is-danger {
   border-color: color-mix(in srgb, var(--red) 42%, transparent);
   background: color-mix(in srgb, var(--red) 16%, transparent);
@@ -140,66 +131,53 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 }
 .teams-field:disabled { opacity: 0.6; }
 .teams-field[aria-invalid='true'] { border-color: rgb(255 140 80 / 60%); }
-.teams-label { display: block; margin-bottom: 6px; color: var(--tm-muted); font: 500 12px/1.4 var(--font-sans); }
-
-.teams-check {
+/* A small action said in words, in line with the text beside it. */
+.teams-text-btn {
   flex: none;
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--tm-accent);
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--tm-text);
+  font: 500 13px/1.4 var(--font-sans);
+  text-decoration: underline;
+  text-decoration-color: var(--tm-line-strong);
+  text-underline-offset: 3px;
   cursor: pointer;
 }
+.teams-text-btn:hover:not(:disabled) { text-decoration-color: currentColor; }
+.teams-text-btn:disabled { opacity: 0.55; cursor: default; }
+.teams-label { display: block; margin-bottom: 6px; color: var(--tm-text); font: 500 13px/1.4 var(--font-sans); }
+.teams-count { margin-left: 6px; color: var(--tm-subtle); font-weight: 400; font-variant-numeric: tabular-nums; }
+.teams-check { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--tm-text); cursor: pointer; }
 .teams-check:disabled { opacity: 0.25; cursor: default; }
 
-.teams-count {
-  display: inline-block;
-  min-width: 20px;
-  margin-left: 8px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--tm-control);
-  color: var(--tm-muted);
-  font: 500 12px/1.3 var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  vertical-align: 1px;
-}
+/* A field and its button on one line, and the line under it that says what
+   happened. That line keeps its place while it is empty. */
+.teams-line { display: flex; align-items: flex-start; gap: 8px; }
+.teams-line .teams-field { flex: 1; }
+.teams-line .teams-btn { flex: none; min-height: 40px; }
+.teams-line .teams-text-btn { min-height: 40px; margin-left: 6px; }
+.teams-line textarea.teams-field { max-height: 220px; padding-block: 9px; line-height: 20px; resize: none; overflow-y: auto; }
+.teams-line textarea[data-dropping] { border-style: dashed; border-color: var(--tm-focus); }
+.teams-line .teams-code { flex: 0 1 140px; font-variant-numeric: tabular-nums; letter-spacing: 0.12em; }
+.teams-hint { min-height: 26px; padding-top: 2px; color: var(--tm-subtle); font-size: 13px; line-height: 24px; }
+.teams-hint .teams-text-btn { margin-left: 0.4em; padding: 0; line-height: inherit; }
 
-/* Folded content keeps its margins inside the fold, which animates height. */
-.teams-content .motion-fold > div { display: flow-root; }
+.teams-start { max-width: 560px; padding-top: 20px; }
+.teams-first { display: grid; justify-items: start; }
+.teams-first .teams-start { width: 100%; }
+.teams-verify { padding-top: 16px; }
+.teams-verify > p:first-child { margin-bottom: 8px; color: var(--tm-muted); font-size: 14px; line-height: 1.5; }
 
-/* Start or join a team */
-.teams-start {
-  margin-bottom: 20px;
-  padding: 16px 20px 12px;
-  border: 1px solid var(--tm-line-strong);
-  border-radius: var(--tm-radius);
-  background: var(--tm-surface);
-}
-.teams-start > label { display: block; margin-bottom: 8px; font: 600 13px/1.4 var(--font-sans); }
-.teams-start-row { display: flex; gap: 8px; }
-.teams-start-row .teams-btn { min-height: 40px; }
-.teams-start-hint { min-height: 18px; margin-top: 8px !important; color: var(--tm-subtle); font-size: 12px; line-height: 1.45; }
-.teams-start-hint.is-problem, .is-problem { color: var(--tm-warn, var(--attention)); }
-
-/* Teams waiting for you */
-.teams-offers {
-  margin-bottom: 20px;
-  padding: 12px 16px 4px;
-  border: 1px solid var(--tm-line-strong);
-  border-radius: var(--tm-radius);
-  background: linear-gradient(var(--tm-surface-soft), var(--tm-surface-soft)), var(--tm-surface);
-}
-.teams-offers h2 { display: flex; align-items: center; font: 600 13px/1.4 var(--font-sans); }
-.teams-offers ul { margin: 4px 0 0; padding: 0; list-style: none; }
-/* Short window: the heading is the fold's one line, the whole width pressable. */
-.teams-offers[data-short] { padding-top: 4px; }
+/* Teams waiting for you: a name, who asked, and Join. */
+.teams-offers { padding-top: 20px; }
+.teams-offers h2 { display: flex; align-items: center; margin: 0; font: 500 13px/1.4 var(--font-sans); }
+.teams-offers ul { margin: 0; padding: 0; list-style: none; }
 .teams-offers-toggle {
   display: flex;
   flex: 1;
   align-items: center;
-  min-height: 36px;
+  min-height: 32px;
   padding: 0;
   border: 0;
   background: none;
@@ -208,130 +186,38 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   text-align: start;
   cursor: pointer;
 }
-.teams-offers-caret { margin-left: auto; color: var(--tm-muted); transition: transform 180ms var(--motion-land); }
+.teams-offers-caret { margin-left: 6px; color: var(--tm-subtle); transition: transform 180ms var(--motion-land); }
 .teams-offers-toggle[aria-expanded="true"] .teams-offers-caret { transform: rotate(180deg); }
-.teams-offers li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
-  padding: 6px 0;
-}
-.teams-offers li + li { border-top: 1px solid var(--tm-line); }
-.teams-offers .teams-mark.is-small { width: 32px; height: 32px; border-radius: var(--radius-control); font-size: 11px; }
-.teams-offer-text { display: grid; min-width: 0; gap: 2px; }
-.teams-offer-text strong { font: 600 14px/1.35 var(--font-sans); overflow-wrap: anywhere; }
-.teams-offer-text small { color: var(--tm-muted); font-size: 12px; line-height: 1.4; }
+.teams-offers li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; }
+.teams-offer-text { display: flex; flex-wrap: wrap; min-width: 0; align-items: baseline; gap: 0 10px; }
+.teams-offer-text strong { font: 500 14px/1.45 var(--font-sans); overflow-wrap: anywhere; }
+.teams-offer-text small { color: var(--tm-muted); font-size: 13px; line-height: 1.45; }
 .teams-offers li .teams-btn { min-height: 32px; }
-.teams-offers-more { margin: 0 0 8px -8px; min-height: 32px; padding: 0 8px; }
 
-/* Empty, signed out, and unreachable */
+/* Signed out, and unreachable */
 .teams-blank { display: flex; flex-direction: column; align-items: flex-start; }
-.teams-blank h2 { font: 600 15px/1.4 var(--font-sans); }
-.teams-blank > p { max-width: 60ch; margin-top: 6px; color: var(--tm-muted); font-size: 13px; line-height: 1.6; }
+.teams-blank h1 { font: var(--tm-title); letter-spacing: -0.02em; }
+.teams-blank > p { max-width: 60ch; margin-top: 8px; color: var(--tm-muted); font-size: 14px; line-height: 1.6; }
 .teams-blank-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.teams-blank-alert { max-width: 60ch; margin-top: 8px; font-size: 13px; line-height: 1.5; }
 .teams-blank-link { width: min(100%, 52ch); margin-top: 16px; text-align: start; }
 .teams-problem {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
+  padding-top: 16px;
   color: var(--tm-warn, var(--attention));
   font-size: 13px;
   line-height: 1.55;
 }
-.teams-empty {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  margin-top: 16px !important;
-  color: var(--tm-muted);
-  font-size: 13px;
-  line-height: 1.6;
-}
+.teams-empty { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 16px; color: var(--tm-muted); font-size: 13px; line-height: 1.6; }
 
-/* A team's mark keeps the team's own colour wherever it appears. */
-.teams-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-panel);
-  background: oklch(0.36 0.07 var(--tm-hue));
-  box-shadow: inset 0 0 0 1px oklch(0.62 0.09 var(--tm-hue) / 0.4);
-  color: oklch(0.92 0.06 var(--tm-hue));
-  font: 600 15px/1 var(--font-sans);
-  letter-spacing: 0.02em;
-}
-.teams-mark.is-small { width: 24px; height: 24px; border-radius: var(--radius-compact); font-size: 11px; letter-spacing: 0; }
-.teams-picker-count { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
-
-/* The team: its name, then one row of sections in the team's colour. */
-.teams-team-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 20px;
-}
-.teams-switcher { display: flex; min-width: 0; align-items: center; gap: 12px; }
-.teams-switcher h2 { min-width: 0; font: 600 24px/1.25 var(--font-sans); letter-spacing: -0.025em; overflow-wrap: anywhere; text-align: left; }
-.teams-switcher-btn {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 12px;
-  margin: -6px -10px -6px -6px;
-  padding: 6px 10px 6px 6px;
-  border: 0;
-  border-radius: var(--radius-panel);
-  background: none;
-  color: inherit;
-  cursor: pointer;
-  transition: background-color var(--motion-feedback) ease;
-}
-.teams-switcher-btn:hover, .teams-switcher-btn[aria-expanded='true'] { background: var(--tm-control); }
-.teams-switcher-btn > svg { flex: none; color: var(--tm-subtle); }
-.teams-team-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--tm-muted); font-size: 13px; }
-.teams-standing {
-  padding: 4px 10px;
-  border: 1px solid var(--tm-line-strong);
-  border-radius: 999px;
-  color: var(--tm-muted);
-  font-size: 12px;
-  line-height: 1.3;
-  white-space: nowrap;
-}
-
-/* The tab row also carries the open tab's main action, at its right. */
-.teams-tabbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 14px;
-  border-bottom: 1px solid var(--tm-line);
-}
-.teams-tabs {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.teams-tab-actions { display: flex; flex: none; gap: 8px; padding-bottom: 4px; }
-.teams-tab-actions .teams-btn { min-height: 32px; padding: 0 12px; }
+/* The team's sections */
+.teams-tabs { display: flex; gap: 20px; margin-top: 14px; overflow-x: auto; scrollbar-width: none; }
 .teams-tabs > button {
-  display: inline-flex;
   flex: none;
-  align-items: center;
-  gap: 8px;
   min-height: 40px;
-  padding: 0 12px;
+  padding: 0;
   border: 0;
   background: none;
   color: var(--tm-muted);
@@ -339,91 +225,30 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   cursor: pointer;
   transition: color var(--motion-feedback) ease;
 }
-.teams-tabs > button:hover { color: var(--tm-text); }
-.teams-tabs > button[aria-selected='true'] { color: var(--tm-text); }
+.teams-tabs > button:is(:hover, [aria-selected='true']) { color: var(--tm-text); }
 .teams-tabs > button[aria-selected='true']::before {
   content: '';
   position: absolute;
   pointer-events: none;
-  inset: auto 8px 0;
+  inset: auto 0 3px;
   height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--tm-accent);
+  background: currentColor;
 }
 .teams-tabs > button:focus-visible { outline-offset: -2px; }
-.teams-tab-count {
-  min-width: 22px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--tm-control);
-  color: var(--tm-muted);
-  font: 500 12px/1.3 var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-.teams-tabs > button[aria-selected='true'] .teams-tab-count { background: var(--tm-tint); color: var(--tm-text); }
-.teams-tabpanel { min-height: 220px; padding-top: 12px; }
+.teams-tabpanel { min-height: 220px; padding-top: 16px; }
 
-/* Setup, for a new team: a short list that folds away once it is done. */
-.teams-setup {
-  margin-bottom: 16px;
-  padding: 12px 8px 8px 16px;
-  border: 1px solid oklch(0.7 0.1 var(--tm-hue) / 0.35);
-  border-radius: var(--tm-radius);
-  background: linear-gradient(oklch(0.42 0.08 var(--tm-hue) / 0.12), oklch(0.42 0.08 var(--tm-hue) / 0.12)), var(--tm-surface);
-}
-.teams-setup-head { display: flex; align-items: center; gap: 12px; }
-.teams-setup-head h3 { flex: 1; min-width: 0; font: 600 14px/1.4 var(--font-sans); }
-.teams-setup-progress { display: inline-flex; align-items: center; gap: 8px; color: var(--tm-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.teams-setup-meter { display: inline-flex; gap: 3px; }
-.teams-setup-meter > span { width: 18px; height: 4px; border-radius: 999px; background: var(--tm-line-strong); transition: background-color 180ms var(--motion-land); }
-.teams-setup-meter > span[data-done] { background: var(--tm-accent); }
-.teams-setup ul { margin: 4px 0 0; padding: 0; list-style: none; }
-.teams-setup li {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  padding: 4px 8px 4px 0;
-}
-.teams-setup li + li { border-top: 1px solid var(--tm-line); }
-.teams-setup-check {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border: 1.5px solid var(--tm-line-strong);
-  border-radius: 50%;
-  color: transparent;
-  transition: background-color 180ms var(--motion-land), border-color 180ms var(--motion-land), color 180ms var(--motion-land);
-}
-.teams-setup-check svg { transform: scale(0.6); transition: transform 180ms var(--motion-land); }
-.teams-setup li[data-done] .teams-setup-check { border-color: var(--tm-accent); background: var(--tm-accent); color: var(--tm-on-ink, var(--surface-canvas)); }
-.teams-setup li[data-done] .teams-setup-check svg { transform: none; }
-.teams-setup li > div { display: grid; min-width: 0; gap: 1px; }
-.teams-setup strong { font: 500 13px/1.4 var(--font-sans); }
-.teams-setup li[data-done] strong { color: var(--tm-muted); }
-.teams-setup small { color: var(--tm-subtle); font-size: 12px; line-height: 1.4; }
-.teams-setup li .teams-btn { min-height: 32px; }
-
-/* Loading: the roster's own shape. */
-.teams-skeleton { position: relative; display: grid; gap: 0; overflow: clip; }
-.teams-skeleton-bar { width: min(280px, 100%); height: 36px; margin: 8px 0 40px; --skeleton-radius: var(--tm-field-radius); }
-.teams-skeleton-row {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 220px) 1fr;
-  align-items: center;
-  gap: 12px;
-  height: 48px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--tm-line);
-}
-.teams-skeleton-row > i { height: 10px; --skeleton-radius: 5px; }
-.teams-skeleton-row > i:first-child { width: 28px; height: 28px; --skeleton-radius: 14px; }
-.teams-skeleton-row > i:last-child { width: 72px; justify-self: end; }
+/* Loading: a field, then rows. */
+.teams-skeleton { position: relative; overflow: clip; }
+.teams-skeleton-bar { display: block; height: 40px; margin: 24px 0 72px; --skeleton-radius: var(--tm-field-radius); }
+.teams-skeleton-row { display: flex; align-items: center; justify-content: space-between; height: 44px; }
+.teams-skeleton-row > i { width: min(220px, 50%); height: 10px; --skeleton-radius: 5px; }
+.teams-skeleton-row > i:last-child { width: 72px; }
 
 /* People */
+.teams-link { padding-bottom: 12px; color: var(--tm-subtle); font-size: 13px; line-height: 1.5; }
+.teams-link p { display: flex; align-items: center; gap: 0 10px; min-height: 32px; }
+.teams-link .teams-icon-btn { margin-left: -6px; }
+.teams-invite + .teams-link { margin-top: 2px; }
 .teams-search {
   display: flex;
   flex: 1;
@@ -451,138 +276,52 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 }
 .teams-search input::placeholder { color: var(--tm-subtle); opacity: 0.8; }
 .teams-content .teams-search input:focus-visible { outline: none; }
-.teams-kbd {
-  display: grid;
-  flex: none;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
-  border: 1px solid var(--tm-line-strong);
-  border-radius: var(--radius-compact);
-  color: var(--tm-subtle);
-  font: 500 12px/1 var(--font-sans);
-}
-.teams-search:focus-within .teams-kbd { display: none; }
-
-.teams-invite {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin: 4px 0 8px;
-  padding: 16px 16px 16px 20px;
-  border: 1px solid var(--tm-line-strong);
-  border-radius: var(--tm-radius);
-  background: var(--tm-surface);
-}
-.teams-invite-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -4px 0 -6px; }
-.teams-invite h3 { font: 600 14px/1.4 var(--font-sans); }
-.teams-invite > p { max-width: 70ch; color: var(--tm-muted); font-size: 13px; line-height: 1.55; }
-.teams-emails { min-height: 96px; font-family: var(--font-mono); font-size: 13px; }
-.teams-emails[data-dropping] { border-style: dashed; border-color: var(--tm-accent); background: var(--tm-tint); }
-.teams-invite-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
-.teams-invite-row .teams-seg { flex: 0 1 300px; }
-.teams-invite-row .teams-btn { min-height: 40px; }
-.teams-invite-row .teams-btn.is-quiet { margin-left: auto; }
-.teams-invite-count { flex: 1; min-width: 120px; padding-bottom: 11px; color: var(--tm-subtle); font-size: 12px; }
-.teams-invite-count.is-problem { color: var(--tm-warn, var(--attention)); }
-.teams-invite .teams-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-
-.teams-seg { min-width: 0; margin: 0; padding: 0; border: 0; }
-.teams-seg legend { margin-bottom: 6px; padding: 0; color: var(--tm-muted); font: 500 12px/1.4 var(--font-sans); }
-.teams-seg > div {
-  display: flex;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--tm-line);
-  border-radius: var(--tm-field-radius);
-  background: var(--tm-well);
-}
-.teams-seg label { position: relative; flex: 1; min-width: 0; }
-.teams-seg input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-.teams-seg span {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: var(--radius-compact);
-  color: var(--tm-muted);
-  font: 500 12px/1 var(--font-sans);
-  transition: background-color var(--motion-feedback) ease, color var(--motion-feedback) ease;
-}
-.teams-seg label:hover span { color: var(--tm-text); }
-.teams-seg input:checked + span { background: rgb(255 255 255 / 12%); color: var(--tm-text); box-shadow: 0 1px 2px rgb(0 0 0 / 30%); }
-.teams-seg input:focus-visible + span { outline: 2px solid var(--tm-focus); outline-offset: 1px; }
-
-/* The pinned controls: they stay in reach at row 300. The filters, or the
-   bulk actions while people are selected, share one slot of one height, so
-   choosing someone never moves the list. */
-.teams-pinned {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--tm-canvas);
-  backdrop-filter: blur(14px);
-}
-.teams-filterbar { display: flex; align-items: center; gap: 12px; min-height: 52px; }
-.teams-filterbar > .teams-search { flex: 0 1 240px; }
-.teams-filters, .teams-bulk { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px; }
-/* Chips past the edge fade out, so a narrow pane still shows there are more. */
-.teams-filters {
-  margin-left: -4px;
-  padding-inline: 4px 28px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  mask-image: linear-gradient(to left, transparent, #000 28px);
-}
-.teams-filters button {
+.teams-filterbar { display: flex; align-items: center; gap: 8px; min-height: 52px; }
+.teams-filterbar > .teams-search { flex: 0 1 190px; }
+.teams-filters, .teams-bulk { display: flex; flex: 1; min-width: 0; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+/* Filters past the edge fade out, so a narrow pane still shows there are more. */
+.teams-filters { padding-right: 28px; mask-image: linear-gradient(to left, transparent, #000 28px); }
+/* A choice in a row of them: words, filled only when pointed at or chosen. */
+:is(.teams-filters button, .teams-app-pick-row button) {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 7px;
   min-height: 32px;
   padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  border: 0;
+  border-radius: var(--tm-btn-radius);
   background: none;
   color: var(--tm-muted);
   font: 500 13px/1 var(--font-sans);
   cursor: pointer;
-  transition: background-color var(--motion-feedback) ease, color var(--motion-feedback) ease, border-color var(--motion-feedback) ease;
+  transition: background-color var(--motion-feedback) ease, color var(--motion-feedback) ease;
 }
-.teams-filters button span { color: var(--tm-subtle); font-variant-numeric: tabular-nums; }
-.teams-filters button:hover { background: var(--tm-control); color: var(--tm-text); }
-.teams-filters button[aria-pressed='true'] { border-color: oklch(0.7 0.1 var(--tm-hue) / 0.45); background: var(--tm-tint); color: var(--tm-text); }
-.teams-filters button[aria-pressed='true'] span { color: var(--tm-accent); }
-/* The bulk bar keeps the filters' one line, so choosing people or answering
-   a question never moves the rows; on a narrow pane it scrolls like the chips. */
-.teams-bulk { overflow-x: auto; scrollbar-width: none; }
-.teams-bulk > :not(.teams-confirm) { flex: none; }
-.teams-bulk .teams-btn { flex: none; min-height: 32px; }
-.teams-bulk-count { margin-right: 6px; font: 600 13px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
+.teams-filters button span { color: var(--tm-subtle); font-weight: 400; font-variant-numeric: tabular-nums; }
+:is(.teams-filters button, .teams-app-pick-row button):is(:hover, [aria-pressed='true']) { background: var(--tm-control); color: var(--tm-text); }
+.teams-bulk { gap: 8px; }
+.teams-bulk > * { flex: none; }
+.teams-bulk .teams-btn { min-height: 32px; }
+.teams-bulk-count { margin-right: 4px; font: 500 13px/1 var(--font-sans); font-variant-numeric: tabular-nums; }
 .teams-menu-anchor { position: relative; display: inline-flex; }
-.teams-pinned > .motion-fold .teams-notice { margin: 8px 0 !important; }
-.teams-notice-actions { display: inline-flex; flex: none; align-items: center; gap: 4px; margin: -4px 0; }
-.teams-notice-actions .teams-btn { min-height: 28px; padding: 0 8px; }
+
+/* The pinned controls take the page's own colour, so rows pass under them.
+   The filters and the bulk actions share one slot of one height, so choosing
+   someone never moves the list. */
+.is-big > .teams-pinned { position: sticky; top: 0; z-index: 2; background: var(--tm-canvas); }
 
 /* The roster and its column heads share one grid. Rows off screen skip
    layout and paint, so a team of a thousand scrolls like a team of ten. */
-.teams-people-tab { --tm-cols: 28px minmax(0, 1fr) 150px 130px 32px; }
-.teams-people-tab.is-manager { --tm-cols: 16px 28px minmax(0, 1fr) 150px 130px 32px; }
-.teams-colhead {
+.teams-people-tab { --tm-cols: minmax(0, 1fr) minmax(0, 250px) 96px 32px; }
+.teams-people-tab.is-manager { --tm-cols: 16px minmax(0, 1fr) minmax(0, 250px) 96px 32px; }
+.teams-colhead, .teams-row {
   box-sizing: border-box;
   display: grid;
   grid-template-columns: var(--tm-cols);
   align-items: center;
   column-gap: 12px;
-  height: 32px;
-  padding: 0 8px 0 14px;
-  border-bottom: 1px solid var(--tm-line);
 }
-.teams-colhead > .is-person { grid-column: span 2; }
-.teams-people-tab.is-manager .teams-colhead > .is-person { grid-column: 2 / span 2; }
-.teams-colhead > .is-joined { justify-self: end; }
+.teams-colhead { height: 32px; }
 .teams-sort {
   display: inline-flex;
   align-items: center;
@@ -596,383 +335,158 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   color: var(--tm-subtle);
   font: 500 12px/1 var(--font-sans);
   cursor: pointer;
-  transition: background-color var(--motion-feedback) ease, color var(--motion-feedback) ease;
 }
-.teams-sort:hover { background: var(--tm-control); color: var(--tm-text); }
-.teams-sort[aria-pressed='true'] { color: var(--tm-text); }
-.teams-sort.is-role { margin-left: 4px; }
+.teams-sort:hover { background: var(--tm-control); }
+.teams-sort:is(:hover, [aria-pressed='true']) { color: var(--tm-text); }
 
 .teams-roster { margin: 0; padding: 0; list-style: none; }
 .teams-row {
-  box-sizing: border-box;
-  display: grid;
-  grid-template-columns: var(--tm-cols);
-  align-items: center;
-  column-gap: 12px;
-  min-height: 48px;
-  padding: 0 8px 0 14px;
-  border-bottom: 1px solid var(--tm-line);
+  min-height: 44px;
+  margin-inline: -10px;
+  padding-inline: 10px;
+  border-radius: var(--tm-btn-radius);
+  font: 400 13px/1.45 var(--font-sans);
   content-visibility: auto;
-  /* The content box: the 48 px row less its 1 px border, so a row that
-     renders as it scrolls in keeps the height it was given. */
-  contain-intrinsic-size: auto 47px;
+  contain-intrinsic-size: auto 44px;
   transition: background-color var(--motion-feedback) ease;
 }
-.teams-row:hover { background: var(--tm-surface-soft); }
-.teams-row[data-selected] { background: oklch(0.42 0.08 var(--tm-hue) / 0.14); }
-/* A person's colour comes from their email, the same on every device. */
-.teams-avatar {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: oklch(0.34 0.06 var(--tm-person, 250));
-  color: oklch(0.88 0.06 var(--tm-person, 250));
-  font: 600 11px/1 var(--font-sans);
-}
-.teams-avatar.is-waiting { border: 1px dashed var(--tm-line-strong); background: none; color: var(--tm-subtle); }
-.teams-row-person { min-width: 0; }
-.teams-row-email { display: flex; align-items: center; gap: 8px; min-width: 0; font: 500 14px/1.4 var(--font-sans); }
-.teams-row-email > .pv { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.teams-row.is-invite .teams-row-email > .pv { color: var(--tm-muted); }
-.teams-row-when { display: none; color: var(--tm-subtle); font-size: 12px; line-height: 1.4; }
-.teams-pill {
-  flex: none;
-  padding: 1px 7px;
-  border: 1px solid var(--tm-line-strong);
-  border-radius: 999px;
-  color: var(--tm-subtle);
-  font: 500 11px/1.5 var(--font-sans);
-}
-.teams-pill.is-you { border-color: transparent; background: var(--tm-tint); color: var(--tm-text); }
-.teams-role { padding-left: 10px; color: var(--tm-muted); font-size: 13px; white-space: nowrap; }
+.teams-row:is(:hover, [data-selected]) { background: color-mix(in srgb, var(--tm-control) 60%, transparent); }
+.teams-row-person { display: flex; min-width: 0; align-items: baseline; gap: 8px; font-size: 14px; }
+.teams-row-person > .pv { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.teams-row-person > small { color: var(--tm-subtle); font-size: 13px; }
+.teams-row.is-invite .teams-row-person { color: var(--tm-muted); }
+.teams-row-when { color: var(--tm-subtle); font-variant-numeric: tabular-nums; }
+.teams-role { color: var(--tm-muted); }
 .teams-role-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 30px;
-  padding: 0 10px;
-  border: 1px solid transparent;
+  margin-left: -8px;
+  padding: 0 8px;
+  border: 0;
   border-radius: var(--tm-btn-radius);
   background: none;
   color: var(--tm-text);
-  font: 500 13px/1 var(--font-sans);
+  font: inherit;
   cursor: pointer;
-  transition: background-color var(--motion-feedback) ease, border-color var(--motion-feedback) ease;
 }
 .teams-role-btn svg { color: var(--tm-subtle); }
-.teams-role-btn:hover:not(:disabled), .teams-role-btn[aria-expanded='true'] { border-color: var(--tm-line-strong); background: var(--tm-control); }
+.teams-role-btn:hover:not(:disabled), .teams-role-btn[aria-expanded='true'] { background: var(--tm-control); }
 .teams-role-btn:disabled { opacity: 0.6; cursor: default; }
-.teams-row-date { color: var(--tm-subtle); font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.teams-row-date.is-soon, .teams-row-when.is-soon { color: var(--attention); }
-.teams-row-menu { display: flex; justify-content: flex-end; }
+.teams-row-menu { justify-content: flex-end; }
 .teams-row-confirm { grid-column: -4 / -1; display: flex; justify-content: flex-end; }
-.teams-row-confirm .teams-btn { min-height: 30px; padding: 0 10px; }
 .teams-confirm { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.teams-confirm-note { min-width: 0; margin-right: 4px; color: var(--tm-muted); font-size: 12px; line-height: 1.3; }
+.teams-confirm .teams-btn { min-height: 30px; padding: 0 10px; }
+.teams-confirm-note { margin-right: 4px; color: var(--tm-muted); font-size: 13px; line-height: 1.3; }
 .teams-more { display: flex; margin: 16px auto 0; }
+.teams-people-tab > .teams-export { margin-top: 12px; }
 
 /* Apps */
 .teams-section-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 20px; }
 .teams-section-head h3 { font: 600 15px/1.4 var(--font-sans); }
 .teams-section-head p { max-width: 64ch; margin-top: 4px; color: var(--tm-muted); font-size: 13px; line-height: 1.55; }
-.teams-guides {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
-  margin: 16px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.teams-guide {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding: 16px;
-  border: 1px solid var(--tm-line);
-  border-radius: var(--tm-radius);
-  background: var(--tm-surface);
-}
-.teams-guide.is-editing { grid-column: 1 / -1; padding: 0; border: 0; background: none; }
-.teams-guide-top { display: flex; align-items: flex-start; gap: 12px; }
-.teams-guide-top .teams-menu-anchor { margin: -4px -6px 0 auto; }
-.teams-guide-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--tm-line);
-  border-radius: var(--radius-control);
-  background: var(--tm-control);
-}
-.teams-guide-name { display: grid; min-width: 0; gap: 1px; }
-.teams-guide-name strong { font: 600 14px/1.35 var(--font-sans); }
-.teams-guide-method { color: var(--tm-accent); font: 500 13px/1.4 var(--font-sans); }
-.teams-guide-note {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--tm-muted);
-  font-size: 13px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-}
-.teams-guide-link { display: inline-flex; align-self: flex-start; align-items: center; gap: 5px; color: var(--tm-muted); font-size: 12px; text-decoration: none; }
-.teams-guide-link:hover { color: var(--tm-text); text-decoration: underline; }
-.teams-guide-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid var(--tm-line);
-}
-.teams-guide-foot .teams-btn { min-height: 32px; }
-.teams-state, .teams-dot { display: inline-flex; align-items: center; gap: 7px; color: var(--tm-subtle); font-size: 12px; }
-.teams-state::before, .teams-dot::before {
-  content: '';
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--tm-subtle);
-}
+.teams-guides { display: grid; gap: 14px; margin: 14px 0 0; padding: 0; list-style: none; }
+.teams-guide-line { display: flex; min-height: 36px; align-items: center; gap: 12px; }
+.teams-guide-name { flex: 1; min-width: 0; color: var(--tm-muted); font: 400 14px/1.45 var(--font-sans); }
+.teams-guide-name strong { margin-right: 8px; color: var(--tm-text); font-weight: 500; }
+.teams-guide-note { max-width: 68ch; padding-left: 30px; color: var(--tm-muted); font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
+.teams-guide-note a { color: var(--tm-text); text-decoration-color: var(--tm-line-strong); text-underline-offset: 3px; white-space: nowrap; }
+.teams-guide-note a svg { margin-left: 4px; vertical-align: -1px; }
+.teams-state, .teams-dot { display: inline-flex; align-items: center; gap: 7px; color: var(--tm-subtle); font-size: 13px; }
+.teams-state::before, .teams-dot::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tm-subtle); }
 :is(.teams-state, .teams-dot)[data-state='ready']::before { background: var(--green); }
 :is(.teams-state, .teams-dot)[data-state='signed-out']::before { background: var(--attention); }
-.teams-state[data-state='ready'] { color: color-mix(in srgb, var(--green) 80%, var(--tm-text)); }
 
-.teams-guide-editor {
-  display: grid;
-  gap: 14px;
-  margin-top: 12px;
-  padding: 16px 20px;
-  border: 1px solid var(--tm-line-strong);
-  border-radius: var(--tm-radius);
-  background: var(--tm-surface);
-}
-.teams-guide .teams-guide-editor { margin-top: 0; }
+.teams-guide-editor { display: grid; max-width: 620px; gap: 16px; padding-block: 16px; }
 .teams-guide-editor h4 { font: 600 14px/1.4 var(--font-sans); }
-.teams-editor-field { display: grid; position: relative; }
+.teams-editor-field { display: grid; position: relative; justify-items: start; }
 .teams-editor-field small { margin-top: 4px; font-size: 12px; }
-.teams-counter { justify-self: end; color: var(--tm-subtle); font-variant-numeric: tabular-nums; }
-.teams-app-pick { justify-content: flex-start; min-height: 40px; }
-.teams-methods { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
-.teams-methods legend { grid-column: 1 / -1; padding: 0; }
-.teams-methods label { position: relative; display: block; cursor: pointer; }
-.teams-methods input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-.teams-methods label > span {
-  display: grid;
-  gap: 3px;
-  height: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--tm-line);
-  border-radius: var(--tm-field-radius);
-  background: var(--tm-well);
-  transition: border-color var(--motion-feedback) ease, background-color var(--motion-feedback) ease;
-}
-.teams-methods strong { font: 500 13px/1.35 var(--font-sans); }
-.teams-methods small { color: var(--tm-subtle); font-size: 12px; line-height: 1.4; }
-.teams-methods label:hover > span { border-color: var(--tm-line-strong); }
-.teams-methods input:checked + span { border-color: oklch(0.7 0.1 var(--tm-hue) / 0.6); background: var(--tm-tint); }
-.teams-methods input:focus-visible + span { outline: 2px solid var(--tm-focus); outline-offset: 1px; }
-.teams-editor-safe { color: var(--tm-subtle); font-size: 12px; line-height: 1.5; }
+.teams-editor-field .teams-counter { justify-self: end; color: var(--tm-subtle); font-variant-numeric: tabular-nums; }
+.teams-app-pick { min-height: 40px; }
+/* One choice of a few: the browser's own radio beside its words. */
+.teams-methods, .teams-radios { display: grid; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.teams-methods legend, .teams-radios legend { padding: 0; }
+.teams-methods label, .teams-radios label { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; font: 400 13px/1.45 var(--font-sans); cursor: pointer; }
+.teams-methods input, .teams-radios input { flex: none; margin: 0; accent-color: var(--tm-text); translate: 0 2px; }
+.teams-methods strong { margin-right: 8px; font-weight: 500; }
+.teams-methods small { color: var(--tm-subtle); font-size: 13px; }
+.teams-radios { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 18px; color: var(--tm-text); }
+.teams-radios legend { float: left; margin-right: 0; padding: 5px 0; color: var(--tm-muted); font: 400 13px/1.45 var(--font-sans); }
+.teams-editor-safe { color: var(--tm-subtle); font-size: 13px; line-height: 1.5; }
 .teams-editor-actions { display: flex; gap: 8px; }
 
-.teams-mine { margin-top: 32px; scroll-margin-top: 16px; }
+.teams-mine { margin-top: 36px; scroll-margin-top: 16px; }
 /* Every App on this machine, one press from its sign-in below. */
-.teams-app-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.teams-app-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 0 12px 0 10px;
-  border: 1px solid var(--tm-line-strong);
-  border-radius: 999px;
-  background: var(--tm-control);
-  color: var(--tm-text);
-  font: 500 13px/1 var(--font-sans);
-  cursor: pointer;
-  transition: background-color var(--motion-feedback) ease, border-color var(--motion-feedback) ease;
-}
-.teams-app-chip:hover { background: rgb(255 255 255 / 10%); border-color: rgb(255 255 255 / 24%); }
-.teams-app-chip[aria-pressed='true'] { border-color: oklch(0.7 0.1 var(--tm-hue) / 0.6); background: var(--tm-tint); }
-.teams-app-chip .teams-dot { gap: 0; }
+.teams-app-pick-row { display: flex; flex-wrap: wrap; gap: 2px; margin: 10px -10px 0; }
+.teams-app-pick-row .teams-dot { gap: 0; }
 /* The App manager sits in the page column, unframed, as it does in Settings. */
 .teams-mine-manager { margin-top: 8px; min-width: 0; }
 
 /* Settings */
-.teams-settings-tab { display: grid; }
-.teams-setting {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 360px);
-  align-items: start;
-  gap: 0 32px;
-  padding: 20px 0;
-  border-bottom: 1px solid var(--tm-line);
-}
-.teams-setting:first-child { padding-top: 4px; }
+.teams-settings-tab { display: grid; gap: 36px; }
+.teams-setting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 360px); align-items: start; gap: 0 32px; }
 .teams-setting-text h3 { font: 600 14px/1.4 var(--font-sans); }
-.teams-setting-text p { margin-top: 4px !important; max-width: 56ch; color: var(--tm-muted); font-size: 13px; line-height: 1.55; }
+.teams-setting-text p { margin-top: 4px; max-width: 56ch; color: var(--tm-muted); font-size: 13px; line-height: 1.55; }
 .teams-setting-control { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
-.teams-setting-control.is-stacked { display: grid; justify-content: stretch; gap: 12px; }
+.teams-setting-control.is-stacked { display: grid; justify-content: stretch; }
 .teams-setting-control > .teams-field { flex: 1; }
+.teams-setting-control .teams-btn { min-height: 40px; }
 .teams-setting-actions { display: flex; justify-content: flex-end; }
-/* A closed note slot takes no space: the invite form's column gives its gap
-   back, and a setting has no row gap. The spacing lives inside the note,
-   so it opens with it. */
-.teams-invite > .teams-note-slot { margin-top: -12px; }
+/* A closed note takes no space; its own spacing opens with it. */
 .teams-setting > .teams-note-slot { grid-column: 1 / -1; min-width: 0; }
-.teams-domain-row { display: flex; align-items: center; gap: 0; }
-.teams-domain-at {
-  display: grid;
-  place-items: center;
-  align-self: stretch;
-  padding: 0 10px;
-  border: 1px solid var(--tm-line-strong);
-  border-right: 0;
-  border-radius: var(--tm-field-radius) 0 0 var(--tm-field-radius);
-  background: var(--tm-control);
-  color: var(--tm-subtle);
-  font: 500 14px/1 var(--font-sans);
-}
-.teams-domain-row .teams-field { border-radius: 0 var(--tm-field-radius) var(--tm-field-radius) 0; }
-.teams-setting.is-danger h3 { color: var(--tm-danger, var(--red)); }
+/* The @ sits inside the field it belongs to. */
+.teams-domain-row { position: relative; }
+.teams-domain-at { position: absolute; inset: 0 auto 0 12px; display: grid; place-items: center; color: var(--tm-subtle); font: 400 14px/1 var(--font-sans); pointer-events: none; }
+.teams-domain-row .teams-field { padding-left: 30px; }
 
-/* A note sits in the section whose action it answers. */
-.teams-notice {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 12px !important;
-  padding: 10px 8px 10px 12px;
-  border: 1px solid var(--tm-line);
-  border-radius: var(--tm-field-radius);
-  background: var(--tm-surface);
-  color: var(--tm-muted);
-  font-size: 13px;
-  line-height: 1.5;
-}
-.teams-notice.is-problem { border-color: rgb(255 140 80 / 30%); background: rgb(255 140 80 / 8%); color: var(--tm-warn, var(--attention)); }
-.teams-notice-close {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border: 0;
-  border-radius: var(--radius-compact);
-  background: none;
-  color: inherit;
-  opacity: 0.7;
-  cursor: pointer;
-}
-.teams-notice-close:hover { background: var(--tm-control); opacity: 1; }
+/* What just happened, said in the section it belongs to. */
+.teams-notice { display: flex; align-items: center; gap: 0 12px; min-height: 40px; color: var(--tm-muted); font-size: 13px; line-height: 1.5; }
+.teams-notice > span { min-width: 0; overflow-wrap: anywhere; }
 
 @container teams (width <= 720px) {
   .teams-setting { grid-template-columns: minmax(0, 1fr); }
   .teams-setting-text + .teams-setting-control { margin-top: 12px; }
-  .teams-setting-control { justify-content: flex-start; }
-  .teams-setting-actions { justify-content: flex-start; }
-  /* The date moves under the email, and the column heads become a sort row. */
-  .teams-people-tab { --tm-cols: 28px minmax(0, 1fr) auto 32px; }
-  .teams-people-tab.is-manager { --tm-cols: 16px 28px minmax(0, 1fr) auto 32px; }
-  .teams-row { min-height: 56px; contain-intrinsic-size: auto 55px; }
-  /* A narrower search and shorter labels leave the bulk bar room for every
-     button it holds: the count already says how many, and Clear keeps its icon. */
-  .teams-filterbar > .teams-search { flex-basis: 180px; }
-  .teams-filterbar > .teams-search .teams-kbd { display: none; }
-  .teams-bulk .teams-btn-more, .teams-bulk-clear > .teams-btn-label { display: none; }
-  .teams-bulk { gap: 4px; }
-  .teams-bulk-count { margin-right: 2px; }
-  .teams-row-date { display: none; }
-  .teams-row-when { display: block; }
-  .teams-row-confirm { grid-column: -3 / -1; }
-  .teams-colhead { display: flex; gap: 16px; }
-  .teams-colhead > .teams-check { margin-right: 4px; }
-  .teams-sort, .teams-sort.is-role { margin: 0 -6px; }
+  .teams-setting-control, .teams-setting-actions { justify-content: flex-start; }
+  /* Export goes with the filters, which take their own line under Search. */
+  .teams-filterbar { flex-wrap: wrap; gap: 4px 12px; padding: 8px 0 4px; }
+  .teams-filterbar > .teams-search { flex: 1 1 100%; }
+  .teams-filters { margin-left: -10px; }
+  .teams-filters, .teams-bulk { min-height: 40px; }
+  /* Who first; where they stand and their role beneath. */
+  .teams-row, .is-manager .teams-row {
+    grid-template-columns: minmax(0, 1fr) auto 32px;
+    grid-template-areas: 'person role menu' 'when role menu';
+    align-content: center;
+    min-height: 56px;
+    padding-block: 6px;
+    contain-intrinsic-size: auto 56px;
+  }
+  .is-manager .teams-row { grid-template-columns: 20px minmax(0, 1fr) auto 32px; grid-template-areas: 'check person role menu' 'check when role menu'; }
+  .teams-row > .teams-check { grid-area: check; }
+  .teams-row-person { grid-area: person; }
+  .teams-row-when { grid-area: when; }
+  .teams-row-role { grid-area: role; }
+  .teams-row-menu { grid-area: menu; }
+  .teams-row-confirm { grid-area: when / when / when / menu; justify-content: flex-start; }
+  /* The question takes the second line's place without a taller row. */
+  .teams-row:has(.teams-row-confirm) { padding-block: 0; }
+  .teams-colhead { display: flex; gap: 18px; }
 }
 
 @container teams (width <= 560px) {
   .teams-content { padding-top: 20px; }
-  .teams-head { align-items: flex-start; }
-  .teams-head-actions { width: 100%; }
-  .teams-head-actions .teams-btn { flex: 1; }
-  .teams-start { padding: 16px 16px 12px; }
-  .teams-start-row { flex-wrap: wrap; }
-  .teams-start-row .teams-field { flex-basis: 100%; }
-  .teams-start-row .teams-btn.is-primary { flex: 1; }
-  .teams-mark { width: 40px; height: 40px; font-size: 14px; }
-  /* Search takes its own line in the pinned bar; the filters sit under it. */
-  .teams-filterbar { flex-wrap: wrap; gap: 4px; padding: 8px 0 4px; }
-  .teams-filterbar > .teams-search { flex: 1 1 100%; }
-  .teams-kbd { display: none; }
-  .teams-invite, .teams-guide-editor { padding: 16px; }
-  .teams-invite-row .teams-btn { flex: 1; }
-  .teams-invite-row .teams-btn.is-quiet { margin-left: 0; }
-  .teams-content :is(.teams-btn, .teams-field, .teams-search, .teams-filters button, .teams-role-btn) { min-height: 44px; }
-  .teams-filters, .teams-bulk { min-height: 48px; }
-  .teams-seg span { min-height: 38px; }
+  .teams-line { flex-wrap: wrap; }
+  .teams-offers ul { display: grid; gap: 10px; padding-top: 8px; }
+  .teams-offer-text { display: grid; }
+  .teams-line .teams-field:not(.teams-code) { flex: 1 0 100%; }
+  .teams-line .teams-btn { flex: 1; }
+  .teams-guide-line { flex-wrap: wrap; gap: 4px 12px; }
+  .teams-guide-name { flex: 1 1 calc(100% - 30px); }
+  .teams-guide-line .teams-state { margin-left: 30px; flex: 1; }
+  .teams-content :is(.teams-btn, .teams-field, .teams-search) { min-height: 44px; }
+  .teams-content .teams-row :is(.teams-role-btn, .teams-confirm .teams-btn) { min-height: 36px; }
   .teams-check { width: 20px; height: 20px; }
-  .teams-people-tab.is-manager { --tm-cols: 20px 28px minmax(0, 1fr) auto 32px; }
-  .teams-setup li { grid-template-columns: 18px minmax(0, 1fr); }
-  /* The tab row keeps every tab in view: Export becomes an icon and Invite
-     loses a word. It keeps one height whether or not a tab has actions. */
-  .teams-tabbar { min-height: 48px; align-items: flex-end; }
-  .teams-tabs > button { min-height: 44px; padding: 0 10px; }
-  .teams-tab-actions { padding-bottom: 2px; }
-  .teams-export { padding: 0 12px; }
-  .teams-export > .teams-btn-label, .teams-btn-more { display: none; }
-  .teams-setup li .teams-btn { grid-column: 2; justify-self: start; }
-}
-
-@container teams (width <= 460px) {
-  /* A row stacks: who first, then their role and the date beneath. */
-  .teams-people-tab, .teams-people-tab.is-manager { --tm-cols: none; }
-  .teams-row {
-    grid-template-columns: 28px auto minmax(0, 1fr) 32px;
-    grid-template-areas: 'avatar person person menu' '. role date date';
-    row-gap: 2px;
-    padding: 8px 4px;
-    /* Content box of an 87 px row: less 16 px of padding and the border. */
-    contain-intrinsic-size: auto 70px;
-  }
-  .teams-people-tab.is-manager .teams-row {
-    grid-template-columns: 20px 28px auto minmax(0, 1fr) 32px;
-    grid-template-areas: 'check avatar person person menu' '. . role date date';
-    /* Any row a manager sees can turn into a confirm, which takes the menu
-       button's place and the role's line; both lines keep their height, so
-       asking moves nothing. */
-    grid-template-rows: minmax(32px, auto) minmax(36px, auto);
-  }
-  .teams-row > .teams-check { grid-area: check; }
-  .teams-row > .teams-avatar { grid-area: avatar; }
-  .teams-row-person { grid-area: person; }
-  .teams-row-role { grid-area: role; }
-  .teams-row-menu { grid-area: menu; }
-  .teams-row-when { display: none; }
-  .teams-row-date { display: block; grid-area: date; padding-right: 8px; font-size: 12px; }
-  .teams-row-confirm { grid-row: 2; grid-column: 3 / -1; justify-content: flex-start; }
-  .teams-people-tab:not(.is-manager) .teams-row-confirm { grid-column: 2 / -1; }
-  .teams-role { padding-left: 0; }
-  .teams-role-btn { margin-left: -10px; }
-  .teams-row-email > .pv { white-space: normal; overflow-wrap: anywhere; }
-  .teams-colhead { padding: 0 4px; }
-  .teams-invite-btn { padding: 0 12px; }
-  .teams-invite-btn > .teams-btn-label { display: none; }
-  .teams-tabbar { gap: 8px; }
-  .teams-tabs { gap: 0; }
-  .teams-tabs > button { padding: 0 8px; }
-  /* The role control and a row's confirm sit inside the row; 36 px keeps them
-     easy targets without doubling the row. */
-  .teams-content .teams-row :is(.teams-role-btn, .teams-row-confirm .teams-btn) { min-height: 36px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

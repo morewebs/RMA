@@ -14,7 +14,7 @@ function Note({ notice, at, onClose }) {
         {open && (
           <p className={notice.problem ? 'teams-notice is-problem' : 'teams-notice'} role="status">
             <span>{notice.text}</span>
-            <button type="button" className="teams-notice-close" aria-label="Dismiss" onClick={onClose}><X size={13} aria-hidden="true" /></button>
+            <button type="button" className="teams-icon-btn" aria-label="Dismiss" onClick={onClose}><X size={13} aria-hidden="true" /></button>
           </p>
         )}
       </MotionFold>
@@ -58,7 +58,7 @@ export default function TeamSettings({ detail, path, request, self, refresh, rel
     if (!domainChanged) return
     run('domain', () => request('PATCH', path, typedDomain ? { domain: typedDomain, join_role: joinRole } : { domain: null }), {
       at: 'domain',
-      done: () => typedDomain ? `Anyone with a verified ${typedDomain} email can now join as ${roleLabel(joinRole).toLowerCase()}.` : 'Only invited people can join now.',
+      done: () => typedDomain ? `Anyone with a verified ${typedDomain} email can now join as a ${roleLabel(joinRole).toLowerCase()}.` : 'Only invited people can join now.',
     })
   }
   const leave = () => run('leave', () => request('DELETE', path + '/members/' + seg(me.account_id)), {
@@ -90,8 +90,8 @@ export default function TeamSettings({ detail, path, request, self, refresh, rel
           <h3 id={id + '-domain'}>Company domain</h3>
           <p>
             {detail.domain
-              ? <>Anyone with a verified <span className="pv">{detail.domain}</span> email sees this team under Teams and can join as {roleLabel(detail.join_role ?? 'member').toLowerCase()}, without an invite.</>
-              : 'Let everyone with a verified email at your company join without an invite. Public mail providers can’t be used.'}
+              ? <>Anyone with a verified <span className="pv">{detail.domain}</span> email sees this team under Teams and can join as a {roleLabel(detail.join_role ?? 'member').toLowerCase()}, without an invitation.</>
+              : 'Let everyone with a verified email at your company join without an invitation. Public mail providers can’t be used.'}
             {owner && !detail.domain && selfDomain && <> You can use <span className="pv">{selfDomain}</span>, the domain of your own verified email.</>}
             {!owner && ' Only an owner can change this.'}
           </p>
@@ -103,16 +103,14 @@ export default function TeamSettings({ detail, path, request, self, refresh, rel
               <input className="teams-field" value={domain} placeholder={selfDomain || 'company.com'} spellCheck={false} autoComplete="off"
                 aria-label="Company domain" disabled={pending === 'domain'} onChange={(event) => setDomain(event.target.value)} />
             </div>
-            <fieldset className="teams-seg">
+            <fieldset className="teams-radios">
               <legend>Joins as</legend>
-              <div>
-                {['member', 'viewer'].map((option) => (
-                  <label key={option}>
-                    <input type="radio" name={id + '-join'} checked={joinRole === option} onChange={() => setJoinRole(option)} />
-                    <span>{roleLabel(option)}</span>
-                  </label>
-                ))}
-              </div>
+              {['member', 'viewer'].map((option) => (
+                <label key={option}>
+                  <input type="radio" name={id + '-join'} checked={joinRole === option} onChange={() => setJoinRole(option)} />
+                  <span>{roleLabel(option)}</span>
+                </label>
+              ))}
             </fieldset>
             <div className="teams-setting-actions">
               <button type="submit" className="teams-btn is-primary" disabled={pending === 'domain' || !domainChanged}>
@@ -131,7 +129,7 @@ export default function TeamSettings({ detail, path, request, self, refresh, rel
             {me && !mayRemove(self, role, me, owners)
               ? 'You’re the only owner. Make someone else an owner in People before you leave.'
               : 'Leaving removes your access to this team. Someone can invite you back.'}
-            {owner && ' Deleting removes the team, its invites and its App guidance for everyone.'}
+            {owner && ' Deleting removes the team, its invitations and its App guidance for everyone.'}
           </p>
         </div>
         <div className="teams-setting-control">
@@ -140,7 +138,7 @@ export default function TeamSettings({ detail, path, request, self, refresh, rel
               <button type="button" className="teams-btn is-danger" disabled={Boolean(pending)} onClick={armed === 'delete' ? destroy : leave}>
                 {armed === 'delete' ? `Delete ${detail.name}` : 'Leave team'}
               </button>
-              <button type="button" className="teams-btn is-quiet" onClick={() => setArmed(null)}>Cancel</button>
+              <button type="button" className="teams-btn" onClick={() => setArmed(null)}>Cancel</button>
             </span>
           ) : (
             <>
