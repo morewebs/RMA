@@ -68,8 +68,13 @@ html[data-reduce-motion] .nc-menu.ca-add-menu { animation: none; }
 .ca-add-beside:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .ca-add-menu.is-phone .ca-add-beside { width: 44px; height: 44px; }
 .ca-add-menu.is-phone .ca-add-beside svg { width: 22px; height: 22px; }
-/* One narrow width for every list, so moving between
-   them keeps the menu's sides where they were. */
-.nc-menu.ca-add-menu:not(.is-phone) { width: 260px; }
+/* As narrow as its rows; a list of titles needs a little more. */
+.nc-menu.ca-add-menu:not(.is-phone) { width: 184px; min-width: 0; }
+.nc-menu.ca-add-menu.is-list:not(.is-phone) { width: 240px; }
+/* The page's title has the row until the row is in use. */
+.ca-add-menu:not(.is-phone) .ca-add-row:not(:hover, :focus-within) .ca-add-beside { display: none; }
+.ca-add-menu:not(.is-phone) .ca-add-beside { width: 24px; }
 .ca-add-menu.is-phone .nc-group:not(.ca-add-tiles) .nc-item-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ca-add-menu.is-phone .nc-group:not(.ca-add-tiles) .nc-item-main { min-width: 0; }
+/* The panel holds the keyboard between rows; the row in use shows where it is. */
+.nc-menu.ca-add-menu:focus-visible { outline: none; }

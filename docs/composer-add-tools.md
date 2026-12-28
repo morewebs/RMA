@@ -8,11 +8,11 @@ Documents are limited to 10 MB each, 200,000 extracted characters each and 500,0
 
 The + menu brings things into the message, and the / menu is what the chat does: neither repeats the other. A row appears only where there is something behind it.
 
-- **The open page**, by its title. Choosing it adds the page's text, or its link where the browser cannot read the text. A screenshot, a region and a picked element are buttons on the same row, each only where the browser's reported capabilities support it. Other open pages have a list of their own.
-- **Issue or pull request**, for a project in git. The list is the project's open ones, read with `gh` on the machine the chat runs on. A pull request brings its failing checks and open review comments.
-- **Uncommitted changes**, for a project in git: the diff against the last commit, untracked files included (`GET /git/diff`). A diff too long for one attachment is cut, and says so. A machine with an older RMA says it needs an update.
+- **The open page**, by its title. Choosing it adds the page's text, or its link where the browser cannot read the text. A screenshot, a region and a picked element are buttons on the same row (on a computer, while the row is pointed at or has the keyboard), each only where the browser's reported capabilities support it. Other open pages have a list of their own.
+- **Issue or PR**, for a project in git. The list is the project's open ones, read with `gh` on the machine the chat runs on. A pull request brings its failing checks and open review comments.
+- **Changes**, for a project in git: the diff against the last commit, untracked files included (`GET /git/diff`). A diff too long for one attachment is cut, and says so. A machine with an older RMA says it needs an update.
 - **Another chat** points the message at it, as picking it from @ does.
-- **File from this project** opens the @ list.
+- **Project file** opens the @ list.
 - **Plugin actions** of the plugins that are on.
 
 Issues, pull requests and changes become document attachments, so they can be previewed and removed before the message goes. Opening the menu does not grant plugin access or send a message.

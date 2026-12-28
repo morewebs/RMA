@@ -19,8 +19,8 @@ const ICONS = { camera: Camera, photos: ImageSquare, files: Paperclip, clipboard
 // What can be taken from the open page besides its words.
 const BESIDE = ['screenshot', 'region', 'element']
 const LISTS = {
-  pages: { label: 'Another open page', search: 'Search pages', empty: 'No other page is open' },
-  work: { label: 'Issue or pull request', search: 'Search title or number', empty: 'Nothing open matches' },
+  pages: { label: 'Another page', search: 'Search pages', empty: 'No other page is open' },
+  work: { label: 'Issue or PR', search: 'Search title or number', empty: 'Nothing open matches' },
   chats: { label: 'Another chat', search: 'Search chats', empty: 'No chat matches' },
 }
 const hostOf = (url) => new URL(url).host
@@ -126,7 +126,7 @@ export default function ComposerAddMenu({ composerKey, takesImages, disabled, pi
     <button ref={trigger} type="button" className="nc-meta ca-attach" data-picker="add" disabled={disabled} onClick={() => (open ? close() : setOpen(true))} aria-label="Add to chat" aria-haspopup={isMobile ? 'dialog' : 'menu'} aria-expanded={open} title="Add to chat">
       <Plus size={21} />
     </button>
-    {open && <PickerMenu label={list?.label ?? 'Add to chat'} presentation="actions" items={items} groups={list ? null : []} hideSearch={!list} searchPlaceholder={list?.search} empty={list?.empty} portal place="above" opener={trigger.current} onClose={close} onBack={list ? () => setScreen('root') : null} onChoose={choose}
+    {open && <PickerMenu label={list?.label ?? 'Add to chat'} presentation="actions" className={list ? 'is-list' : undefined} items={items} groups={list ? null : []} hideSearch={!list} searchPlaceholder={list?.search} empty={list?.empty} portal place="above" opener={trigger.current} onClose={close} onBack={list ? () => setScreen('root') : null} onChoose={choose}
       renderIcon={item => { const Icon = ICONS[item.icon] || PuzzlePiece; return <span className="ca-add-icon">{item.input ? <PluginGlyph name={item.input.icon} size={22} /> : <Icon size={22} weight="regular" />}</span> }}
       renderTrailing={item => <>{item.state?.state === 'busy' && <span className="ca-action-status">Working</span>}{item.state?.state === 'active' && <span className="ca-action-status">Active</span>}{(item.hint || item.more) && <span className="ca-add-hint">{item.id === 'work' && reading ? 'Loading…' : item.more ? <CaretRight size={15} /> : item.hint}</span>}</>}
       renderBeside={item => item.beside && beside.map(a => {

@@ -106,7 +106,7 @@ export async function readWorkItem({ item, pull }, { api, folder }) {
 /** What the changes row says at its end, from the count or its failure. */
 export function changesHint(count) {
   if (count == null) return { hint: null, disabled: false }
-  if (count === 'old') return { hint: 'Update RMA there', disabled: true }
+  if (count === 'old') return { hint: 'Update RMA', disabled: true }
   if (count === 'failed') return { hint: null, disabled: false }
   if (count === 0) return { hint: 'None', disabled: true }
   return { hint: `${count} ${count === 1 ? 'file' : 'files'}`, disabled: false }

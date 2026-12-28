@@ -238,7 +238,7 @@ try {
   await send('Input.insertText', { text: 'Review this file' })
   await evaluate('document.querySelector(".nc-box textarea").setSelectionRange(7,11)')
   await click('[aria-label="Add to chat"]')
-  await evaluate('[...document.querySelectorAll(".ca-add-menu .nc-item")].find(b=>b.textContent.includes("File from this project")).click()')
+  await evaluate('[...document.querySelectorAll(".ca-add-menu .nc-item")].find(b=>b.textContent.includes("Project file")).click()')
   await wait('document.querySelector(".nc-box textarea").value === "Review @ file"')
   await wait('document.querySelector(".cm-menu") !== null')
   console.log('PASS mobile/desktop layout, dismissal/focus, keyboard height, reference insertion')

@@ -15,11 +15,11 @@ export function composerActions({
     // A computer pastes with its keyboard; a phone has no key for it.
     ...(clipboard && mobile ? [{ id: 'clipboard', name: 'Paste from clipboard', icon: 'clipboard', group: 'Work' }] : []),
     ...(page ? [{ id: 'page', name: page.title || page.url, icon: 'browser', group: 'Work', veiled: true, beside: true }] : []),
-    ...(pages > 1 ? [{ id: 'pages', name: 'Another open page', icon: 'browser', group: 'Work', more: true }] : []),
-    ...(work ? [{ id: 'work', name: 'Issue or pull request', icon: 'issue', group: 'Work', more: true }] : []),
-    ...(work ? [{ id: 'changes', name: 'Uncommitted changes', icon: 'changes', group: 'Work', ...changes }] : []),
+    ...(pages > 1 ? [{ id: 'pages', name: 'Another page', icon: 'browser', group: 'Work', more: true }] : []),
+    ...(work ? [{ id: 'work', name: 'Issue or PR', icon: 'issue', group: 'Work', more: true }] : []),
+    ...(work ? [{ id: 'changes', name: 'Changes', icon: 'changes', group: 'Work', ...changes }] : []),
     ...(chats ? [{ id: 'chats', name: 'Another chat', icon: 'chat', group: 'Work', more: true }] : []),
-    ...(reference ? [{ id: 'reference', name: 'File from this project', icon: 'reference', group: 'Work', hint: '@' }] : []),
+    ...(reference ? [{ id: 'reference', name: 'Project file', icon: 'reference', group: 'Work', hint: '@' }] : []),
     ...pluginActions.map(a => ({ ...a, id: `plugin:${a.id}`, icon: 'plugin', detail: a.pluginName, group: 'Tools' })),
   ]
 }
