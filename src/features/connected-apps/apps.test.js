@@ -59,6 +59,8 @@ test('a row says how it stands, and names the computer only when there are sever
   const row = { app: { ...app({ state: 'allowed', granted: ['chats:read'] }), lastSeen: null }, source: { id: 'd2', name: 'Studio' } }
   assert.deepEqual(standing(row, false), ['Allowed 1 of the 2 things it asked for'])
   assert.deepEqual(standing(row, true), ['Allowed 1 of the 2 things it asked for', 'Studio'])
+  const asked = { ...row, app: { ...row.app, state: 'refused', lastSeen: 1000 } }
+  assert.deepEqual(standing(asked, false, 1000), ['Not allowed', 'last asked just now'])
   assert.deepEqual(standing({ ...row, source: { id: HERE, name: null } }, true)[1], 'This computer')
 })
 

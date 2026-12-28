@@ -68,7 +68,7 @@ export function standing({ app, source }, severalComputers, now = Date.now()) {
   return [
     said,
     severalComputers ? source.name ?? 'This computer' : null,
-    app.lastSeen ? `last used ${relativeTime(app.lastSeen, now)}` : null,
+    app.lastSeen ? `${app.state === 'allowed' ? 'last used' : 'last asked'} ${relativeTime(app.lastSeen, now)}` : null,
   ].filter(Boolean)
 }
 

@@ -58,7 +58,7 @@ function ConnectedApps() {
                     <div className="pn-detail">{standing(row, several).join(' · ')}</div>
                   </div>
                   <div className="pn-actions">
-                    <button type="button" className={app.state === 'waiting' ? 'pn-btn cna-primary' : 'pn-btn'} disabled={removing === key}
+                    <button type="button" className={app.state === 'waiting' ? 'pn-btn cna-open cna-primary' : 'pn-btn cna-open'} disabled={removing === key}
                       aria-label={`${app.state === 'waiting' ? 'Review' : 'Change'} ${app.name}`} onClick={() => connectedApps.ask(key)}>
                       {app.state === 'waiting' ? 'Review' : 'Change'}
                     </button>

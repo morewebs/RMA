@@ -9,7 +9,8 @@
   padding-block: var(--space-2);
 }
 .cna-what { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
-/* As wide as its longest word, so asking twice moves nothing. */
+/* As wide as their longest words, so the columns line up and asking twice moves nothing. */
+.cna-open { min-inline-size: 76px; }
 .cna-remove { min-inline-size: 92px; }
 
 .cna-line {
@@ -46,5 +47,5 @@
   font: 400 var(--type-ui) var(--font-sans);
 }
 
-.cna-primary { border-color: transparent; background: var(--primary-button); color: var(--on-primary-button); }
-.cna-primary:hover:not(:disabled) { background: var(--primary-button-hover); color: var(--on-primary-button); }
+.pn-btn.cna-primary { border-color: transparent; background: var(--primary-button); color: var(--on-primary-button); }
+.pn-btn.cna-primary:hover:not(:disabled) { background: var(--primary-button-hover); color: var(--on-primary-button); }
