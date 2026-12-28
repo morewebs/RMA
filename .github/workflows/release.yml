@@ -538,7 +538,10 @@ jobs:
 
   linux:
     needs: release
-    runs-on: ubuntu-latest
+    # The oldest Ubuntu GitHub offers: what is built here needs this glibc
+    # (2.35) or newer, so the app starts on Ubuntu 22.04, Mint 21 and
+    # Debian 12 and everything after them.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: channel
@@ -552,6 +555,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          # A cache from a newer Ubuntu holds programs this one can't run.
+          key: ubuntu-22.04
           workspaces: |
             daemon
             src-tauri

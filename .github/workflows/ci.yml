@@ -249,7 +249,9 @@ jobs:
     # Always run shell checks unless the workflow was cancelled, even when
     # nightly-plan is skipped (PRs and non-main runs).
     if: ${{ !cancelled() }}
-    runs-on: ${{ matrix.os }}
+    # Linux builds on the oldest Ubuntu GitHub offers, as release.yml does:
+    # the nightly AppImage needs the glibc it was built with, or newer.
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-22.04' || matrix.os }}
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
     strategy:
@@ -271,6 +273,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: runner.os == 'Linux'
         with:
+          # A cache from a newer Ubuntu holds programs this one can't run.
+          key: ubuntu-22.04
           workspaces: |
             daemon
             src-tauri

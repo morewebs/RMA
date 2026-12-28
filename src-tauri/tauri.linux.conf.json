@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "category": "DeveloperTool",
+    "shortDescription": "One window for your AI coding Apps",
+    "longDescription": "RMA runs Claude Code, Codex, OpenCode and other AI coding Apps in one window, on this computer or on your other devices.",
+    "linux": {
+      "deb": {
+        "section": "devel",
+        "depends": [
+          "libc6 (>= 2.35)"
+        ],
+        "provides": [
+          "open-remote"
+        ],
+        "conflicts": [
+          "open-remote"
+        ],
+        "replaces": [
+          "open-remote"
+        ]
+      }
+    }
+  }
+}
