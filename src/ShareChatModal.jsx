@@ -115,7 +115,7 @@ export default function ShareChatModal({ chat, api, where, teams: directory, ask
               Everyone on <strong className="pv">{name ?? 'your team'}</strong> can read this chat live while {where} is on: its messages, their
               pictures and the names of the steps. Members can continue it in a copy of their own.
             </p>
-            <p>File contents, command output and folder paths stay on {where}. moreweb keeps the chat&rsquo;s title, never its messages.</p>
+            <p>Attached files, and whatever the steps read, ran or wrote, stay on {where}. moreweb keeps the chat&rsquo;s title, never its messages.</p>
             <p className="sh-mind">Messages are shared as they were written, so look for passwords and keys in them first.</p>
           </div>
         )}
