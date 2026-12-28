@@ -13,11 +13,15 @@ pub mod linux_guard;
 pub mod paths;
 pub mod process;
 pub mod question;
+#[cfg(windows)]
+mod store_package;
 pub mod tasks;
 
 pub use events::{ApprovalRequest, DecisionSpec, DriverEvent, offer_stderr, without_ansi};
 pub use line_reader::LineReader;
 pub use process::kill_tree;
+#[cfg(windows)]
+pub use store_package::store_package_dirs;
 
 use std::path::PathBuf;
 

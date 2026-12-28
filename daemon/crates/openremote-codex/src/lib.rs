@@ -25,15 +25,17 @@ mod tool_hook;
 
 use std::path::Path;
 
-pub use driver::{Driver, IMAGE_TOOL, commands, models, models_on};
+pub use driver::{Driver, IMAGE_TOOL, commands, models, models_on, signed_in};
 pub use managed_account::{
     configure_managed_account, managed_identity, managed_identity_from_auth,
 };
 pub use openremote_harness::{DriverError, DriverEvent, Resolution, SpawnOptions};
+pub use resolve::from_desktop_app;
 
 /// Find the Codex CLI. `override` wins (tests point it at the fixture
 /// agent); otherwise `codex` on PATH (the npm `codex.js` through node on
-/// Windows - the `.cmd` shim is unspawnable).
+/// Windows - the `.cmd` shim is unspawnable), then the one in the Windows
+/// desktop app.
 pub fn resolve_codex(override_path: Option<&Path>) -> Resolution {
     resolve::resolve_impl(override_path.map(std::path::PathBuf::from))
 }

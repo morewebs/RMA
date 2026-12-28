@@ -42,7 +42,11 @@ impl AppUpdateCache {
     }
 
     pub fn apply_to_harness(&self, h: &mut Harness, updating: bool, is_windows: bool) {
-        if !h.available || h.plugin.is_some() || !is_builtin(&h.id) {
+        let updates_itself = h
+            .path
+            .as_deref()
+            .is_some_and(|path| openremote_codex::from_desktop_app(Path::new(path)));
+        if !h.available || h.plugin.is_some() || !is_builtin(&h.id) || updates_itself {
             h.latest_version = None;
             h.update_available = false;
             h.updating = false;
@@ -355,6 +359,11 @@ fn muse_update_command(target: &UpdateTarget) -> Result<tokio::process::Command,
     Ok(cmd)
 }
 
+fn comes_with_desktop_app(target: &UpdateTarget) -> bool {
+    matches!(target, UpdateTarget::Resolution(Resolution::Executable(path))
+        if openremote_codex::from_desktop_app(path))
+}
+
 fn is_standalone_windows_bin(harness_id: &str, target: &UpdateTarget) -> bool {
     if !cfg!(windows) {
         return false;
@@ -406,6 +415,8 @@ pub async fn run_update_with(
         cmd
     } else if harness_id == "muse" {
         muse_update_command(target)?
+    } else if comes_with_desktop_app(target) {
+        return Err("This Codex is part of the Codex desktop app. Update that app instead.".into());
     } else {
         let args = update_args(harness_id)
             .ok_or_else(|| format!("'{harness_id}' does not support automatic updates"))?;
@@ -581,6 +592,13 @@ mod tests {
         assert!(codex.update_available);
         assert!(!codex.updating);
         assert_eq!(codex.update_command.as_deref(), Some("codex update"));
+
+        let mut desktop = codex.clone();
+        desktop.path =
+            Some(r"C:\Users\x\AppData\Local\OpenAI\Codex\bin\c38161ad8494f88c\codex.exe".into());
+        cache.apply_to_harness(&mut desktop, false, true);
+        assert!(!desktop.update_available);
+        assert_eq!(desktop.update_command, None);
 
         let mut opencode = codex.clone();
         opencode.id = "opencode".into();

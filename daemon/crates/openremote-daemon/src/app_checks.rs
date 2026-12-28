@@ -438,6 +438,13 @@ async fn ask_program(id: &'static str, resolution: &Resolution, fixture: bool) -
                 probe_signed_in(resolution, &["login", "status"]),
                 probe_codex_device_login(resolution, fixture),
             );
+            // Its "not logged in" is also what it says when its config needs
+            // no login, so Codex itself is asked before the user is.
+            if facts.signed_in == Some(false) && !fixture {
+                if let Ok(signed_in) = openremote_codex::signed_in(resolution).await {
+                    facts.signed_in = signed_in;
+                }
+            }
         }
         "grok" => {
             facts.version = probe_version(resolution).await;

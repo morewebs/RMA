@@ -247,16 +247,26 @@ impl Supervisor {
     /// offer.
     fn apps_not_offered(&self) -> Vec<String> {
         let (found, known) = self.look();
-        let offered: Vec<String> = self
+        let offered: Vec<openremote_core::Harness> = self
             .harnesses()
             .into_iter()
             .filter(|row| row.available)
-            .map(|row| row.id)
             .collect();
+        // The desktop app's Codex moves to a new folder with each update.
+        let still_there = |now: &openremote_core::Harness| {
+            offered.iter().any(|row| {
+                let moved = now.path != row.path
+                    && row.path.as_deref().is_some_and(|path| {
+                        let path = std::path::Path::new(path);
+                        openremote_codex::from_desktop_app(path) && !path.is_file()
+                    });
+                row.id == now.id && !moved
+            })
+        };
         HarnessRegistry::build(&found, &known)
             .harnesses()
             .iter()
-            .filter(|row| row.available && !offered.contains(&row.id))
+            .filter(|row| row.available && !still_there(row))
             .map(|row| row.id.clone())
             .collect()
     }

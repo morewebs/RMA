@@ -944,6 +944,57 @@ pub async fn commands(
     resolution: &Resolution,
     cwd: &std::path::Path,
 ) -> Result<openremote_harness::CommandCatalog, DriverError> {
+    let params = json!({"cwds": [cwd.to_string_lossy()]});
+    let limit = Duration::from_secs(30);
+    let result = ask_once(resolution, cwd, "skills/list", params, limit).await?;
+    Ok(openremote_harness::CommandCatalog {
+        commands: skills_from(&result)
+            .into_iter()
+            .map(
+                |(name, description, _)| openremote_harness::CommandDescriptor {
+                    name,
+                    description,
+                    argument_hint: None,
+                    aliases: Vec::new(),
+                },
+            )
+            .collect(),
+        agents: Vec::new(),
+    })
+}
+
+/// Whether Codex has the sign-in it needs, in the app-server's words. `codex
+/// login status` only says whether an OpenAI login is saved, and that is a no
+/// for a Codex whose config sends it to another provider. `None` is that one:
+/// nobody is signed in, and nobody has to be.
+pub async fn signed_in(resolution: &Resolution) -> Result<Option<bool>, DriverError> {
+    let limit = Duration::from_secs(10);
+    let cwd = std::env::temp_dir();
+    let params = json!({"refreshToken": false});
+    let answer = ask_once(resolution, &cwd, "account/read", params, limit).await?;
+    Ok(sign_in_from(&answer))
+}
+
+fn sign_in_from(answer: &Value) -> Option<bool> {
+    if answer
+        .get("account")
+        .is_some_and(|account| !account.is_null())
+    {
+        return Some(true);
+    }
+    let not_needed = answer.get("requiresOpenaiAuth").and_then(Value::as_bool) == Some(false);
+    (!not_needed).then_some(false)
+}
+
+/// One question to a short-lived app-server: its handshake, `method`, and the
+/// result.
+async fn ask_once(
+    resolution: &Resolution,
+    cwd: &std::path::Path,
+    method: &str,
+    params: Value,
+    limit: Duration,
+) -> Result<Value, DriverError> {
     use tokio::io::AsyncBufReadExt;
     let (program, mut argv): (PathBuf, Vec<std::ffi::OsString>) = match resolution {
         Resolution::Executable(path) => (path.clone(), Vec::new()),
@@ -967,7 +1018,7 @@ pub async fn commands(
     command.creation_flags(openremote_harness::creation_flags());
     let mut child = command
         .spawn()
-        .map_err(|e| DriverError::Spawn(format!("codex commands: {e}")))?;
+        .map_err(|e| DriverError::Spawn(format!("codex {method}: {e}")))?;
     let mut stdin = child
         .stdin
         .take()
@@ -976,7 +1027,6 @@ pub async fn commands(
         .stdout
         .take()
         .ok_or_else(|| DriverError::Spawn("stdout not piped".into()))?;
-    let cwd_text = cwd.to_string_lossy().into_owned();
     let exchange = async {
         let frames = [
             json!({"id": 1, "method": "initialize", "params": {
@@ -984,7 +1034,7 @@ pub async fn commands(
                 "capabilities": {"experimentalApi": true}
             }}),
             json!({"method": "initialized", "params": {}}),
-            json!({"id": 2, "method": "skills/list", "params": {"cwds": [cwd_text]}}),
+            json!({"id": 2, "method": method, "params": params}),
         ];
         for frame in frames {
             let mut line = serde_json::to_string(&frame).expect("frame serializes");
@@ -1003,38 +1053,24 @@ pub async fn commands(
         }
         Ok(None)
     };
-    let answer = tokio::time::timeout(Duration::from_secs(30), exchange).await;
+    let answer = tokio::time::timeout(limit, exchange).await;
     kill_tree(&mut child).await;
     let frame = match answer {
         Ok(Ok(Some(frame))) => frame,
         Ok(Ok(None)) => {
-            return Err(DriverError::Protocol(
-                "codex closed before skills/list".into(),
-            ));
+            return Err(DriverError::Protocol(format!(
+                "codex closed before {method}"
+            )));
         }
         Ok(Err(e)) => return Err(e.into()),
-        Err(_) => return Err(DriverError::Protocol("codex skills/list timed out".into())),
+        Err(_) => return Err(DriverError::Protocol(format!("codex {method} timed out"))),
     };
     if let Some(error) = frame.get("error") {
         return Err(DriverError::Harness(format!(
-            "codex rejected skills/list: {error}"
+            "codex rejected {method}: {error}"
         )));
     }
-    let result = frame.get("result").cloned().unwrap_or(Value::Null);
-    Ok(openremote_harness::CommandCatalog {
-        commands: skills_from(&result)
-            .into_iter()
-            .map(
-                |(name, description, _)| openremote_harness::CommandDescriptor {
-                    name,
-                    description,
-                    argument_hint: None,
-                    aliases: Vec::new(),
-                },
-            )
-            .collect(),
-        agents: Vec::new(),
-    })
+    Ok(frame.get("result").cloned().unwrap_or(Value::Null))
 }
 
 async fn kill_and_reap(
@@ -2493,6 +2529,20 @@ fn review_target(args: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_a_codex_that_needs_a_login_and_has_none_is_signed_out() {
+        // The answers of codex 0.169.
+        let asked = |account: Value, needs: bool| {
+            sign_in_from(&json!({"account": account, "requiresOpenaiAuth": needs}))
+        };
+        assert_eq!(asked(json!({"type": "chatgpt"}), true), Some(true));
+        assert_eq!(asked(json!({"type": "apiKey"}), true), Some(true));
+        assert_eq!(asked(Value::Null, true), Some(false));
+        assert_eq!(asked(Value::Null, false), None);
+        // One that does not say is taken at the CLI's word.
+        assert_eq!(sign_in_from(&json!({})), Some(false));
+    }
 
     #[test]
     fn a_review_names_its_target_the_way_codex_takes_it() {
