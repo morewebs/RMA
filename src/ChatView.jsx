@@ -1113,7 +1113,7 @@ export default function ChatView({
       ? { model: true, effort: chat.harness === 'kilo' && harness.honors?.effort === true, fast: false }
       : { model: false, effort: false, fast: false })
   const canChange = planAccount
-    ? { model: true, effort: false, fast: false }
+    ? { model: true, effort: true, fast: false }
     : chat.running
     ? { ...live, model: true }
     : { model: true, effort: true, fast: Boolean(harness?.fast_supported) }

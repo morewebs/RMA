@@ -4359,16 +4359,21 @@ impl Supervisor {
                         .into(),
                 ));
             }
-            if let Some(model) = settings.model.as_deref() {
-                let available = self
-                    .plan_models(account)
-                    .await?
-                    .iter()
-                    .any(|entry| entry.model == model);
-                if !available {
-                    return Err(SupervisorError::Conflict(
-                        "Choose a model available to this ChatGPT plan.".into(),
-                    ));
+            let effort = settings.effort.as_deref().filter(|e| !e.trim().is_empty());
+            if settings.model.is_some() || effort.is_some() {
+                let models = self.plan_models(account).await?;
+                if let Some(model) = settings.model.as_deref() {
+                    if !models.iter().any(|entry| entry.model == model) {
+                        return Err(SupervisorError::Conflict(
+                            "Choose a model available to this ChatGPT plan.".into(),
+                        ));
+                    }
+                }
+                let model = settings.model.as_deref().or(session.model.as_deref());
+                if let Some(reason) =
+                    effort.and_then(|effort| refuse_effort(&models, model, effort))
+                {
+                    return Err(SupervisorError::Conflict(reason));
                 }
             }
             return Ok(());

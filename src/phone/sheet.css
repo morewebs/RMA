@@ -100,7 +100,7 @@ html .nc-menu[data-phone-sheet] .nc-title {
   font: 600 16px/22px var(--font-sans);
 }
 
-html .nc-menu[data-phone-sheet] :is(.nc-item, .nc-footer button) {
+html .nc-menu[data-phone-sheet] :is(.nc-item, .nc-footer button, .nc-footer a) {
   min-height: 52px;
   padding: 8px 12px;
   border-radius: 14px;

@@ -463,7 +463,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
           </p>}
           {firstPlanSignIn && settled?.ok && <>
             <p className="si-hint">In this preview, chats stay on this computer. Coding tools and plugins are unavailable.</p>
-            <ChatGPTUsageLink />
+            <ChatGPTUsageLink className="si-key-help" />
           </>}
           {address && (
             <section className="si-handoff" aria-label="Browser sign-in">

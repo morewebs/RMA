@@ -1210,6 +1210,7 @@ html[data-reduce-motion] .cv-caret {
 .cv-notice-act {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   justify-content: center;
   height: 28px;
   padding: 0 6px;

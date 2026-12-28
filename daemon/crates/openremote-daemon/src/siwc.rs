@@ -65,10 +65,12 @@ impl Tokens {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Model {
     pub slug: String,
     pub display_name: String,
+    /// The thinking levels a plan chat can run this model at.
+    pub reasoning_efforts: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -853,9 +855,56 @@ struct Catalog {
 
 #[derive(Deserialize)]
 struct CatalogModel {
+    slug: String,
+    display_name: String,
     visibility: String,
-    #[serde(flatten)]
-    model: Model,
+    supported_in_api: Option<bool>,
+    supported_reasoning_levels: Option<Vec<ReasoningLevel>>,
+}
+
+#[derive(Deserialize)]
+struct ReasoningLevel {
+    effort: String,
+}
+
+/// Levels that need Codex's own agents, which a plan chat runs without. Codex
+/// takes them there and quietly runs a lower level, or none at all.
+const AGENT_LEVELS: &[&str] = &["ultra", "persistent"];
+
+/// The models a chat can pick, as Codex lists them for its own sign-in: the
+/// ones OpenAI hides from its short list are here too, after the others, so
+/// the first model is always one it recommends.
+fn pickable(catalog: Catalog) -> Vec<Model> {
+    let (listed, hidden): (Vec<_>, Vec<_>) = catalog
+        .models
+        .into_iter()
+        .filter(|entry| {
+            matches!(entry.visibility.as_str(), "list" | "hide")
+                && entry.supported_in_api != Some(false)
+                && !entry.slug.trim().is_empty()
+                && !entry.display_name.trim().is_empty()
+        })
+        .partition(|entry| entry.visibility == "list");
+    if listed.is_empty() {
+        return Vec::new();
+    }
+    listed
+        .into_iter()
+        .chain(hidden)
+        .map(|entry| Model {
+            slug: entry.slug,
+            display_name: entry.display_name,
+            reasoning_efforts: entry
+                .supported_reasoning_levels
+                .unwrap_or_default()
+                .into_iter()
+                .map(|level| level.effort)
+                .filter(|effort| {
+                    !effort.trim().is_empty() && !AGENT_LEVELS.contains(&effort.as_str())
+                })
+                .collect(),
+        })
+        .collect()
 }
 
 pub async fn models(access_token: &str) -> Result<Vec<Model>, Error> {
@@ -872,17 +921,7 @@ pub async fn models(access_token: &str) -> Result<Vec<Model>, Error> {
     if status != StatusCode::OK {
         return Err(status_error(status));
     }
-    let catalog: Catalog = read_json(response).await?;
-    Ok(catalog
-        .models
-        .into_iter()
-        .filter_map(|entry| {
-            (entry.visibility == "list"
-                && !entry.model.slug.trim().is_empty()
-                && !entry.model.display_name.trim().is_empty())
-            .then_some(entry.model)
-        })
-        .collect())
+    Ok(pickable(read_json(response).await?))
 }
 
 #[cfg(test)]
@@ -898,6 +937,46 @@ mod tests {
             subject: "two-distinct-registrations-can-share-this-subject".to_owned(),
             email: Some("test@example.invalid".to_owned()),
         }
+    }
+
+    fn models_in(catalog: serde_json::Value) -> Vec<Model> {
+        pickable(serde_json::from_value(catalog).unwrap())
+    }
+
+    #[test]
+    fn a_plan_offers_hidden_models_last_and_each_ones_own_levels() {
+        let models = models_in(serde_json::json!({"models": [
+            {"slug": "reserve", "display_name": "Reserve", "visibility": "hide",
+             "supported_in_api": true, "supported_reasoning_levels": [{"effort": "high"}]},
+            {"slug": "astra", "display_name": "Astra", "visibility": "list",
+             "supported_in_api": true, "supported_reasoning_levels": [
+                {"effort": "low", "description": "Quick"}, {"effort": "max"},
+                {"effort": "ultra"}, {"effort": "persistent"}]},
+            {"slug": "plain", "display_name": "Plain", "visibility": "list"},
+            {"slug": "app-only", "display_name": "App only", "visibility": "list",
+             "supported_in_api": false},
+            {"slug": "gone", "display_name": "Gone", "visibility": "none"},
+        ]}));
+        let rows: Vec<_> = models
+            .iter()
+            .map(|model| (model.slug.as_str(), model.reasoning_efforts.join(",")))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("astra", "low,max".to_owned()),
+                ("plain", String::new()),
+                ("reserve", "high".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn hidden_models_alone_are_no_list() {
+        let models = models_in(serde_json::json!({"models": [
+            {"slug": "reserve", "display_name": "Reserve", "visibility": "hide"},
+        ]}));
+        assert!(models.is_empty());
     }
 
     #[test]

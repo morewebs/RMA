@@ -602,7 +602,7 @@ impl Supervisor {
                 model: model.slug,
                 display_name: Some(model.display_name),
                 resolved_model: None,
-                reasoning_efforts: vec![],
+                reasoning_efforts: model.reasoning_efforts,
                 is_default: index == 0,
                 detail: None,
                 note: None,

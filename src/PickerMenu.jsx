@@ -266,6 +266,7 @@ export default function PickerMenu({
       return
     }
     if (e.target.closest?.('.nc-controls')) return
+    if (e.key === 'Enter' && e.target.closest?.('.nc-footer')) return
     const typingInQuery = searchRef.current === e.target
     // Left and Right fold and unfold the section the cursor is in. In a
     // search they belong to the text caret, and nothing is folded.

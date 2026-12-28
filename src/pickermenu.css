@@ -357,7 +357,7 @@
   border-top: 1px solid var(--menu-rule);
 }
 
-.nc-footer button {
+.nc-footer :is(button, a) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -369,20 +369,21 @@
   background: none;
   color: var(--text-2);
   font: 400 var(--type-ui) var(--font-sans);
+  text-decoration: none;
   cursor: default;
   text-align: left;
 }
 
-.nc-footer button:hover {
+.nc-footer :is(button, a):hover {
   background: var(--menu-fill);
   color: var(--text-1);
 }
 
-.nc-footer button:active {
+.nc-footer :is(button, a):active {
   background: var(--menu-press);
 }
 
-.nc-footer button:focus-visible {
+.nc-footer :is(button, a):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
   color: var(--text-1);
@@ -415,7 +416,7 @@
 }
 
 .nc-menu.is-phone .nc-item,
-.nc-menu.is-phone .nc-footer button {
+.nc-menu.is-phone .nc-footer :is(button, a) {
   min-height: var(--control-touch);
 }
 
@@ -440,7 +441,7 @@
   font-size: 14px;
 }
 
-.nc-menu.is-phone .nc-footer button {
+.nc-menu.is-phone .nc-footer :is(button, a) {
   padding: 0 12px;
   border-radius: 8px;
   font-size: 14px;

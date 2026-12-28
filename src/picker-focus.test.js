@@ -42,3 +42,9 @@ test('the outside click is taken in the capture phase and stopped there', () => 
   assert.match(source, /e\.stopPropagation\(\)\s*\n\s*closeRef\.current\(\)/)
   assert.match(source, /window\.removeEventListener\('mousedown', close, true\)/)
 })
+
+test('Enter on a footer link or button is its own, not a pick from the list', () => {
+  const footer = source.indexOf("if (e.key === 'Enter' && e.target.closest?.('.nc-footer')) return")
+  assert.ok(footer > 0)
+  assert.ok(footer < source.indexOf("} else if (e.key === 'Enter') {"))
+})
