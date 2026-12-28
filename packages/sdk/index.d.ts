@@ -121,11 +121,24 @@ export interface SseEvent<T = unknown> {
   data: T;
 }
 
-export interface MachineView {
+export interface Machine {
   id: string;
   name: string;
+  platform: string;
   status: string;
+  /** True for the computer the service runs on. */
+  this_machine: boolean;
   [key: string]: unknown;
+}
+
+/** A machine with its Apps and chats, as the grid shows it. */
+export interface MachineView {
+  machine: Machine;
+  harnesses: Record<string, unknown>[];
+  sessions: Session[];
+  presence: boolean[];
+  installable: Record<string, unknown>[];
+  install_command?: string;
 }
 
 export interface BotSummary {
@@ -389,7 +402,7 @@ export class OpenRemoteClient {
   readonly machines: {
     list(): Promise<MachineView[]>;
     get(id: string): Promise<MachineView>;
-    create(machine: Record<string, unknown>, options?: RequestIdOptions): Promise<MachineView>;
+    create(machine: Record<string, unknown>, options?: RequestIdOptions): Promise<Machine>;
     remove(id: string, options?: RequestIdOptions): Promise<Record<string, unknown>>;
   };
 

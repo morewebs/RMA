@@ -79,7 +79,7 @@ my-harness/
 - `harness.api` is this contract's version. Version 1 is the only one.
 - `id` is lowercase letters, digits and dashes, up to 64. It must be unique on
   the machine and must not be one of `claude`, `codex`, `grok`, `pi`,
-  `opencode`, `agy`, `muse`.
+  `opencode`, `agy`, `kilo`, `muse`, `freehand`.
 - `name` is shown verbatim in the console.
 - `icon` is optional: the harness's mark, a relative path inside the plugin
   folder to an `.svg` or `.png` of at most 128 KiB (a PNG at most 1024 x 1024

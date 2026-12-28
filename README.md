@@ -172,7 +172,7 @@ Agent teams are tested with Claude Code, Codex and OpenCode as leads and workers
 
 ## More in the box
 
-A Task Board, automations on a schedule or webhook, bots with editable instructions and memory, a built-in browser agents can drive, and plugins. [Browse plugins](https://github.com/morewebs/OpenRemote-plugins) · [Build with the SDK](https://github.com/morewebs/rma-sdk)
+A Task Board, automations on a schedule or webhook, bots with editable instructions and memory, a built-in browser agents can drive, and plugins. [Browse plugins](https://github.com/morewebs/RMA-plugins) · [Build with the SDK](https://github.com/morewebs/rma-sdk)
 
 - **Work side by side.** Run as many chats as your machines can handle. Follow up to four in one window, or use Race to send the same prompt to multiple Apps.
 - **Review and undo.** See what a chat changed (`/diff`), comment on individual lines and send the comments back together, restore a turn's snapshot, or fork the chat. Agent team workers can each take their own git worktree.

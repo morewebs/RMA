@@ -29,7 +29,7 @@ Examples in this repository:
 
 The official catalog is the repository's own
 `.claude-plugin/marketplace.json`. OpenRemote's official plugins also
-live in [OpenRemote-plugins](https://github.com/morewebs/OpenRemote-plugins),
+live in [RMA-plugins](https://github.com/morewebs/RMA-plugins),
 each in a folder of its own beside that repository's catalog: its
 `worktrunk` is a process plugin with ten agent tools, a sidebar view and a
 composer button whose pages ask its program, and its own install and
@@ -37,7 +37,7 @@ update of the tool it drives (its `DESIGN.md` says why each part is the
 way it is).
 
 To feature a plugin in Discover's NEW! section, add the `new` keyword to
-its entry in the official OpenRemote-plugins catalog. Remove the keyword
+its entry in the official RMA-plugins catalog. Remove the keyword
 to take it out of NEW! without removing it from Discover. If no official
 entries are featured, the section is omitted.
 
@@ -472,7 +472,7 @@ and a plugin with a harness can't be for one project.
 
 ## Trying a plugin
 
-Install it from its folder: Plugins, install from a file or link,
+Install it from its folder: Skills & Plugins, Plugins, Install a plugin,
 Folder. The review shows what OpenRemote read. A process plugin's stderr
 and its `log` lines appear on the daemon's stderr, prefixed with its id.
 

@@ -352,7 +352,7 @@ Its chats, its network and its voice models are its program's, which the
 daemon gates by the install record: from its pages, `chats.*`, `fetch` and
 `models.*` are refused. `ui.connectModels` works. The
 Worktrunk plugin (`worktrunk` in
-[OpenRemote-plugins](https://github.com/morewebs/OpenRemote-plugins)) is a
+[RMA-plugins](https://github.com/morewebs/RMA-plugins)) is a
 complete example.
 
 ## How it works
