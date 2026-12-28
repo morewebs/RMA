@@ -3355,6 +3355,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "flate2",
+ "fs2",
  "futures-util",
  "http",
  "http-body-util",
@@ -3569,7 +3570,7 @@ dependencies = [
 
 [[package]]
 name = "openremote-ui-desktop"
-version = "0.6.25"
+version = "0.6.26"
 dependencies = [
  "adblock",
  "android_system_properties",

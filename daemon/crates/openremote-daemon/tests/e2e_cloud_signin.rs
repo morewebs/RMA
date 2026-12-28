@@ -5,8 +5,8 @@ mod common;
 
 use common::{call, raw_http, start_cloud_daemon};
 use fake_cloud::FakeCloud;
-use openremote_cloud::CloudConfig;
 use openremote_cloud::https::Http;
+use openremote_cloud::{Cloud, CloudConfig, CloudError};
 
 fn config(cloud: &FakeCloud, name: &str) -> CloudConfig {
     CloudConfig {
@@ -351,6 +351,39 @@ async fn an_ended_account_sign_in_is_told_while_the_computer_stays_online() {
 
     assert_eq!(browser_sign_in(&daemon).await.0, 200);
     assert_eq!(view().await["account_sign_in_ended"], false);
+}
+
+/// An installed app and a development build use the same data folder. Each
+/// refresh token works once, so a daemon that sent the one it read at its own
+/// start would end the sign-in for both.
+#[tokio::test]
+async fn two_apps_on_one_data_folder_keep_one_account_sign_in() {
+    let cloud = FakeCloud::start().await;
+    cloud.set_short_tokens(true);
+    let daemon = start_cloud_daemon(&[], Some(config(&cloud, "desk-shared"))).await;
+    assert_eq!(browser_sign_in(&daemon).await.0, 200);
+    let open = || Cloud::open(config(&cloud, "desk-shared"), daemon.data_dir());
+    let (installed, development) = (open(), open());
+    for _ in 0..3 {
+        installed.account_token().await.expect("the installed app");
+        development
+            .account_token()
+            .await
+            .expect("the development build");
+    }
+    let (one, other) = tokio::join!(installed.account_token(), development.account_token());
+    one.expect("the installed app, at the same moment");
+    other.expect("the development build, at the same moment");
+
+    // Signing out in one of them ends it in the others, and none of them
+    // writes the old sign-in back.
+    call(&daemon, "POST", "/cloud/signout", None).await;
+    assert!(matches!(
+        installed.account_token().await,
+        Err(CloudError::SignedOut)
+    ));
+    assert_eq!(installed.view()["account_sign_in_ended"], true);
+    assert!(!open().can_manage_account());
 }
 
 #[tokio::test]
