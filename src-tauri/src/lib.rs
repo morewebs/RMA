@@ -20,6 +20,8 @@ mod features;
 // free-floating window.
 #[cfg(desktop)]
 mod geometry;
+#[cfg(target_os = "linux")]
+mod linux_window;
 #[cfg(mobile)]
 mod mobile;
 // Native-only foundation: owning features create the windows they need.

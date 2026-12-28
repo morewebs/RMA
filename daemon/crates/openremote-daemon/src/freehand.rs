@@ -12,7 +12,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use openremote_core::fsx::write_private;
-use openremote_harness::paths::{home_dir, under, which};
+use openremote_harness::paths::{app_command, home_dir, under, which};
 use openremote_harness::{AccountLaunch, DriverError, ModelDescriptor, Resolution, SpawnOptions};
 use serde_json::Value;
 use tokio::process::Command;
@@ -77,9 +77,9 @@ impl FreehandTarget {
 
     pub fn command(&self, args: &[String]) -> Result<Command, DriverError> {
         let mut command = match self {
-            Self::Native(Resolution::Executable(path)) => Command::new(path),
+            Self::Native(Resolution::Executable(path)) => app_command(path),
             Self::Native(Resolution::NodeScript { node, script }) => {
-                let mut cmd = Command::new(node);
+                let mut cmd = app_command(node);
                 cmd.arg(script);
                 cmd
             }

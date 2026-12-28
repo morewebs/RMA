@@ -506,9 +506,9 @@ pub fn spawn_codex_login(
         return Err("Use a named App account to connect a ChatGPT plan.".into());
     }
     let mut command = match resolution {
-        Resolution::Executable(path) => tokio::process::Command::new(path),
+        Resolution::Executable(path) => openremote_harness::paths::app_command(path),
         Resolution::NodeScript { node, script } => {
-            let mut command = tokio::process::Command::new(node);
+            let mut command = openremote_harness::paths::app_command(node);
             command.arg(script);
             command
         }
@@ -754,7 +754,7 @@ pub async fn spawn_login(
     };
     full.extend(argv.iter().map(|arg| (*arg).into()));
 
-    let mut command = tokio::process::Command::new(&program);
+    let mut command = openremote_harness::paths::app_command(&program);
     command.args(&full);
     let catcher = PageCatcher::install(&mut command);
     // Only Claude Code prints a second link, one that needs a pasted code.

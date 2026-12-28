@@ -8,7 +8,7 @@
 //! with no Homebrew, nvm or npm folder on it.
 
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
@@ -16,7 +16,7 @@ use std::sync::RwLock;
 static SHELL_DIRS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
 /// Look in these too from now on. True when that adds a folder.
-pub fn also_search(path: &std::ffi::OsStr) -> bool {
+pub fn also_search(path: &OsStr) -> bool {
     let known = search_dirs();
     let new: Vec<PathBuf> = env::split_paths(path)
         .filter(|dir| dir.is_absolute() && !known.contains(dir))
@@ -60,6 +60,26 @@ pub fn search_dirs() -> Vec<PathBuf> {
 /// one.
 pub fn search_path() -> Option<OsString> {
     env::join_paths(search_dirs()).ok()
+}
+
+/// The command that starts an App, with [`search_path`] as its PATH: an App
+/// is started where it was found, however long ago RMA was. Set anything else
+/// after it, and that wins.
+pub fn app_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    if let Some(path) = search_path() {
+        command.env("PATH", path);
+    }
+    command
+}
+
+/// Every file named `name` in the folders programs are installed in.
+pub fn which_all(name: &str) -> Vec<PathBuf> {
+    search_dirs()
+        .into_iter()
+        .map(|dir| dir.join(name))
+        .filter(|candidate| candidate.is_file())
+        .collect()
 }
 
 /// The first file named `name` in the folders programs are installed in.

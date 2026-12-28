@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use openremote_harness::paths::app_command;
 use openremote_harness::{AccountLaunch, DriverError, LineReader, Resolution, kill_tree};
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
@@ -311,7 +312,7 @@ pub(crate) fn command(resolution: &Resolution) -> Result<Command, DriverError> {
     let mut command = match resolution {
         Resolution::Executable(path) => {
             let program = crate::resolve::current(path);
-            let mut command = Command::new(&program);
+            let mut command = app_command(&program);
             match crate::resolve::release_info(&program) {
                 Some(info) => command.env("MUSE_RELEASE_INFO", info),
                 None => command.env_remove("MUSE_RELEASE_INFO"),
@@ -319,7 +320,7 @@ pub(crate) fn command(resolution: &Resolution) -> Result<Command, DriverError> {
             command
         }
         Resolution::NodeScript { node, script } => {
-            let mut command = Command::new(node);
+            let mut command = app_command(node);
             command.arg(script);
             command
         }

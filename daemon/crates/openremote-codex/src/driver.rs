@@ -15,12 +15,13 @@ use std::time::Duration;
 
 use openremote_core::{DecisionKind, DecisionOption, TurnOutcome};
 use openremote_harness::events::{ApprovalRequest, DecisionSpec};
+use openremote_harness::paths::app_command;
 use openremote_harness::{
     DriverError, DriverEvent, Prompt, Resolution, SessionSettings, SpawnOptions, kill_tree,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 use uuid::Uuid;
 
@@ -277,7 +278,7 @@ impl Driver {
         let plan_token = opts.codex_plan_token.as_ref();
         let chatgpt_plan = plan_token.is_some();
         let managed_account = opts.account.is_some();
-        let mut command = Command::new(&program);
+        let mut command = app_command(&program);
         command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         command
             .args(&argv)
@@ -1036,7 +1037,7 @@ async fn ask_once(
         }
     };
     argv.extend(["app-server".into(), "--listen".into(), "stdio://".into()]);
-    let mut command = Command::new(&program);
+    let mut command = app_command(&program);
     command
         .args(&argv)
         .current_dir(cwd)

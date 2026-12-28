@@ -41,7 +41,7 @@ use windows::core::{Interface, BOOL, HSTRING, PWSTR};
 use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 
-use super::KeyPress;
+use super::{FindState, KeyPress, PermissionAsk, Status, TAKEN};
 
 /// The tabs' browser arguments. Every tab shares one WebView2 profile, and
 /// WebView2 refuses a second set of arguments for a profile already open,
@@ -51,37 +51,6 @@ use super::KeyPress;
 /// browse.
 pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
      --disable-backgrounding-occluded-windows";
-
-/// Keys the browser takes while a page has focus, in the console's own
-/// chord form (shortcuts.js). The browser's (Chrome's) and the app's
-/// global ones; the console decides what each does.
-const TAKEN: &[&str] = &[
-    "Mod+T",
-    "Mod+W",
-    "Mod+L",
-    "Mod+F",
-    "Mod+R",
-    "F5",
-    "Mod+D",
-    "Mod+H",
-    "Mod+J",
-    "Mod+Tab",
-    "Mod+Shift+Tab",
-    "Mod+Shift+T",
-    "Mod+Shift+N",
-    "Mod+Shift+B",
-    "Alt+Left",
-    "Alt+Right",
-    "F12",
-    "Mod+K",
-    "Mod+/",
-    "Mod+N",
-    "Mod+B",
-    "Mod+,",
-    "Mod+=",
-    "Mod+-",
-    "Mod+0",
-];
 
 /// A virtual key and the modifiers held, as a chord.
 fn chord(vk: u32) -> Option<String> {
@@ -244,21 +213,6 @@ unsafe fn watch_page(core: &ICoreWebView2, app: &AppHandle, tab: &str) {
         }));
         let _ = unsafe { core12.add_StatusBarTextChanged(&status, &mut token) };
     }
-}
-
-/// A link's address under the pointer (empty when it leaves).
-#[derive(Clone, serde::Serialize)]
-struct Status {
-    tab: String,
-    text: String,
-}
-
-/// Find-in-page matches.
-#[derive(Clone, serde::Serialize)]
-struct FindState {
-    tab: String,
-    count: i32,
-    active: i32,
 }
 
 /// The whole of a small stream (a favicon), or None past 1 MB.
@@ -509,16 +463,6 @@ fn permission_kind(kind: COREWEBVIEW2_PERMISSION_KIND) -> &'static str {
         COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE => "files",
         _ => "other",
     }
-}
-
-/// A site's permission request, as the console shows it.
-#[derive(Clone, serde::Serialize)]
-pub struct PermissionAsk {
-    pub tab: String,
-    pub id: u64,
-    pub origin: String,
-    pub kind: &'static str,
-    pub label: String,
 }
 
 /// Hook what a page asks of the browser itself: permissions (held until

@@ -7,21 +7,21 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use openremote_harness::paths::app_command;
 use openremote_harness::{
     AgentDescriptor, CommandCatalog, CommandDescriptor, DriverError, Resolution, kill_tree,
 };
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
+use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::listen::{Wire, parse_listen_line};
+use crate::listen::{ASK_TIMEOUT, Wire, serve};
 
 pub async fn commands(resolution: &Resolution, cwd: &Path) -> Result<CommandCatalog, DriverError> {
     let mut command = match resolution {
-        Resolution::Executable(path) => Command::new(path),
+        Resolution::Executable(path) => app_command(path),
         Resolution::NodeScript { node, script } => {
-            let mut c = Command::new(node);
+            let mut c = app_command(node);
             c.arg(script);
             c
         }
@@ -40,34 +40,14 @@ pub async fn commands(resolution: &Resolution, cwd: &Path) -> Result<CommandCata
         .kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
-    let mut child = command
-        .spawn()
-        .map_err(|e| DriverError::Spawn(format!("opencode commands: {e}")))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| DriverError::Spawn("stdout not piped".into()))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| DriverError::Spawn("stderr not piped".into()))?;
+    let late = || DriverError::Protocol("opencode did not answer in time".into());
+    let until = Instant::now() + Duration::from_secs(30);
+    let mut server = tokio::time::timeout_at(until, serve(&mut command, ASK_TIMEOUT))
+        .await
+        .map_err(|_| late())??;
     let ask = async {
-        let mut lines = BufReader::new(stdout).lines();
-        let (wire, port) = loop {
-            let Some(line) = lines.next_line().await? else {
-                let detail = crate::driver::stderr_excerpt(stderr).await;
-                return Err(if detail.is_empty() {
-                    DriverError::Protocol("opencode exited before listening".into())
-                } else {
-                    DriverError::Protocol(format!("opencode exited before listening: {detail}"))
-                });
-            };
-            if let Some(heard) = parse_listen_line(&line) {
-                break heard;
-            }
-        };
-        let client = crate::http::HttpClient::new(port, &password);
-        let (commands_path, agents_path) = if wire == Wire::V2 {
+        let client = crate::http::HttpClient::new(server.port, &password);
+        let (commands_path, agents_path) = if server.wire == Wire::V2 {
             ("/api/command", "/api/agent")
         } else {
             ("/command", "/agent")
@@ -76,14 +56,9 @@ pub async fn commands(resolution: &Resolution, cwd: &Path) -> Result<CommandCata
         let agents = client.get(agents_path).await?;
         Ok::<_, DriverError>(catalog(&commands, &agents))
     };
-    let answer = tokio::time::timeout(Duration::from_secs(30), ask).await;
-    kill_tree(&mut child).await;
-    match answer {
-        Ok(result) => result,
-        Err(_) => Err(DriverError::Protocol(
-            "opencode did not answer in time".into(),
-        )),
-    }
+    let answer = tokio::time::timeout_at(until, ask).await;
+    kill_tree(&mut server.child).await;
+    answer.unwrap_or_else(|_| Err(late()))
 }
 
 /// OpenCode's command and agent lists in its own words. A primary agent is

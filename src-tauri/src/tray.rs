@@ -31,7 +31,7 @@ impl TrayPrefs {
 pub struct TrayView {
     keep_running: bool,
     machine: bool,
-    /// False where no tray could be shown (no appindicator on this Linux).
+    /// False where no tray can be shown (a Linux desktop without one).
     available: bool,
 }
 
@@ -80,7 +80,45 @@ fn save(app: &AppHandle, prefs: &TrayPrefs) {
 /// Whether closing the window should hide it instead of quitting.
 pub fn keeps_running(app: &AppHandle) -> bool {
     let state = app.state::<TrayState>();
-    wanted(&state) && state.icon.lock().expect("tray lock").is_some()
+    wanted(&state) && state.icon.lock().expect("tray lock").is_some() && desktop_shows_icons()
+}
+
+/// Whether the desktop has a place for tray icons. On Linux an icon can be
+/// built where nothing draws it (GNOME without its extension), and a window
+/// hidden there has no way back. The desktop's tray registers itself on the
+/// session bus.
+#[cfg(target_os = "linux")]
+fn desktop_shows_icons() -> bool {
+    use gtk::gio;
+    use gtk::prelude::ToVariant;
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>) else {
+        return false;
+    };
+    bus.call_sync(
+        Some(WATCHER),
+        "/StatusNotifierWatcher",
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        Some(&(WATCHER, "IsStatusNotifierHostRegistered").to_variant()),
+        None,
+        gio::DBusCallFlags::NO_AUTO_START,
+        500,
+        None::<&gio::Cancellable>,
+    )
+    .ok()
+    .and_then(|answer| answer.child_value(0).as_variant()?.get::<bool>())
+    .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn desktop_shows_icons() -> bool {
+    true
+}
+
+/// Whether RMA can go on in the tray at all.
+fn available(state: &TrayState) -> bool {
+    !*state.unavailable.lock().expect("tray lock") && desktop_shows_icons()
 }
 
 fn wanted(state: &TrayState) -> bool {
@@ -261,7 +299,7 @@ pub fn ask_before_quitting(window: &tauri::Window) -> bool {
     if state.asking.swap(true, Ordering::SeqCst) {
         return true;
     }
-    let can_stay = !*state.unavailable.lock().expect("tray lock");
+    let can_stay = available(&state);
     let buttons = if can_stay {
         MessageDialogButtons::YesNoCancelCustom(KEEP.into(), QUIT.into(), CANCEL.into())
     } else {
@@ -304,11 +342,10 @@ pub fn ask_before_quitting(window: &tauri::Window) -> bool {
 fn view(app: &AppHandle) -> TrayView {
     let state = app.state::<TrayState>();
     let prefs = state.prefs.lock().expect("tray lock").clone();
-    let unavailable = *state.unavailable.lock().expect("tray lock");
     TrayView {
         keep_running: prefs.effective(),
         machine: prefs.machine,
-        available: !unavailable,
+        available: available(&state),
     }
 }
 

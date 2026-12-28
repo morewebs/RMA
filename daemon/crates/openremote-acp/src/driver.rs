@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use openremote_harness::line_reader::MAX_LINE_BYTES;
+use openremote_harness::paths::app_command;
 use openremote_harness::{
     DriverError, DriverEvent, LineReader, ModelDescriptor, Prompt, Resolution, SessionSettings,
     SpawnOptions, kill_tree,
@@ -267,7 +268,7 @@ impl Driver {
             }
         };
 
-        let mut command = Command::new(&program);
+        let mut command = app_command(&program);
         command.args(&prefix);
         if let Some(account) = &opts.account {
             command.args(&account.args);

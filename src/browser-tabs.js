@@ -257,12 +257,31 @@ export function canUse(features, name) {
   return Boolean(features && features[name])
 }
 
-/// Whether the shell answered and has none of the extras (find in page, the
-/// element picker, device view, forgetting a site). Used for the one line the
-/// view says when the browser is otherwise working without them.
+/// Where find in page stands. An engine that counts the matches but doesn't
+/// say which one is shown answers 0 for it.
+export function matchesText({ count, active }) {
+  if (active > 0) return `${active} of ${count}`
+  return count === 1 ? '1 match' : `${count} matches`
+}
+
+const EXTRAS = [
+  ['find', 'find in page'],
+  ['cdp', 'selecting an element'],
+  ['viewport', 'device view'],
+  ['clear_site', 'clearing site data'],
+]
+
+/// The extras the shell answered it doesn't have, in words, for the one line
+/// the view says when the browser is otherwise working without them. Null when
+/// nothing is missing, or before the shell has answered.
 export function extrasMissing(features) {
-  if (features == null) return false
-  return !Object.values(features).some(Boolean)
+  if (features == null) return null
+  const names = EXTRAS.filter(([id]) => !features[id]).map(([, name]) => name)
+  if (!names.length) return null
+  const last = names.pop()
+  const all = names.length ? `${names.join(', ')} and ${last}` : last
+  const line = `${all} ${names.length ? 'are' : 'is'} not available on this platform.`
+  return line.charAt(0).toUpperCase() + line.slice(1)
 }
 
 /// the tab is not there.

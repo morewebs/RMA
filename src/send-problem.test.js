@@ -10,6 +10,8 @@ test('a failed send says what became of the message, and names no part of RMA', 
   assert.equal(sendProblem(new TypeError('Failed to fetch')), lost)
   assert.equal(sendProblem(failed('The daemon did not answer in time', { status: 0, code: 'timeout' })), lost)
   assert.equal(sendProblem(failed('the daemon is busy', { status: 409 })), 'Not sent. RMA is busy.')
+  const gone = 'session 2d9b9fc0-30a2-4dd9-8fd5-e89c36ddbefd is not running'
+  assert.equal(sendProblem(failed(gone, { status: 404 })), 'Not sent. The App in this chat is not running.')
   assert.equal(sendProblem(failed('HTTP 500', { status: 500 })), 'This message was not sent.')
   assert.equal(sendProblem(failed('', { code: STILL_WORKING })), 'RMA is still sending this message.')
   assert.equal(sendProblem(consoleError('Codex reads no pictures')), 'Codex reads no pictures.')

@@ -23,8 +23,8 @@ test('Ctrl+Shift+N opens a private tab in the browser, and the shell hands it ov
   const action = BROWSER_ACTIONS.find((a) => a.id === 'browser-private-tab')
   assert.equal(action?.keys, 'Mod+Shift+N')
   assert.equal(actionForCombo(browserBindings({}), 'Mod+Shift+N'), 'browser-private-tab')
-  const win = read('../src-tauri/src/browser/win.rs')
-  assert.match(win, /"Mod\+Shift\+N"/)
+  const shell = read('../src-tauri/src/browser/mod.rs')
+  assert.match(shell, /"Mod\+Shift\+N"/)
 })
 
 test('the view opens private pages privately and lets the user share one with agents', () => {

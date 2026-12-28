@@ -12,7 +12,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
-use openremote_harness::paths::{home_dir, local_app_data, npm_packages, under, which};
+use openremote_harness::paths::{home_dir, local_app_data, npm_packages, under, which_all};
 
 /// Every OpenCode CLI on this machine, the one on PATH first. `override`
 /// wins (tests point it at the fixture).
@@ -28,7 +28,9 @@ pub fn installs(override_path: Option<&Path>) -> Vec<PathBuf> {
             .collect();
     }
     let mut found = Vec::new();
-    if let Some(exe) = which(binary_name(cfg!(windows))) {
+    // Not only the first on PATH: an old or broken one there would hide the
+    // one that works.
+    for exe in which_all(binary_name(cfg!(windows))) {
         push_unique(&mut found, exe);
     }
     let appdata = env::var_os("APPDATA").map(PathBuf::from);

@@ -58,6 +58,19 @@ export function browserHasFocus(root, target) {
   return Boolean(root && target && (root === target || root.contains(target)))
 }
 
+// Browser actions that work on the page and leave the keyboard with it. The
+// rest open or switch something of the console's, which then needs it.
+const ON_THE_PAGE = new Set([
+  'browser-back', 'browser-forward', 'browser-reload', 'browser-reload-key',
+  'browser-zoom-in', 'browser-zoom-out', 'browser-zoom-reset', 'browser-devtools',
+])
+
+/// Whether a key pressed in a page moves the keyboard to the console. `action`
+/// is what the key is bound to in the browser; the app's own keys have none.
+export function leavesPage(action) {
+  return !ON_THE_PAGE.has(action)
+}
+
 
 // ---- site permissions ----
 
@@ -71,7 +84,7 @@ export function hostOf(url) {
 }
 
 // What a site asks for, as the permission bar says it: "<host> wants to
-// <ask>". The shell names the kind (win.rs `permission_kind`).
+// <ask>". The shell names the kind (`permission_kind` in win.rs and linux.rs).
 const ASKS = {
   camera: 'use your camera',
   microphone: 'use your microphone',
@@ -80,6 +93,7 @@ const ASKS = {
   'clipboard-read': 'see what you copy',
   midi: 'use your MIDI devices',
   'protected-media': 'play protected content',
+  screen: 'share your screen',
 }
 
 export function permissionAsk(kind, label) {
@@ -101,6 +115,7 @@ const NAMES = {
   'clipboard-read': 'Clipboard',
   midi: 'MIDI devices',
   'protected-media': 'Protected content',
+  screen: 'Screen sharing',
 }
 
 export function permissionName(kind) {

@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use openremote_harness::paths::app_command;
 use openremote_harness::{CommandCatalog, CommandDescriptor, DriverError, Resolution, kill_tree};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 pub async fn commands(resolution: &Resolution, cwd: &Path) -> Result<CommandCatalog, DriverError> {
     let (program, prefix): (PathBuf, Vec<std::ffi::OsString>) = match resolution {
@@ -23,7 +23,7 @@ pub async fn commands(resolution: &Resolution, cwd: &Path) -> Result<CommandCata
             return Err(DriverError::Spawn("pi CLI not found".to_string()));
         }
     };
-    let mut command = Command::new(program);
+    let mut command = app_command(program);
     command
         .args(&prefix)
         .args(["--mode", "rpc", "--no-session"])

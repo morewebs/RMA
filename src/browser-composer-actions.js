@@ -5,8 +5,8 @@ export function browserContextActions({ features, images, mobile = false }) {
   return [
     ...(features?.cdp ? [{ id: 'text', name: 'Add page text', icon: 'files' }] : []),
     { id: 'link', name: 'Add page link', icon: 'browser' },
-    ...(images && (features?.cdp || mobile) ? [{ id: 'screenshot', name: 'Screenshot page', icon: 'camera' }] : []),
-    ...(images && features?.cdp ? [{ id: 'region', name: 'Screenshot a region', icon: 'region' }] : []),
+    ...(images && (features?.capture || mobile) ? [{ id: 'screenshot', name: 'Screenshot page', icon: 'camera' }] : []),
+    ...(images && features?.capture ? [{ id: 'region', name: 'Screenshot a region', icon: 'region' }] : []),
     ...(features?.cdp ? [{ id: 'element', name: 'Pick an element', icon: 'element' }] : []),
   ]
 }

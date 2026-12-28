@@ -14,13 +14,14 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use openremote_core::{DecisionKind, DecisionOption, TurnOutcome};
+use openremote_harness::paths::app_command;
 use openremote_harness::{
     AgentDescriptor, AnswerOutcome, ApprovalRequest, CommandCatalog, CommandDescriptor,
     DecisionSpec, DriverError, DriverEvent, Image, Prompt, SessionSettings, SpawnOptions,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::mpsc;
 
 use crate::plugins::{HarnessSpec, HarnessTraits};
@@ -64,7 +65,7 @@ pub async fn probe(spec: &HarnessSpec) -> ProbeAnswer {
 }
 
 async fn probe_driver(spec: &HarnessSpec) -> ProbeAnswer {
-    let mut command = Command::new(&spec.driver);
+    let mut command = app_command(&spec.driver);
     command
         .args(&spec.args)
         .arg("--probe")
@@ -140,7 +141,7 @@ pub async fn capture_catalog(spec: &HarnessSpec) -> Result<(), String> {
     if let Some(problem) = spec.problem.clone() {
         return Err(problem);
     }
-    let mut command = Command::new(&spec.driver);
+    let mut command = app_command(&spec.driver);
     command
         .args(&spec.args)
         .arg("--catalog")
@@ -206,7 +207,7 @@ pub async fn commands(
     if let Some(problem) = spec.problem.clone() {
         return Err(DriverError::Harness(problem));
     }
-    let mut command = Command::new(&spec.driver);
+    let mut command = app_command(&spec.driver);
     command
         .args(&spec.args)
         .arg("--commands")
@@ -559,7 +560,7 @@ impl PluginDriver {
         if let Some(problem) = &spec.problem {
             return Err(DriverError::Spawn(problem.clone()));
         }
-        let mut command = Command::new(&spec.driver);
+        let mut command = app_command(&spec.driver);
         command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         command
             .args(&spec.args)

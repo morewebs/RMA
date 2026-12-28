@@ -20,6 +20,8 @@ export function plainWords(text) {
   if (line.startsWith(UNREACHABLE)) return 'RMA is not responding.'
   if (/^The live stream to the daemon dropped/.test(line)) return 'Connection lost. RMA is reconnecting.'
   if (/^The daemon answered \d+ and gave no reason/.test(line)) return 'That did not work, and RMA gave no reason.'
+  // The daemon names the chat by its id, which means nothing to a person.
+  if (/^session [0-9a-f-]{36} is not running\.?$/i.test(line)) return 'The App in this chat is not running.'
   const said = line
     .replace(/^The (?:daemon refused|console could not do) this: /, '')
     .replace(/^\u201c(.*)\u201d\.?$/s, '$1')

@@ -3570,12 +3570,13 @@ dependencies = [
 
 [[package]]
 name = "openremote-ui-desktop"
-version = "0.6.26"
+version = "0.6.27"
 dependencies = [
  "adblock",
  "android_system_properties",
  "base64 0.22.1",
  "cc",
+ "gtk",
  "objc2",
  "openremote-browser",
  "openremote-cloud",
@@ -3594,6 +3595,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tokio",
+ "webkit2gtk",
  "webview2-com",
  "windows",
  "zstd",

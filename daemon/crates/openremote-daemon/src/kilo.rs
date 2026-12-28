@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use openremote_acp::AcpHarnessConfig;
 use openremote_core::model::PermissionWord;
-use openremote_harness::paths::{home_dir, under, which};
+use openremote_harness::paths::{app_command, home_dir, under, which};
 use openremote_harness::{DriverError, ModelDescriptor, Resolution, kill_tree};
 use serde_json::Value;
 use tokio::io::AsyncReadExt;
@@ -31,9 +31,9 @@ pub fn modes() -> Vec<PermissionWord> {
 /// blank Kilo session in the user's native history or sending a model prompt.
 pub async fn models(resolution: &Resolution) -> Result<Vec<ModelDescriptor>, DriverError> {
     let mut command = match resolution {
-        Resolution::Executable(path) => Command::new(path),
+        Resolution::Executable(path) => app_command(path),
         Resolution::NodeScript { node, script } => {
-            let mut command = Command::new(node);
+            let mut command = app_command(node);
             command.arg(script);
             command
         }

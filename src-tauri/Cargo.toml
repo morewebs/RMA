@@ -1,6 +1,6 @@
 [package]
 name = "openremote-ui-desktop"
-version = "0.6.26"
+version = "0.6.27"
 license = "MPL-2.0"
 edition = "2021"
 
@@ -58,6 +58,10 @@ features = ["native-tls", "zip"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tauri-plugin-updater = "2"
+# The browser's tabs and the window's edges talk to WebKitGTK and GTK
+# directly: the same versions wry already links, so nothing new ships.
+gtk = "0.19"
+webkit2gtk = { version = "3.1", features = ["v2_38"] }
 
 [target.'cfg(windows)'.dependencies]
 # The browser drives each tab's WebView2 directly (the DevTools protocol,

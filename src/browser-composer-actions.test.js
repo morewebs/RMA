@@ -5,8 +5,9 @@ import { browserContextActions, collectBrowserContext } from './browser-composer
 
 test('browser context is offered from reported capabilities, not optimism', () => {
   assert.deepEqual(browserContextActions({ features: null, images: true }).map(i => i.id), ['link'])
-  assert.deepEqual(browserContextActions({ features: { cdp: true }, images: false }).map(i => i.id), ['text', 'link', 'element'])
-  assert.deepEqual(browserContextActions({ features: { cdp: true }, images: true }).map(i => i.id), ['text', 'link', 'screenshot', 'region', 'element'])
+  assert.deepEqual(browserContextActions({ features: { cdp: true, capture: true }, images: false }).map(i => i.id), ['text', 'link', 'element'])
+  assert.deepEqual(browserContextActions({ features: { cdp: true, capture: true }, images: true }).map(i => i.id), ['text', 'link', 'screenshot', 'region', 'element'])
+  assert.deepEqual(browserContextActions({ features: { capture: true }, images: true }).map(i => i.id), ['link', 'screenshot', 'region'], 'Linux takes pictures but cannot read the page')
 })
 
 test('a captured browser recipient stays with its initiating split composer and dies on unmount', () => {

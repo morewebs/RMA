@@ -70,6 +70,24 @@ test('a failed chat reports the stop without painting the terminal log across th
   })
 })
 
+test('an App that could not start says why, in view', () => {
+  const lastError = 'OpenCode could not start: it stopped with exit code 1.\n\x1b[31mError\x1b[0m: no disk space\nTry again'
+  assert.deepEqual(notices({ status: 'failed', lastError, unstarted: true }, {}, { app: 'OpenCode' })[0], {
+    kind: 'failure',
+    text: 'OpenCode could not start: it stopped with exit code 1.',
+    details: 'Error: no disk space\nTry again',
+    open: true,
+  })
+  // Any other failure before the first message is a failed start as well.
+  const missing = { status: 'failed', lastError: 'driver: spawn failed: No such file or directory', unstarted: true }
+  assert.deepEqual(notices(missing, {}, { app: 'Codex' })[0], {
+    kind: 'failure', text: 'Codex could not start.', details: 'No such file or directory', open: true,
+  })
+  // With a message in it, the App had started.
+  const worked = { ...missing, timeline: [{ kind: 'message', role: 'user', text: 'hi' }] }
+  assert.equal(notices(worked, {}, { app: 'Codex' })[0].text, 'This chat stopped unexpectedly.')
+})
+
 test('a chat that was cut off when RMA closed or restarted says so, and how to go on', () => {
   for (const [lastError, start] of [
     ['RMA was closed while this chat was working. Send a message to go on.', 'RMA was closed'],

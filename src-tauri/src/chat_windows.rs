@@ -369,6 +369,8 @@ pub async fn chat_window_open(
 
     if let Some(webview) = app.get_webview(&label) {
         browser::no_engine_menu(&webview);
+        #[cfg(target_os = "linux")]
+        crate::linux_window::resize_from_edges(&webview);
     }
 
     {

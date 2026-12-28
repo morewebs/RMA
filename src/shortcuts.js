@@ -88,7 +88,7 @@ export const ACTIONS = [
 // of their own, so Ctrl+W closes a tab in the browser and the pane
 // everywhere else; taking a key moves it only between actions of one scope.
 // A page hands the console only the chords the shell takes for it (TAKEN in
-// src-tauri/src/browser/win.rs), so every default here is one of those.
+// src-tauri/src/browser/mod.rs), so every default here is one of those.
 // Ctrl+Shift+B stays the app's (show or hide the browser) even from a page.
 export const BROWSER_ACTIONS = [
   { id: 'browser-new-tab', group: 'browser', label: 'New tab', keys: 'Mod+T' },

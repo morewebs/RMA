@@ -265,8 +265,9 @@ impl Supervisor {
 
 /// A start that failed, in the words the chat shows.
 pub(super) fn start_failed(error: openremote_harness::DriverError) -> SupervisorError {
+    use openremote_harness::DriverError::{Limited, Start};
     match error {
-        openremote_harness::DriverError::Limited(why) => SupervisorError::Conflict(why),
+        Limited(why) | Start(why) => SupervisorError::Conflict(why),
         other => other.into(),
     }
 }

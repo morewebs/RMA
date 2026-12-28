@@ -53,11 +53,11 @@ export function chatRights(chat, { access, web, paired = false, cloudReady, canR
   }
 }
 
-export function notices(chat, rights, { confirmation, error } = {}) {
+export function notices(chat, rights, { app = 'The App', confirmation, error } = {}) {
   return [
     error && { kind: 'error', text: error },
     chat.status === 'failed' && {
-      kind: 'failure', ...failure(chat.lastError),
+      kind: 'failure', ...failure(chat, app),
     },
     rights.machine && { kind: 'machine', text: 'This device is not set up to run chats for your other devices.' },
     confirmation === 'sync' && rights.sync && {
@@ -72,8 +72,18 @@ const CUT_OFF = {
   'daemon restart': 'RMA restarted while this chat was working. Send a message to go on.',
 }
 
-function failure(reason) {
+// The daemon's own sentence for an App that ended before a chat could use it:
+// how it ended, then the App's last words on the lines after.
+const NEVER_READY = /^(.{1,80} could not start: [^\n]+)(?:\n([\s\S]*))?$/
+
+function failure({ lastError: reason, unstarted, timeline = [] }, app) {
   if (Object.hasOwn(CUT_OFF, reason ?? '')) return { text: CUT_OFF[reason] ?? reason, details: '' }
+  const [, text, words] = NEVER_READY.exec(reason ?? '') ?? []
+  // The reason is what the user needs to put it right, so it is not folded away.
+  if (text) return { text, details: failureDetails(words), open: true }
+  if (unstarted && !timeline.some(({ kind, role }) => kind === 'message' && role === 'user')) {
+    return { text: `${app} could not start.`, details: failureDetails(reason), open: true }
+  }
   return { text: 'This chat stopped unexpectedly.', details: failureDetails(reason) }
 }
 
@@ -81,5 +91,6 @@ function failureDetails(reason) {
   // The stopped process may leave color codes in its stderr. Keep the
   // diagnostic words, not the terminal formatting.
   return (reason ?? '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/^driver: (?:spawn failed: |harness (?:protocol|process io): )?/, '')
     .replace('; its last words: ', '\n').trim()
 }

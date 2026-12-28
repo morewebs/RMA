@@ -5,13 +5,12 @@
 use std::process::Stdio;
 use std::time::Duration;
 
+use openremote_harness::paths::app_command;
 use openremote_harness::{AccountLaunch, DriverError, ModelDescriptor, Resolution};
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::listen::parse_listen_line;
+use crate::listen::{ASK_TIMEOUT, serve};
 
 pub async fn models(resolution: &Resolution) -> Result<Vec<ModelDescriptor>, DriverError> {
     models_on(resolution, None).await
@@ -23,9 +22,9 @@ pub async fn models_on(
     account: Option<&AccountLaunch>,
 ) -> Result<Vec<ModelDescriptor>, DriverError> {
     let mut command = match resolution {
-        Resolution::Executable(path) => Command::new(path),
+        Resolution::Executable(path) => app_command(path),
         Resolution::NodeScript { node, script } => {
-            let mut c = Command::new(node);
+            let mut c = app_command(node);
             c.arg(script);
             c
         }
@@ -52,36 +51,12 @@ pub async fn models_on(
     }
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
-    let mut child = command
-        .spawn()
-        .map_err(|e| DriverError::Spawn(format!("opencode models: {e}")))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| DriverError::Spawn("stdout not piped".into()))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| DriverError::Spawn("stderr not piped".into()))?;
     let ask = async {
-        let mut lines = BufReader::new(stdout).lines();
-        let port = loop {
-            let Some(line) = lines.next_line().await? else {
-                let detail = crate::driver::stderr_excerpt(stderr).await;
-                return Err(if detail.is_empty() {
-                    DriverError::Protocol("opencode exited before listening".into())
-                } else {
-                    DriverError::Protocol(format!("opencode exited before listening: {detail}"))
-                });
-            };
-            if let Some((_, port)) = parse_listen_line(&line) {
-                break port;
-            }
-        };
-        listed(port, &password).await
+        // Kept until the answer is in: dropped, it stops.
+        let server = serve(&mut command, ASK_TIMEOUT).await?;
+        listed(server.port, &password).await
     };
     let answer = tokio::time::timeout(Duration::from_secs(30), ask).await;
-    let _ = child.start_kill();
     match answer {
         Ok(result) => result,
         Err(_) => Err(DriverError::Protocol(

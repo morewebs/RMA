@@ -383,6 +383,8 @@ pub fn run() {
             // the longer reason). Tab pages keep theirs on purpose.
             if let Some(console) = app.get_webview("main") {
                 browser::no_engine_menu(&console);
+                #[cfg(target_os = "linux")]
+                crate::linux_window::resize_from_edges(&console);
             }
             // A dev build gives the console's webview a debugging port
             // (main.rs). The window exists by now, so the variable has done

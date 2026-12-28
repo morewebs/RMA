@@ -1014,6 +1014,8 @@ export default function ChatView({
   // the composer never locks behind a separate Resume button.
   const alive = !['stopped', 'failed'].includes(chat.status)
   const canCompose = alive || Boolean(chat.resumable)
+  // A chat that was never sent a message has none to load.
+  const loadsMessages = chat.foldedSeq == null && !chat.unstarted
   const wakeEarly = useEarlyWake(chat.id, !alive && canCompose && reachable, wakeChat)
   // Approvals keep their normal queue behavior; questions use a separate answer form.
   const turnOpen = chat.status === 'running' || chat.status === 'waiting'
@@ -2436,9 +2438,10 @@ export default function ChatView({
             else if (jumpingTo.current != null && el.scrollTop >= jumpingTo.current - 2) settleAtLatest(el)
           }}>
             <div className="cv-thread" ref={threadRef} data-press={messagePress ? '' : undefined} {...messagePress}>
-              {rail.length === 0 && !bot && !toChat.length && !activity?.label && <p className={`cv-node cv-note${chat.foldedSeq == null ? ' cv-loading' : ''}`}>
-                {chat.foldedSeq == null ? 'Loading messages...' : 'The transcript will appear here.'}
-              </p>}
+              {rail.length === 0 && !bot && !toChat.length && !activity?.label && !(chat.unstarted && chat.status === 'failed')
+                && <p className={`cv-node cv-note${loadsMessages ? ' cv-loading' : ''}`}>
+                  {loadsMessages ? 'Loading messages...' : 'The transcript will appear here.'}
+                </p>}
               {quiet.map(renderRailItem)}
               {toChat.map((message) => (
                 <div key={message.id} className="cv-user" role="status" aria-label="Sending">
