@@ -75,8 +75,10 @@ impl Supervisor {
                 },
             )
             .await;
+            drop(checks);
             if let Some(supervisor) = this.upgrade() {
-                supervisor.remember_checks(&checks, ticket);
+                supervisor.remember_checks(ticket);
+                supervisor.check_codex_login();
             }
         });
         *lock_recovering(&self.check_task) = Some(task);
@@ -169,6 +171,7 @@ impl Supervisor {
                     fresh.mark_unavailable(id);
                 }
             }
+            fresh.keep_refused_logins(&registry);
             let changed = shown(&registry) != shown(&fresh);
             *registry = fresh;
             changed
@@ -181,10 +184,20 @@ impl Supervisor {
         true
     }
 
-    fn remember_checks(&self, checks: &Checks, ticket: u64) {
-        if self.registry.read().expect("registry lock").stamp != ticket {
-            return;
+    fn remember_checks(&self, ticket: u64) {
+        if self.registry.read().expect("registry lock").stamp == ticket {
+            self.save_checks();
         }
+    }
+
+    /// Keep what the Apps said for the next start.
+    pub(super) fn save_checks(&self) {
+        let checks = self
+            .registry
+            .read()
+            .expect("registry lock")
+            .checks()
+            .clone();
         let data_dir = self.with_store(|store| store.dir().to_path_buf());
         if let Err(err) = checks.remember(&data_dir) {
             eprintln!("openremote-daemon: could not keep what the Apps said: {err}");
@@ -285,9 +298,9 @@ impl Supervisor {
         let (mut found, known) = self.look();
         found.start_wsl = start_wsl;
         let fresh = HarnessRegistry::probe_found(&found, known).await;
-        let checks = fresh.checks().clone();
         if self.put_registry(fresh, ticket) {
-            self.remember_checks(&checks, ticket);
+            self.remember_checks(ticket);
+            self.check_codex_login();
         }
     }
 

@@ -37,6 +37,7 @@ mod accounts;
 mod attention;
 mod carry;
 mod checks;
+mod codex_login;
 mod composer;
 mod connections;
 mod context;
@@ -328,6 +329,8 @@ pub struct Supervisor {
     usage_cache: AsyncMutex<Option<(std::time::Instant, Vec<usage::Usage>)>>,
     /// By App and account, the existing sign-in under none.
     last_limits: StdMutex<HashMap<(&'static str, Option<String>), usage::LastLimits>>,
+    /// Held while Codex renews a login: one can be renewed only once.
+    codex_renewal: AsyncMutex<()>,
     app_signins: StdMutex<HashMap<String, accounts::AccountLogin>>,
     /// The model gateway, started by the first chat that needs it.
     gateway: StdMutex<Option<openremote_gateway::server::Gateway>>,
@@ -709,6 +712,7 @@ impl Supervisor {
             app_accounts: crate::app_accounts::Stores::open(&data_dir),
             usage_cache: AsyncMutex::new(None),
             last_limits: StdMutex::new(HashMap::new()),
+            codex_renewal: AsyncMutex::new(()),
             app_signins: StdMutex::new(HashMap::new()),
             account_mutations: StdMutex::new(()),
             account_gates: Default::default(),

@@ -331,7 +331,11 @@ impl Supervisor {
     ) -> Result<(), SupervisorError> {
         let session = self.session(chat)?;
         let Some(account) = session.app_account_id else {
-            self.app_signed_out(&session.harness);
+            if session.harness == "codex" {
+                self.own_codex_login_ended();
+            } else {
+                self.app_signed_out(&session.harness);
+            }
             lock_recovering(&self.entry(chat).await?.process).signed_out = true;
             return Ok(());
         };

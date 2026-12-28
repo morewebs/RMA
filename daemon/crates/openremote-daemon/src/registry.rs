@@ -1286,6 +1286,33 @@ impl HarnessRegistry {
         self.checks.signed_out(id);
     }
 
+    /// `login`, the App's own, is over: it counts as signed out until it has
+    /// another.
+    pub(crate) fn refuse_login(&mut self, id: &str, login: String) {
+        self.checks.refuse_login(id, login);
+        self.mark_signed_out(id);
+    }
+
+    /// The App's service takes `login`; false when that was never in doubt.
+    pub(crate) fn accept_login(&mut self, id: &str, login: &str) -> bool {
+        if !self.checks.accept_login(id, login) {
+            return false;
+        }
+        for entry in &mut self.entries {
+            if entry.harness.id == id {
+                entry.harness.signed_in = Some(true);
+            }
+        }
+        true
+    }
+
+    /// Keep what the registry this one replaces knows of refused logins.
+    pub(crate) fn keep_refused_logins(&mut self, current: &Self) {
+        for id in self.checks.refused_since(&current.checks) {
+            self.mark_signed_out(&id);
+        }
+    }
+
     /// Whether a Node.js new enough for pi is on this machine.
     pub fn node_ready(&self) -> bool {
         self.node_version

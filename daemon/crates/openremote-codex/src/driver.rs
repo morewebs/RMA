@@ -151,6 +151,9 @@ struct Shared {
     /// profile paths. Only structured error codes are forwarded.
     managed_account: bool,
     chatgpt_plan: bool,
+    /// The chat runs on a sign-in of Codex's own, not on a model connection
+    /// or a ChatGPT plan that RMA hands it.
+    codex_sign_in: bool,
     /// The chat is kept to its folder: nothing may be let out of it.
     folder_limited: bool,
     chat: ChatState,
@@ -322,6 +325,7 @@ impl Driver {
             pending: PendingCalls::new(),
             managed_account,
             chatgpt_plan,
+            codex_sign_in: !chatgpt_plan && connection.is_none(),
             folder_limited: folder_limit.is_some(),
             chat: ChatState::default(),
         });
@@ -946,7 +950,7 @@ pub async fn commands(
 ) -> Result<openremote_harness::CommandCatalog, DriverError> {
     let params = json!({"cwds": [cwd.to_string_lossy()]});
     let limit = Duration::from_secs(30);
-    let result = ask_once(resolution, cwd, "skills/list", params, limit).await?;
+    let result = ask_once(resolution, None, cwd, "skills/list", params, limit).await?;
     Ok(openremote_harness::CommandCatalog {
         commands: skills_from(&result)
             .into_iter()
@@ -971,8 +975,33 @@ pub async fn signed_in(resolution: &Resolution) -> Result<Option<bool>, DriverEr
     let limit = Duration::from_secs(10);
     let cwd = std::env::temp_dir();
     let params = json!({"refreshToken": false});
-    let answer = ask_once(resolution, &cwd, "account/read", params, limit).await?;
+    let answer = ask_once(resolution, None, &cwd, "account/read", params, limit).await?;
     Ok(sign_in_from(&answer))
+}
+
+/// Has Codex renew the login it keeps in `home` (its own folder when none),
+/// and answers whether that login is over. Codex saves the renewed login
+/// itself. An error is a Codex that could not tell: no connection, or no
+/// answer in time.
+pub async fn sign_in_is_over(
+    resolution: &Resolution,
+    home: Option<&std::path::Path>,
+) -> Result<bool, DriverError> {
+    let limit = Duration::from_secs(30);
+    let cwd = std::env::temp_dir();
+    let params = json!({"refreshToken": true});
+    match ask_once(resolution, home, &cwd, "account/read", params, limit).await {
+        Ok(answer) => Ok(login_gone_from(&answer)),
+        Err(DriverError::Harness(said)) if asks_to_sign_in_again(&said) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+/// Codex dropped the login it was asked to renew, and needs one. It keeps a
+/// login it only could not reach the service about.
+fn login_gone_from(answer: &Value) -> bool {
+    answer.get("account").is_some_and(Value::is_null)
+        && answer.get("requiresOpenaiAuth").and_then(Value::as_bool) == Some(true)
 }
 
 fn sign_in_from(answer: &Value) -> Option<bool> {
@@ -990,6 +1019,7 @@ fn sign_in_from(answer: &Value) -> Option<bool> {
 /// result.
 async fn ask_once(
     resolution: &Resolution,
+    account_home: Option<&std::path::Path>,
     cwd: &std::path::Path,
     method: &str,
     params: Value,
@@ -1014,6 +1044,9 @@ async fn ask_once(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    if let Some(home) = account_home {
+        crate::configure_managed_account(&mut command, home);
+    }
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
     let mut child = command
@@ -1470,7 +1503,15 @@ async fn read_stdout(
             if let Some(event) =
                 notification(&method, &params, &shared.chat, shared.managed_account)
             {
+                let ended = matches!(event, DriverEvent::TurnCompleted { .. });
                 if tx.send(event).await.is_err() {
+                    return;
+                }
+                if ended
+                    && shared.codex_sign_in
+                    && sign_in_ended(&params)
+                    && tx.send(DriverEvent::SignedOut).await.is_err()
+                {
                     return;
                 }
             }
@@ -1959,6 +2000,21 @@ fn is_tool_item(item: &Value) -> bool {
                 | "subAgentActivity"
         )
     )
+}
+
+/// Whether the turn failed because the login Codex keeps is over.
+fn sign_in_ended(turn_completed: &Value) -> bool {
+    turn_completed
+        .pointer("/turn/error/message")
+        .and_then(Value::as_str)
+        .is_some_and(asks_to_sign_in_again)
+}
+
+/// Codex says "sign in again" only of a login it could not renew: one that
+/// was revoked, spent or has expired. A refused request alone can also be
+/// the network's or another provider's doing, and counts for nothing here.
+fn asks_to_sign_in_again(message: &str) -> bool {
+    message.to_ascii_lowercase().contains("sign in again")
 }
 
 /// One notification as an event of the chat. Also tracks the active turn
@@ -2635,6 +2691,47 @@ mod tests {
         ));
         assert!(turn_of(&chat).is_some());
         assert!(tell(&chat, "error", error(false)).is_none());
+    }
+
+    #[test]
+    fn a_login_is_gone_only_when_codex_says_it_needs_one() {
+        // Codex 0.179 of a login whose renewal was refused.
+        assert!(login_gone_from(
+            &json!({"account": null, "userId": null, "requiresOpenaiAuth": true})
+        ));
+        for kept in [
+            json!({"account": {"type": "chatgpt"}, "requiresOpenaiAuth": true}),
+            json!({"account": null, "requiresOpenaiAuth": false}),
+            json!({"account": null}),
+            json!({}),
+        ] {
+            assert!(!login_gone_from(&kept), "{kept}");
+        }
+    }
+
+    #[test]
+    fn only_a_login_codex_could_not_renew_is_over() {
+        let ended = |message: Value| {
+            sign_in_ended(&json!({"threadId": "main", "turn":
+                {"id": "t1", "status": "failed", "error": {"message": message}}}))
+        };
+        for over in [
+            "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.",
+            "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.",
+        ] {
+            assert!(ended(json!(over)), "{over}");
+        }
+        for not_over in [
+            "unexpected status 401 Unauthorized: Incorrect API key provided",
+            "You've hit your usage limit.",
+            "stream disconnected before completion",
+        ] {
+            assert!(!ended(json!(not_over)), "{not_over}");
+        }
+        assert!(!ended(Value::Null));
+        assert!(!sign_in_ended(
+            &json!({"turn": {"id": "t1", "status": "completed"}})
+        ));
     }
 
     #[test]

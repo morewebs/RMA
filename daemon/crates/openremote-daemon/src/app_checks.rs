@@ -58,6 +58,8 @@ pub struct AppFacts {
     pub(crate) program: String,
     pub version: Option<String>,
     pub signed_in: Option<bool>,
+    /// Codex: which saved login that is about.
+    pub login: Option<String>,
     pub using_api_key: bool,
     /// Codex: whether it can sign in to accounts RMA keeps apart.
     pub accounts: Option<bool>,
@@ -86,6 +88,9 @@ pub struct Checks {
     apps: BTreeMap<String, AppFacts>,
     opencode: Option<OpencodePick>,
     freehand_in_wsl: Option<WslLook>,
+    /// By App, the saved login its service refused for good. The App goes on
+    /// calling itself signed in with it.
+    refused_logins: BTreeMap<String, String>,
     /// Codex accounts were made on this machine, so its Codex supports them.
     /// Read from the accounts themselves, for a first run with no memory.
     #[serde(skip)]
@@ -123,6 +128,42 @@ impl Checks {
             facts.signed_in = Some(false);
             facts.using_api_key = false;
         }
+    }
+
+    /// `login` is over, whatever the App says of itself until it has another.
+    pub(crate) fn refuse_login(&mut self, id: &str, login: String) {
+        self.refused_logins.insert(id.into(), login);
+    }
+
+    pub(crate) fn is_refused(&self, id: &str, login: &str) -> bool {
+        self.refused_logins.get(id).map(String::as_str) == Some(login)
+    }
+
+    /// `login` works after all; false when it was not refused.
+    pub(crate) fn accept_login(&mut self, id: &str, login: &str) -> bool {
+        if !self.is_refused(id, login) {
+            return false;
+        }
+        self.refused_logins.remove(id);
+        if let Some(facts) = self.apps.get_mut(id) {
+            facts.signed_in = Some(true);
+        }
+        true
+    }
+
+    /// Take over what `current` knows of refused logins: these answers may be
+    /// from before it learned that. Returns the Apps still on such a login.
+    pub(crate) fn refused_since(&mut self, current: &Self) -> Vec<String> {
+        self.refused_logins.clone_from(&current.refused_logins);
+        self.refused_logins
+            .iter()
+            .filter(|(id, login)| {
+                self.apps
+                    .get(*id)
+                    .is_some_and(|facts| facts.login.as_ref() == Some(*login))
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// Take in one answer; false when it had nothing to say.
@@ -438,6 +479,10 @@ async fn ask_program(id: &'static str, resolution: &Resolution, fixture: bool) -
                 probe_signed_in(resolution, &["login", "status"]),
                 probe_codex_device_login(resolution, fixture),
             );
+            if !fixture {
+                facts.login = openremote_codex::own_home()
+                    .and_then(|home| openremote_codex::login_mark(&home));
+            }
             // Its "not logged in" is also what it says when its config needs
             // no login, so Codex itself is asked before the user is.
             if facts.signed_in == Some(false) && !fixture {
@@ -635,6 +680,42 @@ mod tests {
         assert!(back.facts("plugin:b@m:b", "p").is_none());
         // Another program's facts are not this one's.
         assert!(back.facts("claude", "elsewhere").is_none());
+    }
+
+    #[test]
+    fn a_refused_login_stays_refused_until_there_is_another() {
+        let asked = |login: &str| {
+            let mut checks = Checks::default();
+            checks.learn(Learned::App(
+                "codex".into(),
+                AppFacts {
+                    program: "p".into(),
+                    signed_in: Some(true),
+                    login: Some(login.into()),
+                    ..AppFacts::default()
+                },
+            ));
+            checks
+        };
+        let mut now = asked("one");
+        now.refuse_login("codex", "one".into());
+
+        // The App says "logged in" again, of the same login.
+        assert_eq!(asked("one").refused_since(&now), ["codex"]);
+        // Signed in again, outside RMA or in it.
+        assert!(asked("two").refused_since(&now).is_empty());
+
+        // It outlives a restart.
+        let dir = tempfile::tempdir().unwrap();
+        now.remember(dir.path()).unwrap();
+        let mut back = Checks::remembered(dir.path());
+        assert_eq!(asked("one").refused_since(&back), ["codex"]);
+
+        // The service takes it after all.
+        assert!(!back.accept_login("codex", "two"));
+        assert!(back.accept_login("codex", "one"));
+        assert!(asked("one").refused_since(&back).is_empty());
+        assert_eq!(back.facts("codex", "p").unwrap().signed_in, Some(true));
     }
 
     #[test]

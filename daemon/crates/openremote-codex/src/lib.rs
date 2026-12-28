@@ -25,9 +25,9 @@ mod tool_hook;
 
 use std::path::Path;
 
-pub use driver::{Driver, IMAGE_TOOL, commands, models, models_on, signed_in};
+pub use driver::{Driver, IMAGE_TOOL, commands, models, models_on, sign_in_is_over, signed_in};
 pub use managed_account::{
-    configure_managed_account, managed_identity, managed_identity_from_auth,
+    configure_managed_account, login_mark, managed_identity, managed_identity_from_auth, own_home,
 };
 pub use openremote_harness::{DriverError, DriverEvent, Resolution, SpawnOptions};
 pub use resolve::from_desktop_app;

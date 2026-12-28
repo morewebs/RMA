@@ -6,6 +6,7 @@ use std::path::Path;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use tokio::process::Command;
 
 const AUTH_MAX_BYTES: usize = 128 * 1024;
@@ -123,11 +124,65 @@ pub fn managed_identity_from_auth(contents: &[u8]) -> Option<String> {
 
 /// Read an identity without accepting an unbounded credential file.
 pub fn managed_identity(home: &Path) -> Option<String> {
+    managed_identity_from_auth(&auth_file(home)?)
+}
+
+fn auth_file(home: &Path) -> Option<Vec<u8>> {
     let mut contents = Vec::new();
     File::open(home.join("auth.json"))
         .ok()?
         .take((AUTH_MAX_BYTES + 1) as u64)
         .read_to_end(&mut contents)
         .ok()?;
-    managed_identity_from_auth(&contents)
+    Some(contents)
+}
+
+/// The folder Codex keeps its own sign-in in.
+pub fn own_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("CODEX_HOME")
+        .filter(|home| !home.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| openremote_harness::paths::home_dir().map(|dir| dir.join(".codex")))
+}
+
+/// Tells one ChatGPT login in `home` from the next, without holding any of
+/// it. Signing in again and a renewal both change it. None for an API key or
+/// no login: neither can run out this way.
+pub fn login_mark(home: &Path) -> Option<String> {
+    login_mark_of(&auth_file(home)?)
+}
+
+fn login_mark_of(contents: &[u8]) -> Option<String> {
+    if contents.len() > AUTH_MAX_BYTES {
+        return None;
+    }
+    let auth: serde_json::Value = serde_json::from_slice(contents).ok()?;
+    let token = auth.pointer("/tokens/refresh_token")?.as_str()?;
+    (!token.is_empty()).then(|| format!("{:x}", Sha256::digest(token.as_bytes())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_login_is_told_from_the_next_without_keeping_it() {
+        let auth = |token: &str| {
+            serde_json::json!({"tokens": {"refresh_token": token}, "last_refresh": "x"}).to_string()
+        };
+        let one = login_mark_of(auth("made-up-one").as_bytes()).unwrap();
+        assert!(!one.contains("made-up"));
+        assert_eq!(
+            Some(&one),
+            login_mark_of(auth("made-up-one").as_bytes()).as_ref()
+        );
+        assert_ne!(Some(one), login_mark_of(auth("made-up-two").as_bytes()));
+        for none in [
+            &auth("")[..],
+            r#"{"OPENAI_API_KEY":"k","tokens":null}"#,
+            "{",
+        ] {
+            assert_eq!(login_mark_of(none.as_bytes()), None);
+        }
+    }
 }

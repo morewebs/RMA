@@ -247,12 +247,60 @@ fn parse(app: &str, body: &Value) -> Limits {
     result
 }
 
-struct Account {
-    app: &'static str,
-    id: Option<String>,
+pub(super) struct Account {
+    pub(super) app: &'static str,
+    pub(super) id: Option<String>,
     label: Option<String>,
-    home: Option<PathBuf>,
+    pub(super) home: Option<PathBuf>,
     on_plan: bool,
+}
+
+impl Account {
+    /// The sign-in Codex itself keeps, and what may be asked with it.
+    pub(super) fn own_codex() -> Self {
+        Self {
+            app: "codex",
+            id: None,
+            label: None,
+            home: openremote_codex::own_home(),
+            on_plan: false,
+        }
+    }
+}
+
+/// What the provider made of a saved login.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LoginSaid {
+    Accepted,
+    /// The token in it was refused. A renewal may still get another.
+    Refused,
+    /// No connection, or an answer that is not about the login.
+    Unclear,
+}
+
+/// Ask the provider with the login saved in `home`. That spends nothing: the
+/// token that renews a login is not sent.
+pub(super) async fn login_said(app: &str, home: &Path) -> LoginSaid {
+    let Some(login) = login(app, home).await else {
+        return LoginSaid::Unclear;
+    };
+    let Some(client) = client() else {
+        return LoginSaid::Unclear;
+    };
+    match ask_provider(app, &client, &login).await {
+        Heard::Limits(_) => LoginSaid::Accepted,
+        Heard::Refused => LoginSaid::Refused,
+        Heard::Later(_) | Heard::Offline | Heard::Nothing => LoginSaid::Unclear,
+    }
+}
+
+fn client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("RMA")
+        .timeout(Duration::from_secs(7))
+        .build()
+        .ok()
 }
 
 /// One account's limits, as the console reads them.
@@ -300,6 +348,8 @@ enum Heard {
     Limits(Limits),
     /// The wait its service asked for.
     Later(Option<String>),
+    /// The service does not take the login.
+    Refused,
     /// The service could not be reached.
     Offline,
     /// It was reached and said nothing of use, or there was nobody to ask.
@@ -323,7 +373,7 @@ fn settle(heard: Heard, last: Option<Limits>) -> (Limits, Duration) {
             kept.status = Some("offline");
             (kept, OFFLINE_REST)
         }
-        Heard::Nothing => {
+        Heard::Refused | Heard::Nothing => {
             kept.status = Some("stale");
             (kept, Duration::from_secs(45))
         }
@@ -350,6 +400,9 @@ async fn ask(app: &str, request: reqwest::RequestBuilder) -> Heard {
     if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
         let wait = response.headers().get(reqwest::header::RETRY_AFTER);
         return Heard::Later(wait.and_then(|wait| Some(wait.to_str().ok()?.to_owned())));
+    }
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Heard::Refused;
     }
     if !response.status().is_success() {
         return Heard::Nothing;
@@ -535,7 +588,7 @@ impl Supervisor {
         let mut rest = Duration::ZERO;
         // Its token ran out, is in the Keychain, or belongs to an account.
         // With no connection Claude Code could not say either.
-        if claude && matches!(heard, Heard::Nothing) {
+        if claude && matches!(heard, Heard::Nothing | Heard::Refused) {
             heard = self.ask_claude_code(account, home).await;
             // That starts a program, so not every minute.
             rest = Duration::from_secs(180);
@@ -548,6 +601,11 @@ impl Supervisor {
         if muse {
             heard = self.ask_muse(account).await;
             // That starts a program, so not every minute.
+            rest = Duration::from_secs(180);
+        }
+        // Usage is asked for every minute, the renewal not that often.
+        if account.app == "codex" && !account.on_plan && matches!(heard, Heard::Refused) {
+            self.codex_login_refused(account.id.clone(), home.to_path_buf());
             rest = Duration::from_secs(180);
         }
         let (limits, delay) = settle(heard, last);
@@ -641,7 +699,7 @@ impl Supervisor {
         let installed = self.harnesses();
         let mut accounts = Vec::new();
         for (app, home) in [
-            ("codex", home("CODEX_HOME", ".codex")),
+            ("codex", openremote_codex::own_home()),
             ("claude", openremote_claude::conversations::config_dir()),
             ("grok", home("GROK_HOME", ".grok")),
             (
@@ -675,12 +733,7 @@ impl Supervisor {
                 });
             }
         }
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent("RMA")
-            .timeout(Duration::from_secs(7))
-            .build()
-            .ok();
+        let client = client();
         let client = client.as_ref();
         let probes = stream::iter(accounts)
             .map(|account| async move {
@@ -721,7 +774,11 @@ mod tests {
         let said = parse("claude", &json!({"seven_day":{"utilization":82}}));
         let (good, _) = settle(Heard::Limits(said.clone()), None);
         assert!(good.checked_at.is_some());
-        for (heard, status) in [(Heard::Nothing, "stale"), (Heard::Offline, "offline")] {
+        for (heard, status) in [
+            (Heard::Nothing, "stale"),
+            (Heard::Refused, "stale"),
+            (Heard::Offline, "offline"),
+        ] {
             let (kept, _) = settle(heard, Some(good.clone()));
             assert_eq!(kept.windows[0].left, 18);
             assert_eq!(kept.status, Some(status));
