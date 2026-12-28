@@ -1,24 +1,23 @@
-﻿# QR pairing in OpenRemote Web
+﻿# Pair a phone without an account
 
-On the computer, open **Mobile → QR pairing**. Confirm that the phone can read
-and send messages to local chats, then choose **Create pairing code**. Scan
-with your phone's camera and choose **Connect phone** in OpenRemote Web.
+On the computer, open **Mobile** in RMA and click the QR code under **Pair a
+phone**. Scan it with your phone's camera, open the link, and choose
+**Connect phone**.
 
-The QR opens the same sidebar, New Chat view, transcript and composer as
-sign-in at `rma.moreweb.space/app/`. The connection is to one
-computer. An account is not created or required. Keep OpenRemote running on
-the computer; either device can be on a different network.
+The phone's browser opens the same sidebar, New Chat view, transcript and
+composer as the web app at `rma.sh/app/`. The connection is to one computer. An
+account is not created or required. Keep RMA running on the computer; either
+device can be on a different network.
 
 Only pair a phone you trust. It can read chats that run on this computer and
 send messages using the Apps and permissions already configured there. It
 cannot reach other account devices, Teams, provider credentials, file
-browsing, or approval decisions. The paired transport currently supports
-text messages, not attachments. Remove the phone under **Paired phones** to
-revoke access. Forgetting the pairing on the phone only removes the browser's
-copy.
+browsing, or approval decisions. It sends text messages, not attachments.
+To revoke access, choose **Remove**, then **Remove access**, under **Paired phones**.
+Forgetting the pairing on the phone only removes the browser's copy.
 
-Old pairing records do not automatically gain workspace access. Update
-OpenRemote and scan a new code if you previously used the read-only QR view.
+Old pairing records do not automatically gain workspace access. Update RMA and
+scan a new code if you used the read-only QR view of an older version.
 
 ## Connection boundary
 
@@ -31,12 +30,12 @@ OpenRemote and scan a new code if you previously used the read-only QR view.
 - The desktop checks the grant and the target chat on every call. Its
   paired-workspace allowlist is separate from the account mesh. A paired
   browser cannot choose an arbitrary API route, workspace path or permissions.
-- The gateway accepts browser requests from the OpenRemote Web origin.
+- The gateway accepts browser requests from the RMA web app's origin.
   The relay retains no chat data.
 
 ## Ship and verify
 
-1. Build and deploy the web bundle to the OpenRemote product site.
+1. Build and deploy the web bundle to the RMA product site.
 2. Deploy the gateway's QR redirect and origin-scoped relay.
 3. Publish the desktop update. Older desktop builds cannot grant workspace access.
 4. Run the gateway's `test_openremote_guest` integration suite. Set

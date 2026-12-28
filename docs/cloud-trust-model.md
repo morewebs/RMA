@@ -62,7 +62,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 287 rows: 5 Sync, 233 Machine, 45 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
-### Sync tier (5)
+### Sync tier
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -72,7 +72,7 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (233)
+### Machine tier
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -322,7 +322,7 @@ chat on it through `POST /sessions`. Installing a harness plugin is therefore
 also a choice about what this computer will run for every device of the
 account.
 
-### Chat tier (43)
+### Chat tier
 
 They all require a machine, and a chat that is synced and executing here. What they share: none of them
 can touch a private chat or point a chat at a folder this machine has not registered as a project.
@@ -375,13 +375,13 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `DELETE /sessions/{id}/members/{bot_id}` | Chat | remove a participant bot from a synced group conversation | touch a private chat (404) |
 | `POST /decisions/{id}/answer` | Chat | answer any pending approval or question in the chat: allow, deny, or an "always allow" that stores a tool grant for the chat | answer a decision belonging to a private chat (404), or forge a decision id that is not pending here |
 
-### Read tier (1)
+### Read tier
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
 | `GET /sessions/{id}/blobs/{sha}` | Read | fetch one picture, sound, video or document a synced chat that runs here carries, whole or in parts (`offset`, `length`) (a pasted picture, a page's screenshot, a picked element's picture), by its sha256, with its type | read a private chat's files (404 at the gate), one another chat holds (`held_by`, checked on every part: the file's record must name this chat, else 404), or any file that is not a stored one: the name must be a sha256 (`Blobs::is_name`). The console's own `GET /blobs/{sha}` is not a peer route |
 
-### Machine MCP tier (3)
+### Machine MCP tier
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
