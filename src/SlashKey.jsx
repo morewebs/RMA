@@ -4,7 +4,7 @@ export function SlashKey({ size }) {
   return (
     <svg width={size} height={size} viewBox="0 0 256 256" fill="none" stroke="currentColor" strokeWidth="16"
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="40" y="40" width="176" height="176" rx="40" /><path d="M148 88l-40 80" />
+      <rect x="40" y="40" width="176" height="176" rx="40" /><path d="M152 80l-48 96" />
     </svg>
   )
 }
