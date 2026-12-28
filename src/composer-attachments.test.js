@@ -210,3 +210,17 @@ test('clipboard reading prefers supported image MIME types over other image form
   assert.equal(preferredClipboardType(['text/plain']), 'text/plain')
   assert.equal(preferredClipboardType(['text/html']), null)
 })
+
+test('a picture that a paste keeps quiet about is read from the clipboard', async () => {
+  const { readClipboard, saysNothing } = await import('./composer-attachments.js')
+  // What WebKitGTK hands the page for a screenshot.
+  assert.equal(saysNothing({ clipboardData: { types: [], files: [], items: [] } }), true)
+  assert.equal(saysNothing({ clipboardData: { types: ['text/plain'], files: [], items: [{}] } }), false)
+  assert.equal(saysNothing({}), false)
+  const picture = { types: ['image/png'], getType: async (type) => new Blob(['x'], { type }) }
+  const [file] = await readClipboard({ read: async () => [picture] })
+  assert.deepEqual([file.name, file.type], ['Clipboard photo.png', 'image/png'])
+  assert.deepEqual(await readClipboard({ readText: async () => '' }), [])
+  const view = readFileSync(new URL('./ComposerAttachments.jsx', import.meta.url), 'utf8')
+  assert.match(view, /if \(saysNothing\(e\)\) \{\s+void pasteHiddenPictures\(\)/)
+})

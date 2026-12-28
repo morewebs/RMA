@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { CursorClick, ImageSquare, FileText, Hourglass, WarningCircle, X } from '@phosphor-icons/react'
 import { attachments, removeAttachment, subscribe } from './attachments.js'
-import { dragsFiles, pastePlan, preferredClipboardType } from './composer-attachments.js'
+import { dragsFiles, pastePlan, readClipboard, saysNothing } from './composer-attachments.js'
 import { consoleError, errorCopy } from './error-copy.js'
 import { takeFiles, cancelImports, retryImport, FILE_ACCEPT } from './document-input.js'
 import { usePluginComposerActions } from './PluginComposerButtons.jsx'
@@ -129,10 +129,22 @@ export function useAttachInput(composerKey, { enabled, onError, refuse = null, d
   // or refused, on its own.
   const onPaste = (e) => {
     if (disabled) return
+    if (saysNothing(e)) {
+      void pasteHiddenPictures()
+      return
+    }
     const plan = pastePlan(e, { enabled, refuse })
     if (!plan.keepDefault) e.preventDefault()
     if (plan.refuse) onError?.(errorCopy(consoleError(refuse)))
     if (plan.take.length) take(plan.take)
+  }
+  const pasteHiddenPictures = async () => {
+    const target = composerTarget(composerKey)
+    const files = await readClipboard().catch(() => [])
+    const pictures = files.filter((file) => file.type.startsWith('image/'))
+    if (!pictures.length || !target?.isLive()) return
+    if (enabled) take(pictures)
+    else if (refuse) onError?.(errorCopy(consoleError(refuse)))
   }
   const onDragOver = (e) => {
     if (disabled || !dragsFiles(e)) return
@@ -151,20 +163,7 @@ export function useAttachInput(composerKey, { enabled, onError, refuse = null, d
   const pasteClipboard = async () => {
     const target = composerTarget(composerKey)
     try {
-      const files = []
-      if (navigator.clipboard?.read) {
-        const items = await navigator.clipboard.read()
-        for (const item of items) {
-          const type = preferredClipboardType(item.types)
-          if (!type) continue
-          const ext = type === 'image/jpeg' ? 'jpg' : type.split('/')[1]?.split(';')[0]?.replace(/[^a-z0-9]/gi, '') || 'png'
-          const name = type.startsWith('image/') ? `Clipboard photo.${ext}` : 'Clipboard.txt'
-          files.push(new File([await item.getType(type)], name, { type }))
-        }
-      } else {
-        const text = await navigator.clipboard.readText()
-        if (text) files.push(new File([text], 'Clipboard.txt', { type: 'text/plain' }))
-      }
+      const files = await readClipboard()
       if (!target?.isLive()) return
       if (!files.length) onError?.('The clipboard has no readable text or photos. Copy something, then try again.')
       else await take(files)

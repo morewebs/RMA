@@ -154,6 +154,13 @@ export function pastedWords(event) {
   }
 }
 
+/** Whether a paste says it holds nothing. WebKitGTK says so of a picture, and
+ *  hands the picture over only to who reads the clipboard itself. */
+export function saysNothing(event) {
+  const clipboard = event?.clipboardData
+  return Boolean(clipboard) && !clipboard.types?.length && !clipboard.files?.length && !clipboard.items?.length
+}
+
 /**
  * What a composer does with a paste: `{ take, refuse, keepDefault }`. The
  * pictures are taken where the app reads them (`enabled`), else refused
@@ -295,4 +302,22 @@ export async function imageAttachment(file) {
     throw consoleError(`${file.name || 'That file'} isn't a picture that can be sent`)
   }
   return { kind: 'image', name: file.name || 'Pasted picture', mime: blob.type, dataUrl }
+}
+
+/** What the clipboard holds, as files: pictures, or its words as a text file.
+ *  Throws where reading it is not allowed. */
+export async function readClipboard(clipboard = globalThis.navigator?.clipboard) {
+  if (!clipboard.read) {
+    const text = await clipboard.readText()
+    return text ? [new File([text], 'Clipboard.txt', { type: 'text/plain' })] : []
+  }
+  const files = []
+  for (const item of await clipboard.read()) {
+    const type = preferredClipboardType(item.types)
+    if (!type) continue
+    const ext = type === 'image/jpeg' ? 'jpg' : type.split('/')[1]?.split(';')[0]?.replace(/[^a-z0-9]/gi, '') || 'png'
+    const name = type.startsWith('image/') ? `Clipboard photo.${ext}` : 'Clipboard.txt'
+    files.push(new File([await item.getType(type)], name, { type }))
+  }
+  return files
 }
