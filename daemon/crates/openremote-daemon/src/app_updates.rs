@@ -416,7 +416,9 @@ pub async fn run_update_with(
     } else if harness_id == "muse" {
         muse_update_command(target)?
     } else if comes_with_desktop_app(target) {
-        return Err("This Codex is part of the Codex desktop app. Update that app instead.".into());
+        return Err(
+            "This Codex is part of the ChatGPT desktop app. Update that app instead.".into(),
+        );
     } else {
         let args = update_args(harness_id)
             .ok_or_else(|| format!("'{harness_id}' does not support automatic updates"))?;

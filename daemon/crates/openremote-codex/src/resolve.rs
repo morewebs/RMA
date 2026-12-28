@@ -1,10 +1,10 @@
-//! Codex CLI resolution: PATH first, then the official installer's bin
-//! directory (`~/.local/bin/codex`, `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`),
-//! then the npm layout (`@openai/codex` ships `bin/codex.js`, a node
-//! wrapper around the platform binary - verified locally: `node
-//! bin/codex.js --version` → `codex-cli 0.148.0`). Last, on Windows, the
-//! Codex that comes with the desktop app: the same program, on the same
-//! `~/.codex` and so the same sign-in, for a user who never installed the CLI.
+//! Which Codex to run: the one inside the ChatGPT desktop app first, which is
+//! signed in with the app and updated by it. Without the app, the Codex CLI:
+//! PATH, then the official installer's bin directory (`~/.local/bin/codex`,
+//! `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin`), then the npm layout
+//! (`@openai/codex` ships `bin/codex.js`, a node wrapper around the platform
+//! binary - verified locally: `node bin/codex.js --version` → `codex-cli
+//! 0.148.0`). Both are the same program on the same `~/.codex`.
 
 use std::path::{Path, PathBuf};
 
@@ -21,6 +21,9 @@ pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
         }
         return Resolution::Unavailable;
     }
+    if let Some(exe) = desktop_app() {
+        return Resolution::Executable(exe);
+    }
     let name = if cfg!(windows) { "codex.exe" } else { "codex" };
     if let Some(exe) = which(name) {
         return Resolution::Executable(exe);
@@ -31,14 +34,6 @@ pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
         local_app_data().as_deref(),
     )) {
         return Resolution::Executable(exe);
-    }
-    // ChatGPT for Mac bundles the CLI without adding it to the shell's PATH.
-    #[cfg(target_os = "macos")]
-    {
-        let bundled = Path::new("/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex");
-        if bundled.is_file() {
-            return Resolution::Executable(bundled.to_owned());
-        }
     }
     if cfg!(windows) {
         // A global install: node_modules\@openai\codex\bin\codex.js
@@ -51,35 +46,74 @@ pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
             }
         }
     }
+    // Copies an app that is gone may have left: old, but better than nothing.
     #[cfg(windows)]
-    {
-        let packages = openremote_harness::store_package_dirs(DESKTOP_PACKAGE);
-        // Windows may show a package's file and still refuse to open it.
-        if let Some(exe) = desktop_candidates(&packages, local_app_data().as_deref())
-            .into_iter()
-            .find(|exe| std::fs::File::open(exe).is_ok())
-        {
-            return Resolution::Executable(exe);
-        }
+    if let Some(exe) = first_readable(desktop_copies(local_app_data().as_deref())) {
+        return Resolution::Executable(exe);
     }
     Resolution::Unavailable
 }
 
-/// The desktop app's package family in the Microsoft Store.
+/// The Codex of the ChatGPT desktop app, when that app is installed.
+#[cfg(windows)]
+fn desktop_app() -> Option<PathBuf> {
+    let packages = openremote_harness::store_package_dirs(DESKTOP_PACKAGE);
+    first_readable(desktop_candidates(&packages, local_app_data().as_deref()))
+}
+
+#[cfg(target_os = "macos")]
+fn desktop_app() -> Option<PathBuf> {
+    first_file(mac_candidates(Path::new("/Applications/ChatGPT.app")))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn desktop_app() -> Option<PathBuf> {
+    None
+}
+
+/// Windows may show a package's file and still refuse to open it.
+#[cfg(windows)]
+fn first_readable(candidates: Vec<PathBuf>) -> Option<PathBuf> {
+    candidates
+        .into_iter()
+        .find(|exe| std::fs::File::open(exe).is_ok())
+}
+
+/// The app's package family in the Microsoft Store.
 #[cfg(windows)]
 const DESKTOP_PACKAGE: &str = "OpenAI.Codex_2p2nqsd0c76g0";
 
-/// The `codex.exe` of the desktop app: the one in its package, which is always
-/// the current one, then the copies some versions of the app make under local
-/// app data (`OpenAI\Codex\bin\<hash>`), newest first. Old copies stay behind.
+/// Where ChatGPT for Mac has kept its Codex, the current layout first.
+#[cfg(any(target_os = "macos", test))]
+fn mac_candidates(app: &Path) -> Vec<PathBuf> {
+    let codex = under(app, &["Contents", "Resources", "codex-cli"]);
+    vec![
+        under(&codex, &["CodexCLI.app", "Contents", "MacOS", "codex"]),
+        under(&codex, &["bin", "codex"]),
+    ]
+}
+
+/// The `codex.exe` of an installed app: the one in its package, which is
+/// always the current one, then its copies. Nothing when there is no package:
+/// copies outlive the app, and an old one must not win over a CLI.
 #[cfg(any(windows, test))]
 fn desktop_candidates(packages: &[PathBuf], local: Option<&Path>) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = packages
+    if packages.is_empty() {
+        return Vec::new();
+    }
+    packages
         .iter()
         .map(|package| under(package, &["app", "resources", "codex.exe"]))
-        .collect();
-    let copies = local.and_then(|l| std::fs::read_dir(under(l, &["OpenAI", "Codex", "bin"])).ok());
-    let mut copies: Vec<_> = copies
+        .chain(desktop_copies(local))
+        .collect()
+}
+
+/// The copies some versions of the app make under local app data
+/// (`OpenAI\Codex\bin\<hash>`), newest first.
+#[cfg(any(windows, test))]
+fn desktop_copies(local: Option<&Path>) -> Vec<PathBuf> {
+    let folders = local.and_then(|l| std::fs::read_dir(under(l, &["OpenAI", "Codex", "bin"])).ok());
+    let mut copies: Vec<_> = folders
         .into_iter()
         .flatten()
         .flatten()
@@ -89,11 +123,10 @@ fn desktop_candidates(packages: &[PathBuf], local: Option<&Path>) -> Vec<PathBuf
         .filter_map(|exe| Some((std::fs::metadata(&exe).ok()?.modified().ok()?, exe)))
         .collect();
     copies.sort_by(|a, b| b.cmp(a));
-    found.extend(copies.into_iter().map(|(_, exe)| exe));
-    found
+    copies.into_iter().map(|(_, exe)| exe).collect()
 }
 
-/// Whether this Codex belongs to the Windows desktop app, which replaces it
+/// Whether this Codex belongs to the ChatGPT desktop app, which replaces it
 /// when the app itself is updated: `codex update` is not for that one.
 pub fn from_desktop_app(program: &Path) -> bool {
     let program = program
@@ -101,6 +134,7 @@ pub fn from_desktop_app(program: &Path) -> bool {
         .replace('/', "\\")
         .to_ascii_lowercase();
     program.contains(r"\windowsapps\openai.codex_")
+        || program.contains(r"\chatgpt.app\contents\")
         || (program.contains(r"\openai\codex\bin\")
             && !program.contains(r"\programs\openai\codex\bin\"))
 }
@@ -172,8 +206,27 @@ mod tests {
                 copy("cccc"),
             ]
         );
-        assert!(desktop_candidates(&[], Some(&local.join("nothing"))).is_empty());
+        // Copies without the app: after a CLI, so not among the app's own.
+        assert!(desktop_candidates(&[], Some(&local)).is_empty());
+        assert_eq!(
+            desktop_copies(Some(&local)),
+            [copy("bbbb"), copy("aaaa"), copy("cccc")]
+        );
+        assert!(desktop_copies(Some(&local.join("nothing"))).is_empty());
         std::fs::remove_dir_all(&local).unwrap();
+    }
+
+    #[test]
+    fn chatgpt_for_mac_is_looked_into_in_both_layouts() {
+        let app = Path::new("ChatGPT.app");
+        let codex = under(app, &["Contents", "Resources", "codex-cli"]);
+        assert_eq!(
+            mac_candidates(app),
+            [
+                under(&codex, &["CodexCLI.app", "Contents", "MacOS", "codex"]),
+                under(&codex, &["bin", "codex"]),
+            ]
+        );
     }
 
     #[test]
@@ -181,6 +234,7 @@ mod tests {
         for theirs in [
             r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1218.6710.0_x64__2p2nqsd0c76g0\app\resources\codex.exe",
             r"C:\Users\x\AppData\Local\OpenAI\Codex\bin\c38161ad8494f88c\codex.exe",
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
         ] {
             assert!(from_desktop_app(Path::new(theirs)), "{theirs}");
         }

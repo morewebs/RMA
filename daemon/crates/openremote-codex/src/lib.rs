@@ -32,10 +32,9 @@ pub use managed_account::{
 pub use openremote_harness::{DriverError, DriverEvent, Resolution, SpawnOptions};
 pub use resolve::from_desktop_app;
 
-/// Find the Codex CLI. `override` wins (tests point it at the fixture
-/// agent); otherwise `codex` on PATH (the npm `codex.js` through node on
-/// Windows - the `.cmd` shim is unspawnable), then the one in the Windows
-/// desktop app.
+/// Find Codex. `override` wins (tests point it at the fixture agent);
+/// otherwise the one in the ChatGPT desktop app, then `codex` on PATH (the
+/// npm `codex.js` through node on Windows - the `.cmd` shim is unspawnable).
 pub fn resolve_codex(override_path: Option<&Path>) -> Resolution {
     resolve::resolve_impl(override_path.map(std::path::PathBuf::from))
 }

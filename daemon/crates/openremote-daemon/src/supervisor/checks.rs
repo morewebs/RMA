@@ -252,14 +252,17 @@ impl Supervisor {
             .into_iter()
             .filter(|row| row.available)
             .collect();
-        // The desktop app's Codex moves to a new folder with each update.
+        // Codex changes places without RMA: the ChatGPT app's own is used as
+        // soon as the app is there, moves with each update of the app, and
+        // leaves with it.
         let still_there = |now: &openremote_core::Harness| {
             offered.iter().any(|row| {
-                let moved = now.path != row.path
-                    && row.path.as_deref().is_some_and(|path| {
-                        let path = std::path::Path::new(path);
-                        openremote_codex::from_desktop_app(path) && !path.is_file()
-                    });
+                let in_app = |row: &openremote_core::Harness| {
+                    row.path.as_deref().is_some_and(|path| {
+                        openremote_codex::from_desktop_app(std::path::Path::new(path))
+                    })
+                };
+                let moved = now.path != row.path && (in_app(now) || in_app(row));
                 row.id == now.id && !moved
             })
         };
