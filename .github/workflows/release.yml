@@ -653,6 +653,40 @@ jobs:
             THIRD-PARTY_NOTICES.md
             SHA256SUMS
             SHA256SUMS-cli-linux-x86_64
+      # The package and the AppImage are installed and used on a virtual
+      # screen before anything is published. The package goes over the last
+      # one from before the rename, which owns the same files.
+      - name: use the installed app
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y xvfb openbox xdotool x11-apps dbus
+          mkdir -p "$RUNNER_TEMP/smoke/opencode"
+          cd "$RUNNER_TEMP/smoke"
+          curl -fsSL -o old.deb https://github.com/morewebs/RMA/releases/download/v0.6.16/RMA-amd64.deb
+          curl -fsSL -o opencode.tgz https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.7.tgz
+          sha256sum --check --strict - <<'SUMS'
+          034ffe615385ce3cc1173ff133c1b0b67872a0bafc64b6f061220e388a129978  old.deb
+          fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab  opencode.tgz
+          SUMS
+          tar -xzf opencode.tgz -C opencode
+          cd "$GITHUB_WORKSPACE"
+          sudo apt-get install -y "$RUNNER_TEMP/smoke/old.deb"
+          sudo dpkg -i OpenRemote-amd64.deb
+          if dpkg-query -W -f='${db:Status-Status}' open-remote 2>/dev/null | grep -qx installed; then
+            echo "::error::the package from before the rename is still installed"
+            exit 1
+          fi
+          opencode="$RUNNER_TEMP/smoke/opencode/package/bin/opencode"
+          node scripts/linux-smoke.mjs /usr/bin/openremote-ui-desktop "$opencode" smoke-pictures/deb
+          chmod +x OpenRemote-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 node scripts/linux-smoke.mjs "$PWD/OpenRemote-x86_64.AppImage" "$opencode" smoke-pictures/appimage
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: linux-smoke-pictures
+          path: smoke-pictures
+          if-no-files-found: ignore
       - name: build and stage linux nightly
         id: nightly_linux
         if: github.event_name != 'workflow_dispatch' && needs.release.outputs.nightly_version != ''

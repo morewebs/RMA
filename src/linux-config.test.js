@@ -20,6 +20,7 @@ test('the Linux package says which systems it runs on, and is built on the oldes
   // app then doesn't start where the package says it does.
   const release = read('.github/workflows/release.yml')
   assert.match(release, /\n {2}linux:\n {4}needs: release\n(?: {4}#.*\n)* {4}runs-on: ubuntu-22\.04\n/)
+  assert.match(release, /node scripts\/linux-smoke\.mjs \/usr\/bin\/openremote-ui-desktop /, 'and is used before it is published')
   const ci = read('.github/workflows/ci.yml')
   assert.match(ci, /runs-on: \$\{\{ matrix\.os == 'ubuntu-latest' && 'ubuntu-22\.04' \|\| matrix\.os \}\}/)
 })
