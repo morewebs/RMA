@@ -242,15 +242,15 @@ fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({"error": message, "code": code}))).into_response()
 }
 
-fn parse(id: &str) -> Result<SessionId, Response> {
-    SessionId::parse(id).ok_or_else(|| error(StatusCode::BAD_REQUEST, "bad session id"))
+fn parse(id: &str) -> Result<SessionId, Box<Response>> {
+    SessionId::parse(id).ok_or_else(|| Box::new(error(StatusCode::BAD_REQUEST, "bad session id")))
 }
 
 /// `GET /sessions/{id}/share`: the team this chat is shared with, if any.
 async fn shown(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
     let id = match parse(&id) {
         Ok(id) => id,
-        Err(refused) => return refused,
+        Err(refused) => return *refused,
     };
     let shares = app.shared_chats.open(app.cloud.device_id());
     let share = shares.iter().find(|share| share.session == id);
@@ -271,7 +271,7 @@ async fn share(
 ) -> Response {
     let id = match parse(&id) {
         Ok(id) => id,
-        Err(refused) => return refused,
+        Err(refused) => return *refused,
     };
     let session = match app.supervisor.session(&id) {
         Ok(session) => session,
@@ -358,7 +358,7 @@ async fn share(
 async fn unshare(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> Response {
     let id = match parse(&id) {
         Ok(id) => id,
-        Err(refused) => return refused,
+        Err(refused) => return *refused,
     };
     let shared = &app.shared_chats;
     let _one = shared.changing.lock().await;

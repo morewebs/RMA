@@ -3552,10 +3552,7 @@ impl Supervisor {
     /// A new chat that starts with what a teammate's shared chat said. It is
     /// made as any new chat is, and stays stopped: the next message starts its
     /// App and carries what is here as context.
-    pub(crate) fn start_from_shared(
-        &self,
-        start: SharedStart,
-    ) -> Result<Session, SupervisorError> {
+    pub(crate) fn start_from_shared(&self, start: SharedStart) -> Result<Session, SupervisorError> {
         let id = SessionId::new();
         let draft = self.draft_new_chat(
             id,

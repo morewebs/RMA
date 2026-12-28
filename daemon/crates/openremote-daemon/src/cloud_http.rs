@@ -334,7 +334,9 @@ fn team_route_allowed(method: &Method, path: &str) -> bool {
         (&Method::PUT | &Method::DELETE, [team, "link"]) => id(team),
         (&Method::PATCH, [team, "members"]) => id(team),
         (&Method::GET, [team, "shares"]) => id(team),
-        (&Method::DELETE, [team, "invites" | "members" | "shares", target]) => id(team) && id(target),
+        (&Method::DELETE, [team, "invites" | "members" | "shares", target]) => {
+            id(team) && id(target)
+        }
         (&Method::PATCH, [team, "members", target]) => id(team) && id(target),
         (&Method::PUT | &Method::DELETE, [team, "apps", slug]) => id(team) && app(slug),
         _ => false,
