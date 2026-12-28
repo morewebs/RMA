@@ -48,7 +48,7 @@
 
 .chg-summary {
   margin: 12px 0 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--text-2);
 }
@@ -110,7 +110,7 @@
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-1);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -222,7 +222,7 @@
   border-right: 1px solid var(--line);
   color: var(--text-3);
   font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.72;
   font-variant-numeric: tabular-nums;
   user-select: none;
@@ -332,7 +332,7 @@
   width: 54px;
   height: 22px;
   padding: 0 5px;
-  border-radius: 5px;
+  border-radius: var(--radius-compact);
   color: var(--text-1);
   font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
   font-size: 11px;
@@ -356,7 +356,7 @@
   gap: 4px;
   padding: 2px 6px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-compact);
   background: transparent;
   color: var(--text-2);
   font-size: 11px;
@@ -375,7 +375,7 @@
 
 .chg-comment-body {
   margin: 5px 0 0;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--text-1);
   white-space: pre-wrap;
@@ -392,9 +392,9 @@
   width: 100%;
   min-height: 54px;
   padding: 6px 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   color: var(--text-1);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.45;
   resize: vertical;
   border: 0;
@@ -432,7 +432,7 @@
   min-height: 28px;
   padding: 4px 10px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-2);
   font-size: 12px;

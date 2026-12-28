@@ -686,7 +686,7 @@
   flex: none;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-compact);
   background: transparent;
   color: var(--text-3);
   box-shadow: unset;
@@ -971,7 +971,7 @@
   height: 22px;
   padding: 0 6px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-compact);
   background: transparent;
   color: var(--red);
   font-size: 11px;
@@ -1157,7 +1157,7 @@ html[data-density='compact'] .app-frame:not(.is-mobile) .sidebar {
   flex: none;
   min-width: 16px;
   color: var(--text-3);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   text-align: center;
 }
@@ -1408,7 +1408,7 @@ html[data-reduce-motion] .ab-bar span {
   margin-left: auto;
   padding: 2px 6px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-compact);
   background: transparent;
   color: var(--text-1);
   font: inherit;
@@ -1558,7 +1558,7 @@ button.chat-more {
   margin-block: auto;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-compact);
   background: transparent;
   color: var(--text-3);
   visibility: hidden;
@@ -1880,7 +1880,7 @@ button.chat-more {
   overflow: visible;
   border-radius: 16px;
   background: var(--surface-field);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 16px;
   text-align: center;
   white-space: nowrap;
@@ -2002,7 +2002,7 @@ html[data-density='compact'] .app-frame.is-mobile .chat-row {
    person pressing a second time is not hovering, so it is written here too. */
 .sb-unregister-note {
   padding: 2px 10px 6px 26px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--text-3);
 }

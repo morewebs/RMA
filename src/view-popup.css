@@ -29,7 +29,7 @@
   height: min(86vh, 860px);
   max-height: 100%;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
+  border-radius: var(--radius-dialog);
   background: var(--bg-app);
   overflow: hidden;
 }

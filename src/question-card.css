@@ -42,7 +42,7 @@
 .cv-question-text {
   color: var(--text-1);
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1.5;
   white-space: pre-wrap;
   max-width: 100%;
@@ -142,7 +142,7 @@
 .cv-question-actions .cv-question-submit {
   background: var(--attention-button);
   color: var(--on-attention-button);
-  font-weight: 650;
+  font-weight: 500;
 }
 .cv-question-steps .cv-question-skip { margin-inline-end: auto; }
 .cv-question-steps .cv-question-submit { min-width: 88px; }

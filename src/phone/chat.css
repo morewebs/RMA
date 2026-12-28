@@ -41,7 +41,7 @@
 
 .app-frame.is-mobile .cv-question-form { padding: 0; background: none; }
 .app-frame.is-mobile :is(.cv-question-status, .cv-question-progress) { font-size: 13px; line-height: 18px; }
-.app-frame.is-mobile .cv-question-text { margin-bottom: 8px; font-size: 17px; font-weight: 600; line-height: 24px; }
+.app-frame.is-mobile .cv-question-text { margin-bottom: 8px; font-size: 16px; font-weight: 600; line-height: 24px; }
 
 .app-frame.is-mobile .cv-question-option {
   align-items: center;

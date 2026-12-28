@@ -20,7 +20,7 @@
 .cn-text {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-2);
 }
 
@@ -63,7 +63,7 @@
    tier so the fault reads before the sentence beside it. */
 .cn-title {
   flex: none;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-1);
 }
 

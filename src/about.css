@@ -14,7 +14,7 @@
   max-width: 100%;
   padding: 22px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
+  border-radius: var(--radius-dialog);
   background: var(--surface-raised);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), 0 4px 16px rgba(0, 0, 0, 0.3);
 }
@@ -27,7 +27,7 @@
 
 .ab-wordmark {
   margin: 0;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-1);
@@ -52,7 +52,7 @@
 
 .ab-version {
   margin-top: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-3);
 }
 
@@ -71,7 +71,7 @@
   border-radius: 8px;
   background: transparent;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: default;
 }
@@ -95,7 +95,7 @@
 }
 
 .ab-status {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-3);
 }
 
@@ -162,7 +162,7 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   font-family: 'Geist Mono', monospace;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
@@ -172,7 +172,7 @@
 .ab-notices-loading,
 .ab-notices-error {
   margin: 18px 0 14px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-3);
 }
 
@@ -240,7 +240,7 @@
 
 .ab-name {
   margin: 16px 0 0;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 500;
 }
 

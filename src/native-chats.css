@@ -10,7 +10,7 @@
   border-radius: var(--radius-control);
   background: var(--bg-side);
   color: var(--text-1);
-  font: 520 12px/1.35 var(--font-sans);
+  font: 500 12px/1.35 var(--font-sans);
   cursor: pointer;
 }
 .native-button:hover:not(:disabled) { background: var(--surface-raised); }

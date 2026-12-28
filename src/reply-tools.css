@@ -70,7 +70,7 @@
   background: var(--surface-raised);
   box-shadow: 0 4px 14px rgb(0 0 0 / 22%);
   color: var(--text-1);
-  font: 500 12.5px var(--font-sans);
+  font: 500 13px var(--font-sans);
   cursor: pointer;
   opacity: 0;
   visibility: hidden;

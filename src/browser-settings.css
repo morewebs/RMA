@@ -28,7 +28,7 @@
 .bws-site-kind {
   flex: none;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 /* Settings > Browser's "Clear browsing data" dialog. */
@@ -98,14 +98,14 @@
 .bw-dialog-error {
   margin: 10px 0 0;
   color: var(--red, #f87171);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 /* Settings > Browser's "Filter lists" dialog: a line on what ticking does. */
 .bw-dialog-lead {
   margin: 12px 0 2px;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.45;
 }
 

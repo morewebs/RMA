@@ -325,7 +325,7 @@ html[data-boot-pane='none'] .startup-notice { left: 20px; }
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   white-space: nowrap;
   cursor: default;
 }
@@ -391,7 +391,7 @@ html[data-reduce-motion] :is(.startup-action-row, .startup-native-actions) { tra
   html:is([data-boot-bots='land'], [data-boot-bots='list']) .startup-sidebar { display: flex; flex: 1; }
   html:is([data-boot-bots='land'], [data-boot-bots='list']) .startup-pane { display: none; }
   .startup-bots-head { height: 52px; }
-  .startup-bots-head > b { font-size: 17px; }
+  .startup-bots-head > b { font-size: 16px; }
   .startup-bots-head > span { width: 44px; height: 44px; }
   .startup-bots-find { height: 44px; font-size: 16px; }
   .startup-bot-row { height: 64px; gap: 12px; }

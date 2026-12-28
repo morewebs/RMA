@@ -8,7 +8,7 @@
 }
 
 .sl-label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--text-3);
 }
@@ -38,7 +38,7 @@
 
 .sl-error {
   margin: 10px 0 0;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--red);
 }

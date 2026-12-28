@@ -49,7 +49,7 @@
    so it reads as reassurance rather than as a second problem. */
 .vb-support {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.6;
   color: var(--text-3);
 }
@@ -67,7 +67,7 @@
   background: rgba(0, 0, 0, 0.25);
   color: var(--text-2);
   font-family: 'Geist Mono', ui-monospace, Consolas, monospace;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }

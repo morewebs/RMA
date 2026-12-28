@@ -8,7 +8,7 @@
   height: 18px;
   padding: 0;
   border: 0;
-  border-radius: 9px;
+  border-radius: 999px;
   background: rgb(var(--ink-rgb) / 10%);
   cursor: pointer;
   transition: background 0.15s ease;

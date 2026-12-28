@@ -15,7 +15,7 @@
   padding: 0;
   overflow: hidden;
   border-color: var(--line-control);
-  border-radius: 16px;
+  border-radius: var(--radius-dialog);
   background: var(--apps-surface);
 }
 
@@ -31,7 +31,7 @@
 .dv-apps-head .dv-modal-title {
   margin-right: auto;
   font-size: 16px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .dv-apps-machine {
@@ -124,7 +124,7 @@
   background: transparent;
   color: var(--text-1);
   font-size: 20px;
-  font-weight: 650;
+  font-weight: 500;
   line-height: 1.2;
   overflow-wrap: anywhere;
   text-align: left;
@@ -212,7 +212,7 @@
   background: var(--apps-nav);
   color: var(--text-2);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.55;
   user-select: text;
   white-space: pre-wrap;
@@ -261,14 +261,14 @@
 .dv-apps-account-head h4 {
   margin: 0 auto 0 0;
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .dv-act.dv-apps-primary {
   border-color: transparent;
   background: var(--primary-button);
   color: var(--on-primary-button);
-  font-weight: 650;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -322,7 +322,7 @@
 }
 
 .dv-apps-account-name > span:first-child {
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .dv-apps-account-icon {
@@ -429,7 +429,7 @@
   height: 32px;
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-2);
   cursor: pointer;
@@ -575,7 +575,7 @@
   display: grid;
   gap: 4px;
   min-width: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-2);
 }
 
@@ -590,7 +590,7 @@
   border-radius: 6px;
   background: var(--apps-surface);
   color: var(--text-1);
-  font-size: 12.5px;
+  font-size: 13px;
   color-scheme: inherit;
 }
 
@@ -616,7 +616,7 @@
 .dv-as-textarea {
   resize: vertical;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -624,7 +624,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-1);
   cursor: pointer;
 }
@@ -668,7 +668,7 @@
 }
 
 .dv-as-card-title {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -682,7 +682,7 @@
 
 .dv-as-meta {
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -719,7 +719,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -994,7 +994,7 @@
   gap: 8px;
   margin-block: 16px;
   color: var(--text-1);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 @keyframes dv-spin {
@@ -1031,7 +1031,7 @@
 
 .dv-apps--window .dv-modal-title {
   margin-inline-end: 0;
-  font-size: 18px;
+  font-size: 20px;
 }
 
 .dv-apps--window .dv-apps-machine {
@@ -1130,7 +1130,7 @@
 .dv-apps-nav-copy {
   display: grid;
   min-width: 0;
-  font: 550 var(--type-label) var(--font-sans);
+  font: 500 var(--type-label) var(--font-sans);
 }
 
 .dv-apps-nav-copy > span {
@@ -1165,7 +1165,7 @@
 .dv-apps-app-title h3 {
   margin: 0;
   color: var(--text-1);
-  font: 650 clamp(20px, 2.4vw, 28px)/1.15 var(--font-sans);
+  font: 600 clamp(20px, 2.4vw, 28px)/1.15 var(--font-sans);
   letter-spacing: -0.025em;
   overflow-wrap: anywhere;
 }
@@ -1205,7 +1205,7 @@
 }
 
 .dv-apps--window .dv-apps-account-head h4 {
-  font: 650 var(--type-section) var(--font-sans);
+  font: 600 var(--type-section) var(--font-sans);
 }
 
 .dv-apps--window .dv-apps-account-help {
@@ -1338,7 +1338,7 @@
 
 .app-tile-name {
   overflow: hidden;
-  font: 550 var(--type-ui) var(--font-sans);
+  font: 500 var(--type-ui) var(--font-sans);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1372,7 +1372,7 @@
 }
 
 .dv-apps--tiled .dv-apps-app-title h3 {
-  font: 650 var(--type-section) var(--font-sans);
+  font: 600 var(--type-section) var(--font-sans);
   letter-spacing: 0;
 }
 
@@ -1423,7 +1423,7 @@
 .as-group > h4 {
   margin: 0;
   color: var(--text-1);
-  font: 650 var(--type-section) var(--font-sans);
+  font: 500 var(--type-section) var(--font-sans);
 }
 
 .as-page-head h4 {
@@ -1433,7 +1433,7 @@
 /* Under a page's own title, a group's is the quieter one. */
 .as-root[data-page] .as-group > h4 {
   color: var(--text-2);
-  font: 550 var(--type-ui) var(--font-sans);
+  font: 500 var(--type-ui) var(--font-sans);
 }
 
 .as-group {
@@ -1479,7 +1479,7 @@
 .as-add {
   gap: 10px;
   color: var(--text-accent);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .as-label {
@@ -1570,7 +1570,7 @@
   align-items: center;
   max-inline-size: 100%;
   padding-inline-start: 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-compact);
   background: var(--surface-hover);
   overflow-wrap: anywhere;
 }
@@ -1583,7 +1583,7 @@
   block-size: 24px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-compact);
   background: none;
   color: var(--text-2);
   cursor: pointer;

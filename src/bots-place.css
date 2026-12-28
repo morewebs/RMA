@@ -133,10 +133,10 @@ button.bp-icon:hover:not(:disabled), .bp-icon[aria-expanded='true'], .bp-icon[ar
 .bp-status--needs .bp-status-mark {
   width: 18px;
   height: 18px;
-  border-radius: 9px;
+  border-radius: 999px;
   background: var(--attention-button);
   color: var(--on-attention-button);
-  font: 700 12px/1 var(--font-sans);
+  font: 600 12px/1 var(--font-sans);
 }
 .bp-status--unread .bp-status-mark { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
 .bp-status--working .bp-status-mark { width: 13px; height: 13px; border: 2px solid var(--surface-selected); border-top-color: var(--green); border-radius: 50%; }
@@ -250,7 +250,7 @@ button.bp-icon:hover:not(:disabled), .bp-icon[aria-expanded='true'], .bp-icon[ar
 .bp-hello .bt-face { --face-size: 72px; }
 .bp-hello .bp-pair { width: 80px; }
 .bp-hello .bp-pair .bt-face { --face-size: 62%; }
-.bp-hello p { max-width: 34ch; margin: 0; color: var(--text-1); font: 500 17px/24px var(--font-sans); text-wrap: balance; }
+.bp-hello p { max-width: 34ch; margin: 0; color: var(--text-1); font: 500 16px/24px var(--font-sans); text-wrap: balance; }
 .bp-starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 560px; margin-top: 6px; }
 .bp-starters button {
   min-height: 34px;
@@ -313,7 +313,7 @@ button.bp-icon:hover:not(:disabled), .bp-icon[aria-expanded='true'], .bp-icon[ar
 .bp-ident .bp-pair .bt-face { --face-size: 66%; }
 .bp-ident-edit { position: absolute; right: 2px; bottom: 2px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--surface-raised); color: var(--text-2); }
 .bp-ident-face:hover .bp-ident-edit { background: var(--surface-menu); color: var(--text-1); }
-.bp-ident strong { font: 600 17px/24px var(--font-sans); overflow-wrap: anywhere; }
+.bp-ident strong { font: 600 16px/24px var(--font-sans); overflow-wrap: anywhere; }
 .bp-ident-sub { color: var(--text-3); }
 .bp-ident .bp-status { display: flex; align-items: center; gap: 6px; width: auto; height: auto; margin-top: 6px; }
 .bp-ident .bp-status-word { position: static; width: auto; height: auto; clip-path: none; color: var(--text-2); }
@@ -383,10 +383,10 @@ button.bp-icon:hover:not(:disabled), .bp-icon[aria-expanded='true'], .bp-icon[ar
 .bp-create-face { --face-size: 96px; }
 .bp-create-form h2 { margin-top: -4px; }
 .bp-create-name { width: 100%; }
-.bp-create-name input { box-sizing: border-box; width: 100%; height: 44px; padding: 0 14px; border: 1px solid var(--line-control); border-radius: 10px; background: var(--surface-field); color: var(--text-1); font: 500 16px/22px var(--font-sans); text-align: center; }
+.bp-create-name input { box-sizing: border-box; width: 100%; height: 44px; padding: 0 14px; border: 1px solid var(--line-control); border-radius: var(--radius-control); background: var(--surface-field); color: var(--text-1); font: 500 16px/22px var(--font-sans); text-align: center; }
 .bp-create .bt-face-picker { justify-items: center; }
 .bp-create .bt-face-row { justify-content: center; }
-.bp-primary { width: 100%; min-height: 42px; padding: 0 16px; overflow: hidden; border: 0; border-radius: 10px; background: var(--primary-button); color: var(--on-primary-button); font: 600 var(--type-label) var(--font-sans); white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.bp-primary { width: 100%; min-height: 42px; padding: 0 16px; overflow: hidden; border: 0; border-radius: var(--radius-control); background: var(--primary-button); color: var(--on-primary-button); font: 600 var(--type-label) var(--font-sans); white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
 .bp-primary:hover:not(:disabled) { background: var(--primary-button-hover); }
 .bp-primary:disabled { opacity: .5; cursor: default; }
 .bp-form-note { min-height: 18px; margin: -8px 0 -10px; color: var(--red); text-align: center; }
@@ -457,7 +457,7 @@ button.bp-icon:hover:not(:disabled), .bp-icon[aria-expanded='true'], .bp-icon[ar
 
 .bp-list.is-screen { padding-bottom: var(--safe-bottom); background: var(--surface-rail); }
 .is-screen .bp-list-head { height: 52px; padding: 0 8px; }
-.is-screen .bp-list-head h1 { font-size: 17px; }
+.is-screen .bp-list-head h1 { font-size: 16px; }
 .is-screen .bp-icon { width: 44px; height: 44px; }
 .is-screen .bp-machine button { height: 44px; font-size: 15px; }
 .is-screen .bp-search { height: 44px; font-size: 16px; }

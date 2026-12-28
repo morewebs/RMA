@@ -77,7 +77,7 @@ test('the picker footer offers a refresh with the capture age', () => {
   assert.match(newchat, /\{catalogError \?\? `Captured/)
   // The age line sits above the footer buttons at caption size, and its
   // sentence can wrap when it is the daemon's own.
-  assert.match(css, /\.nc-catalog-age \{[^}]*font-size: 11\.5px/)
+  assert.match(css, /\.nc-catalog-age \{[^}]*font-size: 12px/)
 })
 
 test('a harness whose settings are live can change its model while a chat is up', () => {

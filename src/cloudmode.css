@@ -138,7 +138,7 @@
 
 .cm-title {
   margin: 26px 0 0;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-1);
@@ -147,7 +147,7 @@
 .cm-body {
   max-width: 40ch;
   margin: 12px 0 0;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.65;
   color: var(--text-2);
 }
@@ -160,7 +160,7 @@
   margin-top: 24px;
   padding: 0 16px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-2);
   font: inherit;
@@ -207,7 +207,7 @@
   height: 44px;
   padding: 0 22px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--primary-button);
   color: var(--on-primary-button);
   font-size: 15px;
@@ -285,7 +285,7 @@
   height: 44px;
   margin-top: 0;
   padding: 6px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   font-size: 14px;
   line-height: 1.25;
 }
@@ -349,11 +349,11 @@
   height: 30px;
   padding: 0 12px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-3);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: pointer;
   transition:
@@ -389,7 +389,7 @@
 .cm-error {
   max-width: 40ch;
   margin: 12px 0 0;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-2);
 }
 

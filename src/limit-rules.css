@@ -10,7 +10,7 @@
   background: var(--bg-app);
   color: var(--text-1);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .lr-field::placeholder { color: var(--text-3); }
 
@@ -28,11 +28,11 @@
 .lr-tested[data-ok='false'] { color: var(--red); }
 
 .lr { margin-top: 34px; }
-.lr h2 { margin: 0 0 10px; color: var(--text-1); font-size: 14px; font-weight: 650; }
+.lr h2 { margin: 0 0 10px; color: var(--text-1); font-size: 14px; font-weight: 600; }
 .lr-main { grid-template-columns: minmax(0, 1fr) minmax(125px, 0.42fr); }
 .lr-icon { display: grid; place-items: center; width: 35px; color: var(--accent); }
 .lr-detail { display: grid; gap: 12px; padding: 8px 0 4px 66px; }
-.lr-steps { margin: 0; color: var(--text-1); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.lr-steps { margin: 0; color: var(--text-1); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 
 .lr-runs, .lr-switches { margin: 0; padding: 0; list-style: none; }
 .lr-run {
@@ -61,7 +61,7 @@ button.lr-run:hover .lr-run-state { text-decoration: underline; text-underline-o
 
 .lr-switches { margin-top: 12px; }
 .lr-switch { display: flex; align-items: center; gap: 14px; min-height: 40px; }
-.lr-switch p { flex: 1; min-width: 0; margin: 0; color: var(--text-1); font-size: 12.5px; line-height: 1.45; }
+.lr-switch p { flex: 1; min-width: 0; margin: 0; color: var(--text-1); font-size: 13px; line-height: 1.45; }
 
 @container automations (max-width: 570px) {
   .lr-main { grid-template-columns: minmax(0, 1fr); }

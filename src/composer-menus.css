@@ -99,7 +99,7 @@
   overflow: hidden;
   color: var(--text-1);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 17px;
   text-overflow: ellipsis;
@@ -172,7 +172,7 @@
   padding: 6px 8px;
   color: var(--text-3);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 16px;
 }
 
@@ -213,7 +213,7 @@
   background: var(--surface-control);
   color: var(--text-2);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 13px;
 }
 

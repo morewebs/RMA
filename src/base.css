@@ -25,6 +25,7 @@
   --radius-compact: 6px;
   --radius-control: 8px;
   --radius-panel: 12px;
+  --radius-dialog: 16px;
   --radius: var(--radius-panel);
   /* Every dropdown shares one shell. The light edge and the dark ring
      outside it give a crisp double line on any background; the shadow's
@@ -67,7 +68,7 @@
   --type-ui: 13px/18px;
   --type-label: 14px/20px;
   --type-section: 15px/20px;
-  --type-title: 22px/28px;
+  --type-title: 24px/32px;
 }
 
 /* Surface fades leave layout and hit targets in place. */

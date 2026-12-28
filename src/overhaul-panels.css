@@ -38,7 +38,7 @@
 
 .op-head h1 {
   margin: 0;
-  font: 570 28px/1.2 var(--font-sans);
+  font: 600 var(--type-title) var(--font-sans);
   letter-spacing: -0.02em;
   color: var(--text-1);
 }
@@ -62,7 +62,7 @@
   font-family: var(--font-mono);
   font-size: 0.92em;
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: var(--radius-compact);
   background: var(--surface-control);
   color: var(--text-2);
 }
@@ -352,7 +352,7 @@
   height: 24px;
   padding: 0 8px;
   border-radius: var(--radius-compact);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .op-icon-btn {
@@ -473,7 +473,7 @@
 }
 
 .op-field > span:first-child {
-  font: 550 var(--type-caption) var(--font-sans);
+  font: 500 var(--type-caption) var(--font-sans);
   color: var(--text-2);
 }
 
@@ -604,7 +604,7 @@
 }
 
 .op-row-title {
-  font: 550 var(--type-ui) var(--font-sans);
+  font: 500 var(--type-ui) var(--font-sans);
   color: var(--text-1);
   overflow-wrap: anywhere;
 }
@@ -683,7 +683,7 @@
   background: var(--surface-field);
   color: var(--text-2);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
   overflow-x: auto;
   max-height: 220px;
@@ -865,7 +865,7 @@
 }
 
 .op-quota-app {
-  font: 550 var(--type-ui) var(--font-sans);
+  font: 500 var(--type-ui) var(--font-sans);
   color: var(--text-1);
 }
 
@@ -880,7 +880,7 @@
 .op-quota-pct {
   font-family: var(--font-mono);
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .op-quota-pct.is-ok {
@@ -899,7 +899,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-3);
 }
 
@@ -1008,4 +1008,4 @@ html[data-reduce-motion] .op-quota-fill {
 }
 
 .op-toolbar { margin-block: 2px 4px; }
-.op-section-head h2 { font-size: 17px; }
+.op-section-head h2 { font-size: 16px; }

@@ -55,7 +55,7 @@
   padding: 0 6px 0 11px;
   border-radius: 10px 10px 0 0;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 13px;
   cursor: default;
   user-select: none;
   transition: background-color 0.12s ease, color 0.12s ease;
@@ -249,7 +249,7 @@
   background: none;
   color: var(--text-1);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .bw-address input::placeholder {
@@ -295,7 +295,7 @@
   background: none;
   color: var(--text-2);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -312,7 +312,7 @@
   padding: 4px 10px;
   border-bottom: 1px solid var(--line);
   background: var(--surface-field);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .bw-strip-icon {
@@ -387,7 +387,7 @@
   height: 26px;
   padding: 0 6px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-compact);
   outline: 0;
   background: var(--bg-app);
   color: var(--text-1);
@@ -461,7 +461,7 @@
 
 .bw-ntp-recent-label {
   margin: 0 0 4px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -522,14 +522,14 @@
 }
 
 .bw-tile-letter {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
 }
 
 .bw-tile-title {
   max-width: 100%;
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -582,7 +582,7 @@
   align-items: center;
   gap: 6px;
   font-family: 'Geist Mono', ui-monospace, Consolas, monospace;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .bw-ntp-icon {
@@ -757,7 +757,7 @@ html[data-reduce-motion] .bw-agent-dot.live {
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .bw-ntp-private {
@@ -766,7 +766,7 @@ html[data-reduce-motion] .bw-agent-dot.live {
   align-items: flex-start;
   margin: 22px 0 0;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -853,10 +853,10 @@ html[data-reduce-motion] .bw-btn {
 .bw-tab-more-count {
   min-width: 14px;
   padding: 0 3px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: rgba(255, 255, 255, 0.1);
   color: var(--text-1);
-  font-size: 10.5px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   line-height: 14px;
   text-align: center;
@@ -896,7 +896,7 @@ html[data-reduce-motion] .bw-btn {
   border-radius: 6px;
   background: transparent;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 13px;
   cursor: default;
   white-space: nowrap;
 }
@@ -916,7 +916,7 @@ html[data-reduce-motion] .bw-btn {
 }
 .bw-marks-empty {
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .bw-marks-more {
   flex: none;
@@ -927,7 +927,7 @@ html[data-reduce-motion] .bw-btn {
   flex-direction: column;
   gap: 6px;
   margin-top: 12px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-3);
 }
 .bw-field-input {
@@ -954,7 +954,7 @@ html[data-reduce-motion] .bw-btn {
   background: transparent;
   color: var(--text-2);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 .bw-seg button.on {
   border-color: var(--accent);
@@ -975,7 +975,7 @@ html[data-reduce-motion] .bw-btn {
 }
 .bw-history-label {
   margin: 0 0 4px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -988,7 +988,7 @@ html[data-reduce-motion] .bw-btn {
   width: 100%;
   padding: 7px 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-1);
   text-align: left;
@@ -1007,13 +1007,13 @@ html[data-reduce-motion] .bw-btn {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-3);
 }
 .bw-history-empty {
   margin: 14px 0;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 /* ---- recording ---- */
 /* "Recording 0:12 · Stop": the pill is the stop button. */
@@ -1085,7 +1085,7 @@ html[data-reduce-motion] .bw-rec-dot {
   border-radius: 999px;
   background: var(--surface-field);
   color: var(--text-1);
-  font-size: 12.5px;
+  font-size: 13px;
   white-space: nowrap;
   transform: translateX(-50%);
   pointer-events: none;
@@ -1121,7 +1121,7 @@ html[data-reduce-motion] .bw-rec-dot {
   display: flex;
   align-items: center;
   gap: 6px;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   outline: 0;
 }
 .bw-mark-row:hover,
@@ -1217,7 +1217,7 @@ html[data-reduce-motion] .bw-rec-dot {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 .bw-suggest-kept {
   flex: none;

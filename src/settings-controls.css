@@ -238,7 +238,7 @@
   align-self: end;
   block-size: 26px;
   margin: 0 14px 14px;
-  border-radius: 5px;
+  border-radius: var(--radius-compact);
   background: var(--thm-box);
   box-shadow: 0 0 0 1px rgb(128 128 128 / 22%), 0 -34px 0 -10px var(--thm-ink), 0 -50px 0 -11px var(--thm-ink);
 }

@@ -240,7 +240,7 @@
 }
 
 .bt-field > span {
-  font: 550 var(--type-caption) var(--font-sans);
+  font: 500 var(--type-caption) var(--font-sans);
   color: var(--text-2);
 }
 
@@ -409,7 +409,7 @@ html[data-reduce-motion] .bt-cat-pill {
   color: var(--text-1);
   border-radius: 4px;
   padding: 2px 4px;
-  font: 500 10px/1.1 var(--font-mono);
+  font: 500 11px/1.1 var(--font-mono);
 }
 .bt-btn--quiet { background: transparent; }
 
@@ -434,7 +434,7 @@ html[data-reduce-motion] .bt-cat-pill {
   padding: 8px;
   text-align: start;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-1);
   cursor: pointer;
@@ -444,7 +444,7 @@ html[data-reduce-motion] .bt-cat-pill {
 .bt-template:focus-visible { background: var(--surface-hover); }
 .bt-template .bt-face { --face-size: 47px; }
 .bt-template-copy { display: grid; gap: 3px; flex: 1; min-width: 0; }
-.bt-template-copy strong { font: 550 var(--type-label) var(--font-sans); }
+.bt-template-copy strong { font: 500 var(--type-label) var(--font-sans); }
 .bt-template-copy > span { color: var(--text-2); font: 400 var(--type-ui) var(--font-sans); }
 .bt-template-copy small { color: var(--text-3); font: 400 var(--type-caption) var(--font-sans); }
 .bt-template-arrow { flex: none; margin-inline: 4px; color: var(--text-3); }
@@ -454,7 +454,7 @@ html[data-reduce-motion] .bt-cat-pill {
   max-height: min(88dvh, 760px);
   background: var(--surface-raised);
   border: 0;
-  border-radius: 18px;
+  border-radius: var(--radius-dialog);
   padding: 20px 24px;
   color: var(--text-1);
 }
@@ -467,7 +467,7 @@ html[data-reduce-motion] .bt-cat-pill {
   html:not([data-reduce-motion]) .bt-modal[data-bot-entry='create'] .bt-modal-body { scroll-behavior: smooth; }
 }
 .bt-modal > .dv-modal-head { flex: none; }
-.bt-modal > .dv-modal-head .dv-modal-title { font: 570 19px/1.3 var(--font-sans); }
+.bt-modal > .dv-modal-head .dv-modal-title { font: 600 20px/1.3 var(--font-sans); }
 .bt-modal-body { padding: 12px 3px 12px; }
 .bt-modal-foot { flex-wrap: wrap; }
 .bt-modal .bt-field input, .bt-modal .dv-select { background: var(--surface-field); }

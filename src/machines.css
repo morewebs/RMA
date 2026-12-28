@@ -29,10 +29,8 @@
 .machines-head h1 {
   margin: 0;
   color: var(--text-1);
-  font-size: 32px;
-  line-height: 1.15;
-  font-weight: 650;
-  letter-spacing: -0.035em;
+  font: 600 var(--type-title) var(--font-sans);
+  letter-spacing: -0.02em;
 }
 
 .machines-head p,
@@ -103,7 +101,7 @@
   margin: 0;
   color: var(--text-1);
   font-size: 16px;
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .machines-host-copy p {
@@ -384,10 +382,6 @@
 }
 
 @container (max-width: 440px) {
-  .machines-head h1 {
-    font-size: 28px;
-  }
-
   .machines-host {
     grid-template-columns: minmax(0, 1fr);
     justify-items: start;

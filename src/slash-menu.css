@@ -63,14 +63,14 @@
 
 /* At rest no letter is matched, so the whole name is the name. */
 .sm-name:not(:has(b)) { color: var(--text-1); }
-.sm-name b { color: var(--text-1); font-weight: 650; }
+.sm-name b { color: var(--text-1); font-weight: 500; }
 
 .sm-detail {
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

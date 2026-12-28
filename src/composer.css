@@ -79,7 +79,7 @@
   border-radius: 8px;
   background: rgb(var(--ink-rgb) / 4%);
   color: var(--text-1);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .nc-model-custom input::placeholder {
@@ -310,7 +310,7 @@ button.nc-meta:not(:disabled) {
   flex: none;
   width: 40px;
   height: 40px;
-  border-radius: 5px;
+  border-radius: var(--radius-compact);
   background: var(--bg-active);
   object-fit: cover;
 }

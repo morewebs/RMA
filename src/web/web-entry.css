@@ -35,13 +35,13 @@
   color: inherit;
   text-decoration: none;
 }
-.rma-entry-brand { font-size: 28px; font-weight: 730; letter-spacing: -.02em; gap: .3em; }
+.rma-entry-brand { font-size: 28px; font-weight: 600; letter-spacing: -.02em; gap: .3em; }
 /* As tall as the capitals beside it. */
 .rma-entry-mark { display: block; position: relative; top: .055em; width: .7em; height: .7em; flex: none; }
-.rma-entry-link { font-weight: 580; }
+.rma-entry-link { font-weight: 600; }
 .rma-entry-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 .rma-entry :is(a, button):focus-visible { outline: 2px solid #dce8b4; outline-offset: 3px; }
-.rma-entry-status { margin: auto; padding-block-end: 80px; font-size: 17px; }
+.rma-entry-status { margin: auto; padding-block-end: 80px; font-size: 16px; }
 .rma-entry-panel {
   width: min(440px, 100%);
   margin: auto;
@@ -52,8 +52,8 @@
 }
 .rma-entry h1 {
   margin: 0 0 8px;
-  font-size: 34px;
-  font-weight: 700;
+  font-size: 32px;
+  font-weight: 600;
   letter-spacing: -.04em;
   line-height: 1.12;
   text-wrap: balance;
@@ -79,9 +79,9 @@
 
 @media (max-width: 760px) {
   .rma-entry-header { min-height: 68px; }
-  .rma-entry-brand { font-size: 23px; }
+  .rma-entry-brand { font-size: 24px; }
   .rma-entry-panel { margin-block: 12px auto; padding: 28px 22px; }
-  .rma-entry h1 { font-size: 29px; }
+  .rma-entry h1 { font-size: 28px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .rma-entry .web-signin-primary { transition: none; transform: none; }

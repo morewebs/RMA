@@ -56,9 +56,9 @@
 .bp-remove:hover { background: var(--menu-danger-fill); }
 
 /* A choice of two or three, all in sight. */
-.bp-choice { display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: 10px; background: var(--surface-control); }
+.bp-choice { display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: var(--radius-control); background: var(--surface-control); }
 .bp-choice > span { padding: 0 6px 0 9px; }
-.bp-choice button { flex: 1; min-height: 32px; padding: 0 12px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font: 500 var(--type-ui) var(--font-sans); white-space: nowrap; cursor: pointer; }
+.bp-choice button { flex: 1; min-height: 32px; padding: 0 12px; border: 0; border-radius: var(--radius-control); background: none; color: var(--text-2); font: 500 var(--type-ui) var(--font-sans); white-space: nowrap; cursor: pointer; }
 .bp-choice button:hover { color: var(--text-1); }
 .bp-choice button[aria-checked='true'] { background: var(--surface-selected); color: var(--text-1); }
 html[data-theme='light'] .bp-choice button[aria-checked='true'] { background: var(--surface-raised); }

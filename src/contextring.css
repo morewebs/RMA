@@ -69,7 +69,7 @@
   background: var(--surface-raised);
   box-shadow: var(--menu-shadow);
   color: var(--text-2);
-  font: 400 12.5px/18px var(--font-sans);
+  font: 400 13px/18px var(--font-sans);
   font-variant-numeric: tabular-nums;
   opacity: 0;
   visibility: hidden;
@@ -94,7 +94,7 @@
 
 .nc-ctx-left {
   color: var(--text-1);
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 24px;
   letter-spacing: -0.01em;
@@ -164,10 +164,10 @@
   height: 28px;
   padding: 0 11px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-compact);
   background: var(--surface-selected);
   color: var(--text-1);
-  font: 550 12.5px var(--font-sans);
+  font: 500 13px var(--font-sans);
   cursor: pointer;
 }
 
@@ -318,7 +318,7 @@ html[data-theme='light'] .nc-ctx-card {
   border-radius: 6px;
   background: none;
   color: var(--text-2);
-  font: 500 12.5px var(--font-sans);
+  font: 500 13px var(--font-sans);
   cursor: pointer;
 }
 

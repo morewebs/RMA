@@ -215,7 +215,7 @@
 .nc-item-sub {
   margin-top: 1px;
   color: var(--text-3);
-  font: 400 11.5px/15px var(--font-sans);
+  font: 400 12px/15px var(--font-sans);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -234,7 +234,7 @@
   order: 1;
   flex-basis: 100%;
   color: var(--text-3);
-  font: 400 11.5px/15px var(--font-sans);
+  font: 400 12px/15px var(--font-sans);
 }
 
 /* With a mark before its name, a permission row's sentence stays in the
@@ -247,7 +247,7 @@
 .nc-item-path {
   margin-left: auto;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 /* The typed part of a name while searching: colour only, so the name does
@@ -318,14 +318,14 @@
   margin: 0;
   padding: 2px 8px 6px;
   color: var(--text-3);
-  font: 400 11.5px/16px var(--font-sans);
+  font: 400 12px/16px var(--font-sans);
 }
 
 /* What is left of an App's limit, quiet, at the end of its row. */
 .nc-item-room {
   margin-left: auto;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -345,7 +345,7 @@
 }
 .nc-footer-toggle:hover { background: var(--menu-fill); color: var(--text-1); }
 .nc-footer-toggle input { flex: none; margin: 2px 0 0; accent-color: var(--accent); }
-.nc-menu.is-phone .nc-footer-toggle { min-height: var(--control-touch); padding: 12px; font-size: 14.5px; }
+.nc-menu.is-phone .nc-footer-toggle { min-height: var(--control-touch); padding: 12px; font-size: 14px; }
 
 /* ---- the pinned footer row: stays visible while the item list scrolls,
    and in the empty state it is the one affordance left ---- */
@@ -437,13 +437,13 @@
 .nc-menu.is-phone .nc-item {
   padding: 8px 12px;
   border-radius: 8px;
-  font-size: 14.5px;
+  font-size: 14px;
 }
 
 .nc-menu.is-phone .nc-footer button {
   padding: 0 12px;
   border-radius: 8px;
-  font-size: 14.5px;
+  font-size: 14px;
 }
 
 .nc-menu.is-phone .nc-search {

@@ -187,26 +187,26 @@
   margin: 6px 0 0;
   max-width: 62ch;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
 .pn-then {
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .pn-task {
   margin: 0;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
 .pn-note {
   margin: 0;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.45;
 }
 
@@ -246,7 +246,7 @@
   background: none;
   color: var(--text-3);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: left;
 }
 

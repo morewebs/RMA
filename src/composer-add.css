@@ -9,7 +9,7 @@
 .ca-add-menu .nc-item-detail { padding-left: 46px; color: var(--text-3); font-size: 11px; }
 .ca-add-hint { display: flex; align-items: center; color: var(--text-3); font-size: 12px; }
 .ca-action-status { color: var(--accent); font-size: 11px; }
-.ca-add-footnote { margin: 3px 6px; color: var(--text-3); font-size: 10px; line-height: 1.5; }
+.ca-add-footnote { margin: 3px 6px; color: var(--text-3); font-size: 11px; line-height: 1.5; }
 /* Desktop: the shared rows, one line each, the hint pushed to the end. */
 .ca-add-menu:not(.is-phone) .ca-add-heading { justify-content: flex-start; padding: 0 2px 4px; font-size: 12px; }
 .ca-add-menu:not(.is-phone) .ca-add-heading button { width: 26px; height: 26px; }

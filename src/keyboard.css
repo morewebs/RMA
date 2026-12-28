@@ -16,7 +16,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid rgb(var(--ink-rgb) / 9%);
-  border-radius: 14px;
+  border-radius: var(--radius-dialog);
   background: var(--surface-raised);
   box-shadow:
     0 4px 10px rgba(0, 0, 0, 0.32),
@@ -29,7 +29,7 @@
   overflow: hidden;
   background: var(--surface-field);
   border-color: var(--line-control);
-  border-radius: 16px;
+  border-radius: var(--radius-dialog);
 }
 
 .kb-backdrop:has(.kb-palette) {
@@ -226,7 +226,7 @@ html[data-reduce-motion] .kb-sheet {
   background: none;
   color: var(--text-1);
   font-family: inherit;
-  font-size: 17px;
+  font-size: 16px;
   line-height: 1.35;
 }
 
@@ -379,7 +379,7 @@ html[data-reduce-motion] .kb-sheet {
 
 .kb-excerpt b {
   color: var(--text-1);
-  font-weight: 650;
+  font-weight: 500;
 }
 
 /* What the message search is doing. One height whatever it says. */
@@ -475,11 +475,11 @@ html[data-reduce-motion] .kb-note-busy {
   flex: none;
   padding: 1px 6px;
   border: 1px solid rgb(var(--ink-rgb) / 10%);
-  border-radius: 5px;
+  border-radius: var(--radius-compact);
   background: rgb(var(--ink-rgb) / 3%);
   color: var(--text-3);
   font-family: 'Geist Mono', monospace;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 400;
   line-height: 16px;
   white-space: nowrap;
@@ -488,7 +488,7 @@ html[data-reduce-motion] .kb-note-busy {
 .kb-empty {
   padding: 32px 14px;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 13px;
   text-align: center;
   overflow-wrap: anywhere;
 }
@@ -553,13 +553,13 @@ html[data-reduce-motion] .kb-note-busy {
   gap: 12px;
   min-height: 28px;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .kb-sheet-foot {
   margin: 12px 0 0;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 /* Settings > Keyboard: one list per group */

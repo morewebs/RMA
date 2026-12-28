@@ -77,7 +77,7 @@
 .dv-name {
   display: block;
   margin-top: 18px;
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-1);
 }
@@ -85,7 +85,7 @@
 .dv-detail {
   display: block;
   margin-top: 4px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-3);
 }
 
@@ -150,13 +150,13 @@
   place-items: center;
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: rgb(var(--ink-rgb) / 4.5%);
   color: var(--text-2);
 }
 
 .dv-add-label {
-  font-size: 14.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-1);
 }
@@ -234,7 +234,7 @@
 
 .dv-modal-hint {
   margin: 8px 0 14px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--text-3);
 }
 
@@ -257,7 +257,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   cursor: default;
 }
@@ -278,7 +278,7 @@
   margin-top: 14px;
   padding: 12px 12px 12px 16px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: rgba(0, 0, 0, 0.25);
 }
 
@@ -349,7 +349,7 @@
 
 .dv-spec {
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-3);
 }
 
@@ -496,7 +496,7 @@
 .dv-waitnote {
   margin: 14px 0 0;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -512,7 +512,7 @@
   height: 26px;
   padding: 0 10px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-compact);
   background: rgb(var(--ink-rgb) / 3%);
   color: var(--text-2);
   font-size: 12px;
@@ -531,7 +531,7 @@
   margin-top: 4px;
   overflow: hidden;
   font-family: var(--font-mono, 'Geist Mono', ui-monospace, Consolas, monospace);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-3);
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -588,7 +588,7 @@
   .dv-devmodal {
     width: 100%;
     max-height: calc(100dvh - 32px - var(--safe-bottom));
-    border-radius: 20px;
+    border-radius: var(--radius-dialog);
   }
 
   .dv-modal-close {

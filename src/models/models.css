@@ -676,7 +676,7 @@
 .mdl-add-status strong {
   display: block;
   color: var(--red);
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .mdl-options {
