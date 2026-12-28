@@ -84,6 +84,25 @@ test('a save keeps what was written to the file in the meantime', () => {
   assert.deepEqual(carryChanges({ list: [1] }, { list: [1, 2] }, { list: [3] }), { list: [1, 2] })
 })
 
+test('a save keeps the order of the keys, which decides between permission patterns', () => {
+  const text = JSON.stringify
+  const file = { theme: 'a', bash: { 'git *': 'allow', '*': 'ask', 'a *': 'deny' }, model: 'm' }
+  // Another value stays in its place, and a new key goes to the end.
+  assert.equal(text(carryChanges(file, setIn(setIn(file, ['theme'], 'b'), ['bash', 'ls'], 'allow'), file)),
+    text({ theme: 'b', bash: { 'git *': 'allow', '*': 'ask', 'a *': 'deny', ls: 'allow' }, model: 'm' }))
+  // The file's order counts, whatever order the change was made in.
+  const sorted = { bash: { '*': 'ask', 'a *': 'deny', 'git *': 'allow' }, model: 'm', theme: 'a' }
+  assert.equal(text(carryChanges(sorted, setIn(sorted, ['model'], 'n'), file)), text({ ...file, model: 'n' }))
+  // What was put first, in between or in another order by hand stays there.
+  const rules = { 'rm *': 'deny', 'git *': 'allow' }
+  for (const typed of [{ '*': 'ask', ...rules }, { 'rm *': 'deny', '*': 'ask', 'git *': 'allow' }, { 'git *': 'allow', 'rm *': 'deny' }]) {
+    assert.equal(text(carryChanges(rules, typed, rules)), text(typed))
+  }
+  // With a key that was written elsewhere in the meantime, too.
+  assert.equal(text(carryChanges(rules, { '*': 'ask', ...rules }, { ...rules, ls: 'allow' })), text({ '*': 'ask', ...rules, ls: 'allow' }))
+  assert.equal(text(carryChanges(rules, { 'git *': 'allow', 'rm *': 'deny' }, { ...rules, ls: 'allow' })), text({ 'git *': 'allow', 'rm *': 'deny', ls: 'allow' }))
+})
+
 test('JSON validator, dirty check, and save payload builder enforce contract', () => {
   assert.equal(validateJsonDraft('{ "a": 1 }').ok, true)
   assert.equal(validateJsonDraft('[1, 2]').ok, false)

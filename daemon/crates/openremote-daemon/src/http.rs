@@ -1697,6 +1697,27 @@ fn settings_error_response(err: crate::app_settings::SettingsError) -> Response 
     error(status, &err.to_string())
 }
 
+async fn settings_saved(
+    app: &App,
+    request_id: Option<String>,
+    view: &crate::app_settings::AppSettingsView,
+) -> Response {
+    app.supervisor.refresh_registry().await;
+    let Some(request_id) = request_id else {
+        return Json(view).into_response();
+    };
+    let receipt = Receipt {
+        request_id,
+        session_id: None,
+        status: ReceiptStatus::Completed,
+        result: Some(serde_json::to_value(view).unwrap_or(Value::Null)),
+        error: None,
+        updated_at: openremote_core::now_ms(),
+    };
+    app.supervisor.record_receipt(receipt.clone());
+    Json(crate::app_settings::SavedReceipt::new(receipt, view)).into_response()
+}
+
 async fn get_harness_settings(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
@@ -1726,23 +1747,7 @@ async fn put_harness_settings(
     let opencode = app.supervisor.opencode_resolution();
     match crate::app_settings::write_settings(&id, freehand.as_ref(), opencode.as_ref(), body).await
     {
-        Ok(view) => {
-            app.supervisor.refresh_registry().await;
-            if let Some(rid) = req_id {
-                let receipt = Receipt {
-                    request_id: rid,
-                    session_id: None,
-                    status: ReceiptStatus::Completed,
-                    result: Some(serde_json::to_value(&view).unwrap_or(Value::Null)),
-                    error: None,
-                    updated_at: openremote_core::now_ms(),
-                };
-                app.supervisor.record_receipt(receipt.clone());
-                receipt_response(&receipt)
-            } else {
-                Json(view).into_response()
-            }
-        }
+        Ok(view) => settings_saved(&app, req_id, &view).await,
         Err(err) => settings_error_response(err),
     }
 }
@@ -1787,23 +1792,7 @@ async fn post_harness_provider_auth(
     match crate::app_settings::mutate_provider_auth(&id, freehand.as_ref(), opencode.as_ref(), body)
         .await
     {
-        Ok(view) => {
-            app.supervisor.refresh_registry().await;
-            if let Some(rid) = req_id {
-                let receipt = Receipt {
-                    request_id: rid,
-                    session_id: None,
-                    status: ReceiptStatus::Completed,
-                    result: Some(serde_json::to_value(&view).unwrap_or(Value::Null)),
-                    error: None,
-                    updated_at: openremote_core::now_ms(),
-                };
-                app.supervisor.record_receipt(receipt.clone());
-                receipt_response(&receipt)
-            } else {
-                Json(view).into_response()
-            }
-        }
+        Ok(view) => settings_saved(&app, req_id, &view).await,
         Err(err) => settings_error_response(err),
     }
 }

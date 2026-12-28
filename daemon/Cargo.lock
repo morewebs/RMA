@@ -1597,6 +1597,7 @@ dependencies = [
  "flate2",
  "fs2",
  "futures-util",
+ "indexmap",
  "libc",
  "notify",
  "openremote-acp",

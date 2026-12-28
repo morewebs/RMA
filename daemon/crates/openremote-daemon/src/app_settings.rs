@@ -7,19 +7,25 @@
 //! - Redacted placeholders (`__RMA_REDACTED__`) preserve existing secrets on write.
 //! - Invalid JSON on disk surfaces an explicit `parse_error` and refuses
 //!   overwriting unless `force_overwrite_invalid` is explicitly set.
+//! - A save keeps the order of the keys, and new ones go to the end.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use openremote_core::Receipt;
 use openremote_core::fsx::write_private;
 use openremote_harness::Resolution;
 use openremote_harness::paths::home_dir;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tokio::process::Command;
 
 use crate::freehand::FreehandTarget;
+
+mod json;
+
+use json::{Json, Map};
 
 pub const REDACTED_SECRET: &str = "__RMA_REDACTED__";
 
@@ -79,17 +85,38 @@ pub struct AppSettingsView {
     pub primary_path: String,
     pub secondary_path: Option<String>,
     pub auth_path: Option<String>,
-    pub settings: Value,
-    pub models_config: Option<Value>,
+    pub settings: Json,
+    pub models_config: Option<Json>,
     pub parse_errors: ParseErrors,
     pub auth: AuthMetadata,
+}
+
+/// The receipt of a save, as it is answered. The one that is kept has the view
+/// as a `Value`, which would give the console its keys sorted.
+#[derive(Serialize)]
+pub struct SavedReceipt<'a> {
+    #[serde(flatten)]
+    receipt: Receipt,
+    result: &'a AppSettingsView,
+}
+
+impl<'a> SavedReceipt<'a> {
+    pub fn new(receipt: Receipt, view: &'a AppSettingsView) -> Self {
+        Self {
+            receipt: Receipt {
+                result: None,
+                ..receipt
+            },
+            result: view,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct SaveAppSettingsRequest {
     pub request_id: Option<String>,
-    pub settings: Option<Value>,
-    pub models_config: Option<Value>,
+    pub settings: Option<Json>,
+    pub models_config: Option<Json>,
     pub mode: Option<String>,
     pub force_overwrite_invalid: Option<bool>,
 }
@@ -222,23 +249,23 @@ async fn mutate_provider_auth_with(
 
 // ---- Pi Agent ----
 
-fn read_json_object_file(path: &Path) -> Result<(Value, Option<String>, bool), SettingsError> {
+fn read_json_object_file(path: &Path) -> Result<(Json, Option<String>, bool), SettingsError> {
     match std::fs::read(path) {
-        Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-            Ok(Value::Object(map)) => Ok((Value::Object(map), None, true)),
+        Ok(bytes) => match serde_json::from_slice::<Json>(&bytes) {
+            Ok(Json::Object(map)) => Ok((Json::Object(map), None, true)),
             Ok(_) => Ok((
-                Value::Object(Map::new()),
+                Json::Object(Map::new()),
                 Some(format!("{} must contain a JSON object", path.display())),
                 true,
             )),
             Err(err) => Ok((
-                Value::Object(Map::new()),
+                Json::Object(Map::new()),
                 Some(format!("invalid JSON in {}: {err}", path.display())),
                 true,
             )),
         },
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            Ok((Value::Object(Map::new()), None, false))
+            Ok((Json::Object(Map::new()), None, false))
         }
         Err(err) => Err(SettingsError::Io(format!(
             "could not read {}: {err}",
@@ -247,18 +274,18 @@ fn read_json_object_file(path: &Path) -> Result<(Value, Option<String>, bool), S
     }
 }
 
-fn parse_json_object_bytes(label: &str, bytes: Option<&[u8]>) -> (Value, Option<String>) {
+fn parse_json_object_bytes(label: &str, bytes: Option<&[u8]>) -> (Json, Option<String>) {
     let Some(raw) = bytes else {
-        return (Value::Object(Map::new()), None);
+        return (Json::Object(Map::new()), None);
     };
-    match serde_json::from_slice::<Value>(raw) {
-        Ok(Value::Object(map)) => (Value::Object(map), None),
+    match serde_json::from_slice::<Json>(raw) {
+        Ok(Json::Object(map)) => (Json::Object(map), None),
         Ok(_) => (
-            Value::Object(Map::new()),
+            Json::Object(Map::new()),
             Some(format!("{label} must contain a JSON object")),
         ),
         Err(err) => (
-            Value::Object(Map::new()),
+            Json::Object(Map::new()),
             Some(format!("invalid JSON in {label}: {err}")),
         ),
     }
@@ -296,7 +323,7 @@ fn read_pi_settings(env: &NativeEnv<'_>) -> Result<AppSettingsView, SettingsErro
     })
 }
 
-fn extract_pi_auth_meta(doc: &Value, probe_error: Option<String>) -> AuthMetadata {
+fn extract_pi_auth_meta(doc: &Json, probe_error: Option<String>) -> AuthMetadata {
     let mut accounts = Vec::new();
     let mut api_keys = Vec::new();
     let mut chatgpt_signed_in = false;
@@ -307,11 +334,11 @@ fn extract_pi_auth_meta(doc: &Value, probe_error: Option<String>) -> AuthMetadat
             let Some(obj) = entry.as_object() else {
                 continue;
             };
-            let kind = obj.get("type").and_then(Value::as_str).unwrap_or("");
+            let kind = obj.get("type").and_then(Json::as_str).unwrap_or("");
             if kind == "oauth" {
                 let has_access = obj
                     .get("access")
-                    .and_then(Value::as_str)
+                    .and_then(Json::as_str)
                     .is_some_and(|s| !s.trim().is_empty());
                 if has_access {
                     if provider == "openai" || provider == "openai-chatgpt" {
@@ -328,13 +355,13 @@ fn extract_pi_auth_meta(doc: &Value, probe_error: Option<String>) -> AuthMetadat
                         }),
                         method: Some("oauth".to_string()),
                         active: true,
-                        expires_at: obj.get("expires").and_then(Value::as_i64),
+                        expires_at: obj.get("expires").and_then(Json::as_i64),
                     });
                 }
             } else if kind == "api_key"
                 || obj
                     .get("key")
-                    .and_then(Value::as_str)
+                    .and_then(Json::as_str)
                     .is_some_and(|s| !s.is_empty())
             {
                 api_keys.push(ApiKeyMeta {
@@ -393,16 +420,19 @@ fn mutate_pi_auth(env: &NativeEnv<'_>, req: ProviderAuthRequest) -> Result<(), S
             let api_key = non_empty(req.api_key.as_deref(), "api_key")?;
             map.insert(
                 provider.to_string(),
-                serde_json::json!({ "type": "api_key", "key": api_key }),
+                Json::Object(Map::from_iter([
+                    ("type".to_string(), Json::from("api_key")),
+                    ("key".to_string(), Json::from(api_key)),
+                ])),
             );
         }
         "remove_api_key" => {
             let provider = non_empty(req.provider.as_deref(), "provider")?;
-            map.remove(provider);
+            map.shift_remove(provider);
         }
         "sign_out_chatgpt" => {
             let provider = req.provider.as_deref().unwrap_or("openai");
-            map.remove(provider);
+            map.shift_remove(provider);
         }
         other => {
             return Err(SettingsError::Invalid(format!(
@@ -479,16 +509,16 @@ async fn read_opencode_settings(env: &NativeEnv<'_>) -> Result<AppSettingsView, 
     })
 }
 
-fn collect_inline_opencode_keys(doc: &Value) -> Vec<ApiKeyMeta> {
+fn collect_inline_opencode_keys(doc: &Json) -> Vec<ApiKeyMeta> {
     let mut out = Vec::new();
     for root_key in ["providers", "provider"] {
-        if let Some(map) = doc.get(root_key).and_then(Value::as_object) {
+        if let Some(map) = doc.get(root_key).and_then(Json::as_object) {
             for (provider, entry) in map {
                 let has_key = entry
                     .get("settings")
                     .or_else(|| entry.get("options"))
                     .and_then(|s| s.get("apiKey"))
-                    .and_then(Value::as_str)
+                    .and_then(Json::as_str)
                     .is_some_and(|s| !s.trim().is_empty());
                 if has_key {
                     out.push(ApiKeyMeta {
@@ -612,7 +642,7 @@ async fn mutate_opencode_auth(
             set_nested_path(
                 &mut doc,
                 &["providers", provider, "settings", "apiKey"],
-                Value::String(api_key.to_string()),
+                Json::String(api_key.to_string()),
             );
             let bytes = serde_json::to_vec_pretty(&doc).map_err(|e| {
                 SettingsError::Io(format!("failed to serialize opencode.json: {e}"))
@@ -631,8 +661,8 @@ async fn mutate_opencode_auth(
                 for root in ["providers", "provider"] {
                     if let Some(entry) = doc.get_mut(root).and_then(|p| p.get_mut(provider)) {
                         for sect in ["settings", "options"] {
-                            if let Some(obj) = entry.get_mut(sect).and_then(Value::as_object_mut) {
-                                obj.remove("apiKey");
+                            if let Some(obj) = entry.get_mut(sect).and_then(Json::as_object_mut) {
+                                obj.shift_remove("apiKey");
                             }
                         }
                     }
@@ -728,16 +758,16 @@ async fn read_freehand_settings(env: &NativeEnv<'_>) -> Result<AppSettingsView, 
     })
 }
 
-fn extract_freehand_auth_meta(doc: &Value, probe_error: Option<String>) -> AuthMetadata {
-    let active = doc.get("active").and_then(Value::as_str).map(String::from);
+fn extract_freehand_auth_meta(doc: &Json, probe_error: Option<String>) -> AuthMetadata {
+    let active = doc.get("active").and_then(Json::as_str).map(String::from);
     let mut accounts = Vec::new();
     let mut chatgpt_signed_in = false;
-    if let Some(map) = doc.get("accounts").and_then(Value::as_object) {
+    if let Some(map) = doc.get("accounts").and_then(Json::as_object) {
         for (sub, entry) in map {
             let label = entry
                 .get("email")
                 .or_else(|| entry.get("name"))
-                .and_then(Value::as_str)
+                .and_then(Json::as_str)
                 .map(String::from);
             let is_active = active.as_deref() == Some(sub.as_str());
             if is_active || active.is_none() {
@@ -754,7 +784,7 @@ fn extract_freehand_auth_meta(doc: &Value, probe_error: Option<String>) -> AuthM
         }
     }
     let mut api_keys = Vec::new();
-    if let Some(keys) = doc.get("api_keys").and_then(Value::as_object) {
+    if let Some(keys) = doc.get("api_keys").and_then(Json::as_object) {
         for env_name in keys.keys() {
             api_keys.push(ApiKeyMeta {
                 name: env_name.clone(),
@@ -818,55 +848,55 @@ async fn mutate_freehand_auth(
             let api_key = non_empty(req.api_key.as_deref(), "api_key")?;
             let api_keys = obj
                 .entry("api_keys".to_string())
-                .or_insert_with(|| Value::Object(Map::new()))
+                .or_insert_with(|| Json::Object(Map::new()))
                 .as_object_mut()
                 .ok_or_else(|| {
                     SettingsError::Conflict("auth.json api_keys must be an object".into())
                 })?;
-            api_keys.insert(key_name.to_string(), Value::String(api_key.to_string()));
+            api_keys.insert(key_name.to_string(), Json::String(api_key.to_string()));
         }
         "remove_api_key" => {
             let key_name = non_empty(req.provider.as_deref(), "provider")?;
-            if let Some(api_keys) = obj.get_mut("api_keys").and_then(Value::as_object_mut) {
-                api_keys.remove(key_name);
+            if let Some(api_keys) = obj.get_mut("api_keys").and_then(Json::as_object_mut) {
+                api_keys.shift_remove(key_name);
             }
         }
         "switch_credential" => {
             let cred = non_empty(req.credential_id.as_deref(), "credential_id")?;
             let has = obj
                 .get("accounts")
-                .and_then(Value::as_object)
+                .and_then(Json::as_object)
                 .is_some_and(|a| a.contains_key(cred));
             if !has {
                 return Err(SettingsError::Invalid(format!(
                     "account '{cred}' was not found in Freehand auth.json"
                 )));
             }
-            obj.insert("active".into(), Value::String(cred.to_string()));
+            obj.insert("active".into(), Json::String(cred.to_string()));
         }
         "sign_out_chatgpt" => {
             let cred = req.credential_id.as_deref();
             if let Some(id) = cred {
-                if let Some(accounts) = obj.get_mut("accounts").and_then(Value::as_object_mut) {
-                    accounts.remove(id);
+                if let Some(accounts) = obj.get_mut("accounts").and_then(Json::as_object_mut) {
+                    accounts.shift_remove(id);
                 }
-                if obj.get("active").and_then(Value::as_str) == Some(id) {
+                if obj.get("active").and_then(Json::as_str) == Some(id) {
                     let next_active = obj
                         .get("accounts")
-                        .and_then(Value::as_object)
+                        .and_then(Json::as_object)
                         .and_then(|a| a.keys().next().cloned());
                     match next_active {
                         Some(k) => {
-                            obj.insert("active".into(), Value::String(k));
+                            obj.insert("active".into(), Json::String(k));
                         }
                         None => {
-                            obj.insert("active".into(), Value::Null);
+                            obj.insert("active".into(), Json::Null);
                         }
                     }
                 }
             } else {
-                obj.insert("active".into(), Value::Null);
-                if let Some(accounts) = obj.get_mut("accounts").and_then(Value::as_object_mut) {
+                obj.insert("active".into(), Json::Null);
+                if let Some(accounts) = obj.get_mut("accounts").and_then(Json::as_object_mut) {
                     accounts.clear();
                 }
             }
@@ -896,7 +926,7 @@ fn non_empty<'a>(val: Option<&'a str>, field: &str) -> Result<&'a str, SettingsE
 fn save_json_file(
     app_id: &str,
     path: &Path,
-    incoming: Value,
+    incoming: Json,
     mode: &str,
     force: bool,
     private_on_secret: bool,
@@ -930,10 +960,10 @@ fn save_json_file(
 
 fn prepare_next_json(
     _app_id: &str,
-    mut existing: Value,
-    mut incoming: Value,
+    mut existing: Json,
+    mut incoming: Json,
     mode: &str,
-) -> Result<Value, SettingsError> {
+) -> Result<Json, SettingsError> {
     if !incoming.is_object() {
         return Err(SettingsError::Invalid(
             "settings payload must be a JSON object".into(),
@@ -947,8 +977,8 @@ fn prepare_next_json(
     Ok(existing)
 }
 
-fn merge_json_values(existing: &mut Value, incoming: Value) {
-    let (Some(ex_map), Value::Object(in_map)) = (existing.as_object_mut(), incoming) else {
+fn merge_json_values(existing: &mut Json, incoming: Json) {
+    let (Some(ex_map), Json::Object(in_map)) = (existing.as_object_mut(), incoming) else {
         return;
     };
     for (k, v) in in_map {
@@ -971,7 +1001,7 @@ fn merge_json_values(existing: &mut Value, incoming: Value) {
             continue;
         }
         match (ex_map.get_mut(&k), v) {
-            (Some(ex_child @ Value::Object(_)), in_child @ Value::Object(_)) => {
+            (Some(ex_child @ Json::Object(_)), in_child @ Json::Object(_)) => {
                 merge_json_values(ex_child, in_child);
             }
             (_, val) => {
@@ -981,20 +1011,20 @@ fn merge_json_values(existing: &mut Value, incoming: Value) {
     }
 }
 
-fn set_nested_path(root: &mut Value, path: &[&str], value: Value) {
+fn set_nested_path(root: &mut Json, path: &[&str], value: Json) {
     let mut cur = root;
     for key in &path[..path.len() - 1] {
         if !cur.is_object() {
-            *cur = Value::Object(Map::new());
+            *cur = Json::Object(Map::new());
         }
         cur = cur
             .as_object_mut()
             .expect("object")
             .entry((*key).to_string())
-            .or_insert_with(|| Value::Object(Map::new()));
+            .or_insert_with(|| Json::Object(Map::new()));
     }
     if !cur.is_object() {
-        *cur = Value::Object(Map::new());
+        *cur = Json::Object(Map::new());
     }
     if let Some(map) = cur.as_object_mut() {
         map.insert((*path.last().expect("non-empty path")).to_string(), value);
@@ -1026,7 +1056,7 @@ fn is_sensitive_header_name(name: &str) -> bool {
         || lower.contains("secret")
 }
 
-fn redact_secrets(app_id: &str, value: &mut Value) {
+fn redact_secrets(app_id: &str, value: &mut Json) {
     let Some(map) = value.as_object_mut() else {
         if let Some(arr) = value.as_array_mut() {
             for item in arr {
@@ -1037,7 +1067,7 @@ fn redact_secrets(app_id: &str, value: &mut Value) {
     };
     for (k, v) in map.iter_mut() {
         if matches!(k.as_str(), "apiKey" | "api_key") {
-            if let Value::String(s) = v {
+            if let Json::String(s) = v {
                 if !s.is_empty() && s != REDACTED_SECRET && !is_env_ref(app_id, s) {
                     *s = REDACTED_SECRET.to_string();
                 }
@@ -1046,7 +1076,7 @@ fn redact_secrets(app_id: &str, value: &mut Value) {
             if let Some(headers) = v.as_object_mut() {
                 for (hk, hv) in headers.iter_mut() {
                     if is_sensitive_header_name(hk) {
-                        if let Value::String(s) = hv {
+                        if let Json::String(s) = hv {
                             if !s.is_empty() && s != REDACTED_SECRET && !is_env_ref(app_id, s) {
                                 *s = REDACTED_SECRET.to_string();
                             }
@@ -1060,7 +1090,7 @@ fn redact_secrets(app_id: &str, value: &mut Value) {
     }
 }
 
-fn restore_secrets(incoming: &mut Value, existing: &Value) {
+fn restore_secrets(incoming: &mut Json, existing: &Json) {
     let Some(in_map) = incoming.as_object_mut() else {
         return;
     };
@@ -1069,14 +1099,14 @@ fn restore_secrets(incoming: &mut Value, existing: &Value) {
     for k in keys {
         let ex_val = ex_map.and_then(|m| m.get(&k));
         match in_map.get_mut(&k) {
-            Some(Value::String(s)) if s == REDACTED_SECRET => {
-                if let Some(Value::String(orig)) = ex_val {
+            Some(Json::String(s)) if s == REDACTED_SECRET => {
+                if let Some(Json::String(orig)) = ex_val {
                     *s = orig.clone();
                 } else {
-                    in_map.remove(&k);
+                    in_map.shift_remove(&k);
                 }
             }
-            Some(child @ Value::Object(_)) => {
+            Some(child @ Json::Object(_)) => {
                 if let Some(ex_child) = ex_val {
                     restore_secrets(child, ex_child);
                 } else {
@@ -1088,13 +1118,13 @@ fn restore_secrets(incoming: &mut Value, existing: &Value) {
     }
 }
 
-fn strip_orphan_redacted(val: &mut Value) {
+fn strip_orphan_redacted(val: &mut Json) {
     if let Some(map) = val.as_object_mut() {
         let keys: Vec<String> = map.keys().cloned().collect();
         for k in keys {
             match map.get_mut(&k) {
-                Some(Value::String(s)) if s == REDACTED_SECRET => {
-                    map.remove(&k);
+                Some(Json::String(s)) if s == REDACTED_SECRET => {
+                    map.shift_remove(&k);
                 }
                 Some(child) => strip_orphan_redacted(child),
                 None => {}
@@ -1103,9 +1133,9 @@ fn strip_orphan_redacted(val: &mut Value) {
     }
 }
 
-fn contains_literal_secret(app_id: &str, val: &Value) -> bool {
+fn contains_literal_secret(app_id: &str, val: &Json) -> bool {
     match val {
-        Value::Object(map) => map.iter().any(|(k, v)| {
+        Json::Object(map) => map.iter().any(|(k, v)| {
             if matches!(k.as_str(), "apiKey" | "api_key") {
                 v.as_str()
                     .is_some_and(|s| !s.is_empty() && !is_env_ref(app_id, s))
@@ -1113,7 +1143,7 @@ fn contains_literal_secret(app_id: &str, val: &Value) -> bool {
                 contains_literal_secret(app_id, v)
             }
         }),
-        Value::Array(arr) => arr.iter().any(|v| contains_literal_secret(app_id, v)),
+        Json::Array(arr) => arr.iter().any(|v| contains_literal_secret(app_id, v)),
         _ => false,
     }
 }
@@ -1121,7 +1151,22 @@ fn contains_literal_secret(app_id: &str, val: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openremote_core::ReceiptStatus;
     use serde_json::json;
+
+    fn ordered(value: Value) -> Json {
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn plain(json: &Json) -> Value {
+        serde_json::to_value(json).unwrap()
+    }
+
+    /// The names under `path`, in their order.
+    fn names(json: &Json, path: &[&str]) -> Vec<String> {
+        let table = path.iter().fold(json, |at, key| at.get(key).unwrap());
+        table.as_object().unwrap().keys().cloned().collect()
+    }
 
     #[tokio::test]
     async fn pi_settings_round_trip_redacts_and_preserves_secrets_and_unknown_keys() {
@@ -1150,9 +1195,10 @@ mod tests {
         };
 
         let view = read_settings_with("pi", &env).await.expect("read");
-        assert_eq!(view.settings["compaction"]["enabled"], true);
-        assert_eq!(view.settings["userCustomField"], "keep-me");
-        let models = view.models_config.as_ref().unwrap();
+        let settings = plain(&view.settings);
+        assert_eq!(settings["compaction"]["enabled"], true);
+        assert_eq!(settings["userCustomField"], "keep-me");
+        let models = plain(view.models_config.as_ref().unwrap());
         assert_eq!(models["providers"]["ollama"]["apiKey"], REDACTED_SECRET);
         assert_eq!(
             models["providers"]["ollama"]["headers"]["Authorization"],
@@ -1169,8 +1215,8 @@ mod tests {
             "pi",
             SaveAppSettingsRequest {
                 request_id: None,
-                settings: Some(json!({"compaction":{"enabled":false}})),
-                models_config: Some(json!({
+                settings: Some(ordered(json!({"compaction":{"enabled":false}}))),
+                models_config: Some(ordered(json!({
                     "providers": {
                         "ollama": {
                             "baseUrl": "http://127.0.0.1:11435/v1",
@@ -1179,7 +1225,7 @@ mod tests {
                             "models": [{"id": "qwen2"}]
                         }
                     }
-                })),
+                }))),
                 mode: Some("merge".into()),
                 force_overwrite_invalid: None,
             },
@@ -1188,9 +1234,10 @@ mod tests {
         .await
         .expect("write");
 
-        assert_eq!(updated.settings["compaction"]["enabled"], false);
-        assert_eq!(updated.settings["compaction"]["reserveTokens"], 16384);
-        assert_eq!(updated.settings["userCustomField"], "keep-me");
+        let settings = plain(&updated.settings);
+        assert_eq!(settings["compaction"]["enabled"], false);
+        assert_eq!(settings["compaction"]["reserveTokens"], 16384);
+        assert_eq!(settings["userCustomField"], "keep-me");
 
         // Verify original secrets were preserved on disk!
         let disk_models: Value =
@@ -1226,7 +1273,7 @@ mod tests {
             "opencode",
             SaveAppSettingsRequest {
                 request_id: None,
-                settings: Some(json!({"compaction":{"auto":false}})),
+                settings: Some(ordered(json!({"compaction":{"auto":false}}))),
                 models_config: None,
                 mode: Some("merge".into()),
                 force_overwrite_invalid: Some(false),
@@ -1241,7 +1288,7 @@ mod tests {
             "opencode",
             SaveAppSettingsRequest {
                 request_id: None,
-                settings: Some(json!({"compaction":{"auto":false}})),
+                settings: Some(ordered(json!({"compaction":{"auto":false}}))),
                 models_config: None,
                 mode: Some("replace".into()),
                 force_overwrite_invalid: Some(true),
@@ -1251,7 +1298,7 @@ mod tests {
         .await
         .expect("explicit force recovers");
         assert!(recovered.parse_errors.settings.is_none());
-        assert_eq!(recovered.settings["compaction"]["auto"], false);
+        assert_eq!(plain(&recovered.settings)["compaction"]["auto"], false);
     }
 
     #[tokio::test]
@@ -1281,7 +1328,7 @@ mod tests {
         drop(_guard);
 
         // Test auth metadata extraction never includes api_keys values:
-        let auth_doc: Value =
+        let auth_doc: Json =
             serde_json::from_slice(&std::fs::read(dir.path().join("auth.json")).unwrap()).unwrap();
         let meta = extract_freehand_auth_meta(&auth_doc, None);
         assert!(meta.chatgpt_signed_in);
@@ -1298,7 +1345,7 @@ mod tests {
 
     #[test]
     fn opencode_env_refs_are_not_redacted_while_literal_keys_are() {
-        let mut doc = json!({
+        let mut doc = ordered(json!({
             "providers": {
                 "openrouter": {
                     "settings": { "apiKey": "{env:OPENROUTER_API_KEY}" }
@@ -1307,8 +1354,9 @@ mod tests {
                     "settings": { "apiKey": "sk-raw-custom-key" }
                 }
             }
-        });
+        }));
         redact_secrets("opencode", &mut doc);
+        let doc = plain(&doc);
         assert_eq!(
             doc["providers"]["openrouter"]["settings"]["apiKey"],
             "{env:OPENROUTER_API_KEY}"
@@ -1332,8 +1380,138 @@ mod tests {
                 "ollama": { "baseUrl": "http://127.0.0.1:11434/v1" }
             }
         });
-        let next = prepare_next_json("pi", existing, incoming, "merge").unwrap();
+        let next = prepare_next_json("pi", ordered(existing), ordered(incoming), "merge");
+        let next = plain(&next.unwrap());
         assert!(next["providers"].get("old").is_none());
         assert!(next["providers"].get("ollama").is_some());
+    }
+
+    /// OpenCode goes by the last pattern that fits: sorted, `git *` would come
+    /// after `*` and be allowed.
+    const PATTERNS: &str = r#"{
+  "theme": "system",
+  "permission": {
+    "bash": { "git *": "allow", "*": "ask", "git log": "allow", "a *": "deny" },
+    "edit": "ask"
+  },
+  "providers": {
+    "zeta": { "settings": { "timeout": 5, "apiKey": "sk-zeta", "baseURL": "http://z" } },
+    "alpha": { "settings": { "apiKey": "sk-alpha" } }
+  },
+  "autoupdate": false
+}"#;
+    const BASH: [&str; 4] = ["git *", "*", "git log", "a *"];
+
+    fn opencode_file(dir: &tempfile::TempDir) -> (PathBuf, NativeEnv<'static>) {
+        let path = dir.path().join("opencode.json");
+        std::fs::write(&path, PATTERNS).unwrap();
+        let env = NativeEnv {
+            pi_dir: None,
+            opencode_config: Some(path.clone()),
+            freehand: None,
+            opencode_res: None,
+        };
+        (path, env)
+    }
+
+    fn on_disk(path: &Path) -> Json {
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_save_keeps_the_order_of_the_keys_and_puts_new_ones_last() {
+        for mode in ["merge", "replace"] {
+            let dir = tempfile::TempDir::new().expect("tempdir");
+            let (path, env) = opencode_file(&dir);
+            let view = read_settings_with("opencode", &env).await.expect("read");
+
+            // The console sends back what it was given, with a change in it.
+            let mut settings = view.settings;
+            let root = settings.as_object_mut().unwrap();
+            root.insert("theme".into(), Json::from("dark"));
+            root.insert("agent".into(), Json::Object(Map::new()));
+            let bash = root["permission"].get_mut("bash").unwrap();
+            let bash = bash.as_object_mut().unwrap();
+            bash.insert("cargo *".into(), Json::from("allow"));
+            let body = format!(
+                r#"{{"mode":"{mode}","settings":{}}}"#,
+                serde_json::to_string(&settings).unwrap()
+            );
+            let request = serde_json::from_str(&body).expect("body");
+            let saved = write_settings_with("opencode", request, &env)
+                .await
+                .expect("write");
+
+            for json in [&on_disk(&path), &saved.settings] {
+                assert_eq!(
+                    names(json, &[]),
+                    ["theme", "permission", "providers", "autoupdate", "agent"],
+                    "{mode}"
+                );
+                assert_eq!(names(json, &["permission"]), ["bash", "edit"], "{mode}");
+                assert_eq!(
+                    names(json, &["permission", "bash"]),
+                    ["git *", "*", "git log", "a *", "cargo *"],
+                    "{mode}"
+                );
+                assert_eq!(names(json, &["providers"]), ["zeta", "alpha"], "{mode}");
+            }
+            let disk = plain(&on_disk(&path));
+            assert_eq!(disk["theme"], "dark");
+            assert_eq!(disk["providers"]["zeta"]["settings"]["apiKey"], "sk-zeta");
+        }
+    }
+
+    #[tokio::test]
+    async fn saving_or_removing_a_key_keeps_the_order_too() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let (path, env) = opencode_file(&dir);
+        let request = |action: &str, provider: &str| ProviderAuthRequest {
+            request_id: None,
+            action: action.into(),
+            provider: Some(provider.into()),
+            api_key: Some("sk-new".into()),
+            credential_id: None,
+        };
+
+        mutate_provider_auth_with("opencode", request("set_api_key", "beta"), &env)
+            .await
+            .expect("set");
+        let disk = on_disk(&path);
+        assert_eq!(names(&disk, &["permission", "bash"]), BASH);
+        assert_eq!(names(&disk, &["providers"]), ["zeta", "alpha", "beta"]);
+
+        mutate_provider_auth_with("opencode", request("remove_api_key", "zeta"), &env)
+            .await
+            .expect("remove");
+        let disk = on_disk(&path);
+        assert_eq!(names(&disk, &["permission", "bash"]), BASH);
+        assert_eq!(
+            names(&disk, &["providers", "zeta", "settings"]),
+            ["timeout", "baseURL"]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_receipt_of_a_save_is_answered_in_the_order_of_the_file() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let (_, env) = opencode_file(&dir);
+        let view = read_settings_with("opencode", &env).await.expect("read");
+        let receipt = Receipt {
+            request_id: "r1".into(),
+            session_id: None,
+            status: ReceiptStatus::Completed,
+            result: Some(serde_json::to_value(&view).unwrap()),
+            error: None,
+            updated_at: 1,
+        };
+        let text = serde_json::to_string(&SavedReceipt::new(receipt, &view)).unwrap();
+        assert_eq!(text.matches(r#""result""#).count(), 1);
+        let answer: Json = serde_json::from_str(&text).unwrap();
+        assert_eq!(answer.get("request_id").and_then(Json::as_str), Some("r1"));
+        assert_eq!(
+            names(&answer, &["result", "settings", "permission", "bash"]),
+            BASH
+        );
     }
 }

@@ -32,10 +32,14 @@ export function permissionFor(settings, tool) {
   return { word: typeof own === 'string' ? own : '', patterns: 0 }
 }
 
+/** OpenCode goes by the last rule that fits, so a new `*` goes first, where it leaves the others their say. */
 export function setPermission(settings, tool, word) {
   const all = settings?.permission
   const base = typeof all === 'string' ? setIn(settings, ['permission'], { '*': all }) : settings
   const path = isTable(getIn(base, ['permission', tool])) ? ['permission', tool, '*'] : ['permission', tool]
+  const holder = path.slice(0, -1)
+  const table = getIn(base, holder)
+  if (word && path.at(-1) === '*' && isTable(table) && !Object.hasOwn(table, '*')) return setIn(base, holder, { '*': word, ...table })
   return setIn(base, path, word || undefined)
 }
 

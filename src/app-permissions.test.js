@@ -24,6 +24,16 @@ test('patterns the person wrote stay, whatever is picked', () => {
   assert.equal(permissionPreset(own), null)
 })
 
+test('a word for the rest goes first, so that the patterns still win', () => {
+  const own = { permission: { bash: { 'rm *': 'deny' }, edit: 'ask' } }
+  const bash = setPermission(own, 'bash', 'allow')
+  assert.deepEqual(Object.keys(bash.permission.bash), ['*', 'rm *'])
+  assert.deepEqual(Object.keys(setPermission(bash, '*', 'ask').permission), ['*', 'bash', 'edit'])
+  // One that is there stays where the person put it.
+  const last = { permission: { bash: { 'rm *': 'deny', '*': 'ask' } } }
+  assert.deepEqual(Object.keys(setPermission(last, 'bash', 'allow').permission.bash), ['rm *', '*'])
+})
+
 test('a preset is named only while the file says exactly that', () => {
   assert.equal(permissionPreset({}), 'default')
   for (const id of ['ask', 'read', 'default']) assert.equal(permissionPreset(applyPreset({ permission: { grep: 'deny' } }, id)), id)

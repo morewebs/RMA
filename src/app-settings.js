@@ -86,10 +86,29 @@ function withoutIn(root, path) {
 
 const same = (a, b) => a === b || (JSON.stringify(a) ?? null) === (JSON.stringify(b) ?? null)
 
+/** `keys`, with the `others` it lacks: each before the one it comes before there, or at the end. */
+function withKeys(keys, others) {
+  const all = [...keys]
+  let next
+  for (const key of [...others].reverse()) {
+    if (!all.includes(key)) all.splice(next === undefined ? all.length : all.indexOf(next), 0, key)
+    next = key
+  }
+  return all
+}
+
+/** The order the keys have in `onto`, or in `to` when they were put in another one there. */
+function keyOrder(before, to, onto) {
+  const [was, is, there] = [before, to, onto].map(Object.keys)
+  const moved = !same(was.filter((key) => Object.hasOwn(to, key)), is.filter((key) => Object.hasOwn(before, key)))
+  return moved ? withKeys(is, there) : withKeys(there, is)
+}
+
 /**
  * What changed between `from` and `to`, put on top of `onto`: a file that was
  * edited elsewhere in the meantime keeps those edits, and what was taken out
- * stays out. A list counts as one value.
+ * stays out. A list counts as one value. The order of the keys is kept too, as
+ * it can have a meaning: OpenCode goes by the last permission pattern that fits.
  */
 export function carryChanges(from, to, onto) {
   if (same(from, to)) return onto
@@ -101,7 +120,7 @@ export function carryChanges(from, to, onto) {
     if (!Object.hasOwn(to, key)) delete next[key]
     else next[key] = carryChanges(before[key], to[key], onto[key])
   }
-  return next
+  return Object.fromEntries(keyOrder(before, to, onto).filter((key) => Object.hasOwn(next, key)).map((key) => [key, next[key]]))
 }
 
 export function parseCsvWords(text) {
