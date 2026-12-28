@@ -140,6 +140,7 @@ async fn features_route_needs_the_token_and_lists_what_is_mounted() {
         json!({ "features": [
             { "id": "recap", "loops": [] },
             { "id": "machine-mcp", "loops": [] },
+            { "id": "mcp-apps", "loops": [] },
             { "id": "hub-probe", "loops": ["tick"] }
         ] })
     );
