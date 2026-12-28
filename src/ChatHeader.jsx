@@ -132,13 +132,13 @@ export default function ChatHeader({
     }
   }
 
-  const activeNotices = notices(chat, rights, { confirmation, error })
-  const noticeRows = activeNotices.map(({ kind, text, details, action, cancel }) => (
+  const activeNotices = notices(chat, rights, { app, confirmation, error })
+  const noticeRows = activeNotices.map(({ kind, text, details, open, action, cancel }) => (
     <div key={kind} className={`ch-notice ch-notice--${kind}`}>
       <span className={kind === 'error' ? 'pv' : undefined}
         role={kind === 'error' ? 'alert' : action || kind === 'failure' ? 'status' : undefined}>{text}</span>
       {details && (
-        <details className="ch-failure-details">
+        <details className="ch-failure-details" open={open}>
           <summary>Error details</summary>
           <pre className="pv">{details}</pre>
         </details>

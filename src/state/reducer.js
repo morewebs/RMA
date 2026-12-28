@@ -62,7 +62,10 @@ function appBinding(session) {
     // The App's limit that stopped the chat, until a reply completes again.
     limit: session.limit ?? null,
     approvedTools: session.approved_tools ?? [],
-    resumable: Boolean(session.harness_session_ref) || session.carry_transcript != null,
+    // No message ever went in, so there is nothing to lose: the daemon starts
+    // such a chat's App afresh, as it does one that moved.
+    unstarted: session.next_turn === 0,
+    resumable: Boolean(session.harness_session_ref) || session.carry_transcript != null || session.next_turn === 0,
     freshAppStart: !session.harness_session_ref && session.carry_transcript != null,
   }
 }

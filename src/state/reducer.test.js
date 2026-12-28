@@ -268,8 +268,9 @@ test('the permission word rides the session both ways', () => {
 test('resumable follows the harness conversation: present, absent, arrived late', () => {
   // A chat that ran a turn has the harness's own conversation to resume.
   assert.equal(chatFromSession(session({ harness_session_ref: 'c-42' })).resumable, true)
-  // One stopped before its first message never got one - nothing to
-  // resume, ever, and the console must not offer it.
+  // One that ran a turn and was never told of a conversation has nothing to
+  // go back to, and the console must not offer it.
+  assert.equal(chatFromSession(session({ next_turn: 1 })).resumable, false)
   assert.equal(chatFromSession(session()).resumable, false)
   // The ref rides the first turn's init; the session.updated that follows
   // turns a dead chat resumable without a reload.
@@ -279,6 +280,16 @@ test('resumable follows the harness conversation: present, absent, arrived late'
     event(9, { type: 'session.updated', session: session({ harness_session_ref: 'c-42' }) }),
   )
   assert.equal(chat.resumable, true)
+})
+
+test('a chat whose App never started can be started again', () => {
+  // The daemon starts it afresh: no message went in, so nothing is lost.
+  const failed = chatFromSession(session({ status: 'failed', next_turn: 0 }))
+  assert.equal(failed.resumable, true)
+  assert.equal(failed.unstarted, true)
+  const ran = foldEvent(failed, event(9, { type: 'session.updated', session: session({ next_turn: 1 }) }))
+  assert.equal(ran.unstarted, false)
+  assert.equal(ran.resumable, false)
 })
 
 test('the harness\'s own context numbers fold in, and compaction notes land in order', () => {
