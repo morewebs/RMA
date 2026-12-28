@@ -28,7 +28,7 @@
 <p align="center">
   <a href="https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.exe"><img src="docs/assets/readme/get-rma.svg" width="272" height="50" alt="Download RMA for Windows x64"></a>
   <br>
-  <sub>16 MB · <a href="#download">macOS, Linux and Android</a> · No account needed on one computer · Not code-signed yet (<a href="#download">what to expect</a>)</sub>
+  <sub>22 MB · <a href="#download">macOS, Linux and Android</a> · No account needed on one computer · Not code-signed yet (<a href="#download">what to expect</a>)</sub>
 </p>
 
 <p align="center">
@@ -67,7 +67,7 @@
 
 | Platform | Download | First open |
 | :--- | :--- | :--- |
-| **Windows**<br><sub>x64</sub> | [![Download the Windows x64 EXE installer](docs/assets/readme/downloads/exe.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.exe) [![Download the Windows x64 MSI package](docs/assets/readme/downloads/msi.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.msi)<br><sub>.exe is 16 MB</sub> | Not code-signed yet. SmartScreen asks first: choose **More info**, then **Run anyway**. |
+| **Windows**<br><sub>x64</sub> | [![Download the Windows x64 EXE installer](docs/assets/readme/downloads/exe.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.exe) [![Download the Windows x64 MSI package](docs/assets/readme/downloads/msi.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-Setup-x64.msi)<br><sub>.exe is 22 MB</sub> | Not code-signed yet. SmartScreen asks first: choose **More info**, then **Run anyway**. |
 | **macOS**<br><sub>Universal</sub> | [![Download the universal macOS DMG](docs/assets/readme/downloads/dmg.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-universal.dmg) | Not code-signed yet. macOS blocks the first open until you approve RMA. |
 | **Linux**<br><sub>x64</sub> | [![Download the Linux x64 AppImage](docs/assets/readme/downloads/appimage.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-x86_64.AppImage) [![Download the Linux x64 Debian package](docs/assets/readme/downloads/deb.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-amd64.deb) | AppImage: make it executable first (`chmod +x RMA-x86_64.AppImage`). |
 | **Android**<br><sub>8 or later</sub> | [**Get it on Google Play**](https://play.google.com/store/apps/details?id=space.moreweb.openremote)<br>or a signed APK: [![Download the universal Android APK](docs/assets/readme/downloads/apk.svg)](https://github.com/morewebs/RMA/releases/latest/download/RMA-universal.apk) [arm64](https://github.com/morewebs/RMA/releases/latest/download/RMA-arm64.apk) · [armv7](https://github.com/morewebs/RMA/releases/latest/download/RMA-armv7.apk) | Google Play needs no sideloading. |
@@ -121,11 +121,11 @@ When a worker needs permission, it asks you, not the lead. The request shows up 
 | **Synced chats in Cloud mode**<br><sub>free moreweb sign-in</sub> | Between your own devices, end-to-end encrypted (Noise: X25519, ChaChaPoly). |
 | **The moreweb relay** | Forwards ciphertext and stores no chats. Like any relay, it sees connection metadata. |
 
-Every route another of your devices can reach is listed, with what it can and cannot do, in the [route-by-route trust model](docs/cloud-trust-model.md) (282 rows). Report security problems as [SECURITY.md](SECURITY.md) describes.
+Every route another of your devices can reach is listed, with what it can and cannot do, in the [route-by-route trust model](docs/cloud-trust-model.md). Report security problems as [SECURITY.md](SECURITY.md) describes.
 
 ### E2EE by default, opt-in Cloud MCP
 
-- **End-to-end encrypted by default.** Traffic between your devices uses Noise KK (X25519, ChaChaPoly). The relay (`openremote-relay`) keeps its state in memory, routes on a 16-byte device UUID prefix, stores no chats, and can be [self-hosted with Docker](docs/self-hosting-relay.md). What another of your devices can ask this computer to do is checked in code (`peer_gate`) and listed in the [282-row trust model](docs/cloud-trust-model.md).
+- **End-to-end encrypted by default.** Traffic between your devices uses Noise KK (X25519, ChaChaPoly). The relay (`openremote-relay`) keeps its state in memory, routes on a 16-byte device UUID prefix, stores no chats, and can be [self-hosted with Docker](docs/self-hosting-relay.md). What another of your devices can ask this computer to do is checked in code (`peer_gate`) and listed in the [trust model](docs/cloud-trust-model.md).
 - **Cloud MCP is opt-in.** To drive your agents from the Claude app or another remote MCP client through one endpoint, turn on Cloud features in your account. moreweb's server then joins your account as one of your devices, so while this is on it can technically read and act on your synced chats and machines, not only what an MCP call asks for. Cloud MCP is not end-to-end encrypted from moreweb. It stays off until you choose it, and turning it off disables every endpoint.
 - **Machine MCP is opt-in, on each computer.** One link lets an assistant you already use, such as Claude's free chat, read files, edit them and run commands on that computer. You turn it on in Settings on the computer itself. It uses the same Cloud features setting, so requests pass through moreweb's server, which can read them in transit and does not store them. There is no sandbox: with commands allowed, an assistant can do whatever your own account there can ([what it can do and its limits](docs/machine-mcp.md)).
 - **Phone pairing without an account.** Scan a QR code to chat with your computer's agents. The invite secret stays in the URL `#` fragment and never reaches the relay. Pair only a phone you trust ([guest pairing](docs/guest-pairing.md)).
@@ -214,11 +214,11 @@ A Task Board, automations on a schedule or webhook, bots with editable instructi
 
 | Number | What it is | Source |
 | :--- | :--- | :--- |
-| **8** | Built-in Apps, plus any ACP agent or plugin App | [The App list in the console source](src/harness-names.js) |
+| **9** | Built-in Apps, plus any ACP agent or plugin App | [The App list in the console source](src/harness-names.js) |
 | **4** | Panes side by side on desktop | [src/split.js](src/split.js) (`MAX_PANES`) |
 | **547 tokens** | What RMA's tools add to each request of a Claude Code chat that doesn't use the browser, team leads included. 2,064 once the chat browses. Down from 3,725 before the redesign. An estimate (characters / 4). | [docs/prompt-budget.md](docs/prompt-budget.md#measured-cost-per-model-request), printed by the test `what_a_chat_pays_per_request` |
-| **262** | Rows in the trust model: what another of your devices can ask this computer to do, route by route | [docs/cloud-trust-model.md](docs/cloud-trust-model.md#the-rows) |
-| **16 MB** | The Windows installer (.exe) | [Latest release](https://github.com/morewebs/RMA/releases/latest) |
+| **287** | Rows in the trust model: what another of your devices can ask this computer to do, route by route | [docs/cloud-trust-model.md](docs/cloud-trust-model.md#the-rows) |
+| **22 MB** | The Windows installer (.exe) | [Latest release](https://github.com/morewebs/RMA/releases/latest) |
 | **$0** | RMA, including Cloud for every machine you own. RMA never charges for AI usage. | [Pricing](https://rma.sh/pricing) |
 
 ## Limits, plainly
@@ -263,7 +263,7 @@ For chats in Cloud mode, yes: on Android 8 or later, or in any browser, after a 
 The desktop installers aren't code-signed yet, so SmartScreen asks you to choose **More info**, then **Run anyway**. In-app updates are signature-checked, the Android APK is signed, and all the source is here. Read the [trust model](docs/cloud-trust-model.md) and the [security policy](SECURITY.md).
 
 **Which coding agents does RMA support?**<br>
-8 built-in Apps, plus any ACP agent or plugin App. See [Works with](#works-with).
+9 built-in Apps, plus any ACP agent or plugin App. See [Works with](#works-with).
 
 <!-- FAQ: add "How is RMA different from Orca?" here once a dated, sourced comparison page exists, and link it from this one entry only. -->
 
