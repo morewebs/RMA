@@ -3,6 +3,8 @@
 //!   device signing in again is the same device.
 //! - `credentials.json`: the device credential, the account it belongs to,
 //!   and, on a desktop, the account's tokens. Dropped on sign-out.
+//! - `credentials.lock`: empty; locked by the daemon that is renewing the
+//!   account's tokens.
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +14,10 @@ use openremote_core::DeviceId;
 use serde::{Deserialize, Serialize};
 
 pub use openremote_noise::NOISE_PARAMS;
+
+/// How long to wait for another daemon to renew the account's tokens. Longer
+/// than one request may take.
+const RENEWAL_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Identity {
@@ -200,6 +206,38 @@ impl Files {
 
     pub fn save_credentials(&self, credentials: &Credentials) -> std::io::Result<()> {
         self.write("credentials.json", credentials)
+    }
+
+    /// Waits for the right to renew the account's tokens, which holds until
+    /// the file is dropped or its process ends. Two daemons can share this
+    /// folder: the installed app and a nightly or development build beside
+    /// it. `None` means that this folder cannot be locked; the renewal then
+    /// goes ahead as if this daemon were alone.
+    pub async fn lock_renewal(&self) -> std::io::Result<Option<std::fs::File>> {
+        let Ok(file) = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join("credentials.lock"))
+        else {
+            return Ok(None);
+        };
+        let contended = fs2::lock_contended_error().raw_os_error();
+        let gives_up = tokio::time::Instant::now() + RENEWAL_WAIT;
+        loop {
+            match fs2::FileExt::try_lock_exclusive(&file) {
+                Ok(()) => return Ok(Some(file)),
+                Err(e) if e.raw_os_error() == contended => {}
+                Err(_) => return Ok(None),
+            }
+            if tokio::time::Instant::now() >= gives_up {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "another RMA on this computer is still renewing the sign-in",
+                ));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
     }
 
     /// Removing this device from the account: a new identity next time.

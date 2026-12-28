@@ -135,6 +135,9 @@ struct Inner {
     /// in `credentials`, the account sign-in has ended, though the device
     /// credential may keep this computer online.
     refused_refresh: Option<String>,
+    /// The refresh token that could not be saved. While it is still the one
+    /// in `credentials`, the file holds an older, spent one.
+    unsaved_refresh: Option<String>,
     phase: Phase,
     error: Option<String>,
 }
@@ -158,7 +161,8 @@ pub struct Cloud {
     running: Mutex<Option<Running>>,
     /// Held while the account's tokens are refreshed. A refresh token works
     /// once, and the server ends the whole sign-in when a spent one comes
-    /// back, so two callers must never send the same one.
+    /// back, so two callers must never send the same one. Another daemon on
+    /// the same folder is kept out by `Files::lock_renewal`.
     refreshing: tokio::sync::Mutex<()>,
 }
 
@@ -236,6 +240,7 @@ impl Cloud {
                 joining: Weak::new(),
                 sign_in_revision: 0,
                 refused_refresh: None,
+                unsaved_refresh: None,
                 phase,
                 error: error.map(str::to_string),
             }),
@@ -807,6 +812,13 @@ impl Cloud {
         if let Some(access) = self.live_access_token() {
             return Ok(access);
         }
+        // So may another daemon that shares this folder, and then the token
+        // held here is spent: only the saved one still works.
+        let _one_daemon_at_a_time = self.files.lock_renewal().await?;
+        self.take_up_saved_credentials()?;
+        if let Some(access) = self.live_access_token() {
+            return Ok(access);
+        }
         let refresh = self
             .inner()
             .credentials
@@ -838,8 +850,37 @@ impl Cloud {
         if tokens.refresh_token.is_some() {
             inner.credentials.refresh_token = tokens.refresh_token;
         }
-        self.files.save_credentials(&inner.credentials)?;
+        if let Err(e) = self.files.save_credentials(&inner.credentials) {
+            inner.unsaved_refresh = inner.credentials.refresh_token.clone();
+            return Err(e.into());
+        }
         Ok(tokens.access_token)
+    }
+
+    /// Takes over what another daemon on this folder saved since this one
+    /// last read or wrote the file. If that daemon signed out or changed
+    /// accounts, the sign-in held here is over too.
+    fn take_up_saved_credentials(&self) -> Result<(), CloudError> {
+        let mut inner = self.inner();
+        let held = inner.credentials.refresh_token.clone();
+        if held.is_none() || held == inner.unsaved_refresh {
+            return Ok(());
+        }
+        // A missing or damaged file says nothing about the sign-in, and the
+        // next save repairs it.
+        let Stored::Value(saved) = self.files.credentials_state() else {
+            return Ok(());
+        };
+        if saved.refresh_token == held {
+            return Ok(());
+        }
+        let account = |c: &Credentials| c.account.as_ref().map(|a| a.id.clone());
+        if saved.refresh_token.is_none() || account(&saved) != account(&inner.credentials) {
+            inner.refused_refresh = held;
+            return Err(CloudError::SignedOut);
+        }
+        inner.credentials = saved;
+        Ok(())
     }
 
     /// The device credential, for the registry and the relay.
@@ -1238,6 +1279,62 @@ mod tests {
         }
         let saved = Files::new(&dir).credentials();
         assert_eq!(saved.refresh_token.as_deref(), Some("rt-new"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The installed app and a development build run side by side on one
+    /// folder. When their shared access token runs out, one of them renews
+    /// it, and the other waits and takes over the result.
+    #[tokio::test]
+    async fn two_daemons_on_one_folder_share_one_refresh() {
+        let (base, arrived, release) = gated_backend().await;
+        let dir = scratch_dir();
+        seed_refresh(&dir);
+        let ask = |cloud: Arc<Cloud>| tokio::spawn(async move { cloud.account_token().await });
+        let installed = Cloud::open(test_config(&base), &dir);
+        let development = Cloud::open(test_config(&base), &dir);
+        let first = ask(Arc::clone(&installed));
+        arrived.notified().await;
+        let second = ask(Arc::clone(&development));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), arrived.notified())
+                .await
+                .is_err(),
+            "the refresh token was sent a second time"
+        );
+        release.notify_one();
+        assert_eq!(first.await.unwrap().unwrap(), "at-new");
+        assert_eq!(second.await.unwrap().unwrap(), "at-new");
+        assert_eq!(
+            development.inner().credentials.refresh_token.as_deref(),
+            Some("rt-new")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// When the new tokens cannot be saved, the file still holds the spent
+    /// one, which must not replace the one in memory.
+    #[tokio::test]
+    async fn a_token_that_could_not_be_saved_is_kept() {
+        let (base, arrived, release) = gated_backend().await;
+        let dir = scratch_dir();
+        seed_refresh(&dir);
+        let cloud = Cloud::open(test_config(&base), &dir);
+        let blocked = dir.join("cloud").join("credentials.json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        let pending = {
+            let cloud = Arc::clone(&cloud);
+            tokio::spawn(async move { cloud.account_token().await })
+        };
+        arrived.notified().await;
+        release.notify_one();
+        assert!(matches!(pending.await.unwrap(), Err(CloudError::Io(_))));
+        std::fs::remove_dir(&blocked).unwrap();
+        cloud.take_up_saved_credentials().unwrap();
+        assert_eq!(
+            cloud.inner().credentials.refresh_token.as_deref(),
+            Some("rt-new")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
