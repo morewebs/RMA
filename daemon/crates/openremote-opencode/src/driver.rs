@@ -30,7 +30,7 @@ use uuid::Uuid;
 
 use crate::account;
 use crate::background::Background;
-use crate::listen::{START_TIMEOUT, Wire, listening};
+use crate::listen::{START_TIMEOUT, Server, Wire, serve};
 use crate::reader::{EventReader, TurnUsage};
 use crate::shells::{self, Shells};
 
@@ -751,22 +751,13 @@ async fn spawn_serve(
     if let Some(account) = &opts.account {
         account.apply(&mut command);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|e| DriverError::Spawn(format!("opencode: {e}")))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| DriverError::Spawn("stdout not piped".into()))?;
-    let mut stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| DriverError::Spawn("stderr not piped".into()))?;
-
-    // v1: "opencode server listening on http://127.0.0.1:<port>".
-    // v2: "server listening on http://127.0.0.1:<port>".
-    let ((wire, port), mut lines) =
-        listening(&mut child, stdout, &mut stderr, START_TIMEOUT).await?;
+    let Server {
+        child,
+        stdout: mut lines,
+        stderr,
+        wire,
+        port,
+    } = serve(&mut command, START_TIMEOUT).await?;
     // Keep draining stdout so the pipe never fills.
     tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
     let (tx, rx) = mpsc::channel(256);

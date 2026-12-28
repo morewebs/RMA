@@ -106,7 +106,13 @@ async fn a_chat_whose_app_could_not_start_says_why_and_can_be_started_again() {
     assert_eq!(failed["next_turn"], 0, "{failed}");
 
     let resume = format!("/sessions/{id}/resume");
-    let again = call(&daemon, "POST", &resume, None).await;
+    let again = call(
+        &daemon,
+        "POST",
+        &resume,
+        Some(json!({"request_id": "oc-resume-1"})),
+    )
+    .await;
     assert_eq!(again.status, 409, "raw: {}", again.raw);
     assert!(
         again.raw.contains("the database is locked"),
@@ -115,7 +121,13 @@ async fn a_chat_whose_app_could_not_start_says_why_and_can_be_started_again() {
     );
 
     std::fs::write(ws.path().join("fixture-scenario"), "plain").expect("scenario file");
-    let again = call(&daemon, "POST", &resume, None).await;
+    let again = call(
+        &daemon,
+        "POST",
+        &resume,
+        Some(json!({"request_id": "oc-resume-2"})),
+    )
+    .await;
     assert_eq!(again.status, 200, "raw: {}", again.raw);
     let prompt = json!({"request_id": "oc-again", "text": "ship the notes"});
     let path = format!("/sessions/{id}/prompts");

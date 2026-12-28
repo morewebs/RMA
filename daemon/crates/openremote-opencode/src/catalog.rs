@@ -10,7 +10,7 @@ use openremote_harness::{AccountLaunch, DriverError, ModelDescriptor, Resolution
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::listen::{ASK_TIMEOUT, listening};
+use crate::listen::{ASK_TIMEOUT, serve};
 
 pub async fn models(resolution: &Resolution) -> Result<Vec<ModelDescriptor>, DriverError> {
     models_on(resolution, None).await
@@ -51,24 +51,12 @@ pub async fn models_on(
     }
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
-    let mut child = command
-        .spawn()
-        .map_err(|e| DriverError::Spawn(format!("opencode models: {e}")))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| DriverError::Spawn("stdout not piped".into()))?;
-    let mut stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| DriverError::Spawn("stderr not piped".into()))?;
     let ask = async {
-        // The rest of its output stays open until the answer is in.
-        let ((_, port), _output) = listening(&mut child, stdout, &mut stderr, ASK_TIMEOUT).await?;
-        listed(port, &password).await
+        // Kept until the answer is in: dropped, it stops.
+        let server = serve(&mut command, ASK_TIMEOUT).await?;
+        listed(server.port, &password).await
     };
     let answer = tokio::time::timeout(Duration::from_secs(30), ask).await;
-    let _ = child.start_kill();
     match answer {
         Ok(result) => result,
         Err(_) => Err(DriverError::Protocol(
