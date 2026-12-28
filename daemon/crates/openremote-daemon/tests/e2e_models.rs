@@ -66,6 +66,14 @@ async fn a_probe_that_cannot_spawn_answers_503_and_a_later_ask_can_heal() {
 
     // 503 is a promise that a later ask may succeed: put a real CLI at
     // the same path and the same route flips to the catalog it prints.
+    // Unix links to it: a program just written can be "Text file busy" while
+    // a process another test is starting still holds it open.
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&not_a_cli).expect("take the junk file away");
+        std::os::unix::fs::symlink(fixture_agent(), &not_a_cli).expect("link a real CLI");
+    }
+    #[cfg(not(unix))]
     std::fs::copy(fixture_agent(), &not_a_cli).expect("swap in a real CLI");
     let healed = call(&daemon, "GET", "/harnesses/agy/models", None).await;
     assert_eq!(healed.status, 200, "raw: {}", healed.raw);
