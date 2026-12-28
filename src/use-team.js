@@ -65,7 +65,7 @@ export function useTeams(request, accountId, signIns = null) {
   // must not match a missing choice (null).
   const selected = teamChoice(teams, accountId && active?.accountId === accountId ? active.id : null)
   const [seen, setSeen] = useState(null)
-  const mine = seen?.accountId === accountId ? seen.teams : accountId ? seenChats(accountId) : {}
+  const mine = !accountId ? {} : seen?.accountId === accountId ? seen.teams : seenChats(accountId)
   const sawShared = useCallback((team) => {
     const next = sawChats(accountId, team, seenChats(accountId))
     if (next) setSeen({ accountId, teams: next })

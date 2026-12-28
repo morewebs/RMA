@@ -16,5 +16,6 @@ test('the team directory draws with no account, whether it is signed out or not 
     assert.doesNotThrow(() => renderToStaticMarkup(createElement(Probe)), String(accountId))
     assert.equal(directory.selected, null)
     assert.deepEqual(directory.teams, [])
+    assert.deepEqual(directory.news, [])
   }
 })
