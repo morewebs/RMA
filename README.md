@@ -56,6 +56,7 @@
 
 <p align="center">
   <a href="#download"><b>Download</b></a> ·
+  <a href="https://docs.rma.sh/"><b>Docs</b></a> ·
   <a href="#start-a-team-in-one-prompt">Start a team in one prompt</a> ·
   <a href="#codex-asks-you-not-claude-code">Who approves</a> ·
   <a href="#what-leaves-your-computer">What leaves your computer</a> ·
@@ -277,6 +278,7 @@ Build and test from source with [docs/development.md](docs/development.md). See 
 
 <p align="center">
   <a href="https://rma.sh/">Website</a> ·
+  <a href="https://docs.rma.sh/">Docs</a> ·
   <a href="https://rma.sh/app/">Web app</a> ·
   <a href="https://rma.sh/pricing">Pricing</a> ·
   <a href="docs/cloud-trust-model.md">Trust model</a> ·
