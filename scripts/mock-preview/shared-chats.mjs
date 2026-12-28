@@ -90,7 +90,7 @@ export function createSharedChats({ self }) {
     const start = from == null ? Math.max(0, end - PAGE) : row.events.findIndex((event) => event.seq >= from)
     const events = start < 0 ? [] : row.events.slice(start, end)
     return { status: 200, body: {
-      title: row.title, app: row.app, working: row.reply != null, events,
+      title: row.title, app: row.app, working: row.reply != null, part: row.id, events,
       before: from == null && start > 0 ? row.events[start].seq : null, next: (row.events.at(-1)?.seq ?? 0) + 1, more: false,
     } }
   }

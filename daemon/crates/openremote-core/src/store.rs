@@ -2746,7 +2746,9 @@ impl Store {
         decided.map(|event| matches!(&event.payload, EventPayload::TurnStarted { .. }))
     }
 
-    fn event_log(&self, session_id: &SessionId) -> PathBuf {
+    /// The file of a chat's events, one line each. It only grows, up to
+    /// [`Self::head`], until [`Self::rewinds`] says it was written anew.
+    pub fn event_log(&self, session_id: &SessionId) -> PathBuf {
         session_dir(&self.dir, session_id).join("events.jsonl")
     }
 

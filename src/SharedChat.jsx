@@ -9,8 +9,7 @@ import { errorCopy } from './error-copy.js'
 import { harnessLabel } from './harness-names.js'
 import { usePhoneHeader } from './phone/PhoneHeader.jsx'
 import { ConsoleContext, useConsole } from './state/console.jsx'
-import { mergeEvents } from './state/outside-chat.js'
-import { followShared, shareOwner, shareState, sharedApi, sharedChat, sharedChatId, sharedPicture } from './state/shared-chat.js'
+import { followShared, olderPage, shareOwner, shareState, sharedApi, sharedChat, sharedChatId, sharedPicture, withOlder, withPage } from './state/shared-chat.js'
 import { useBack } from './use-back.js'
 import './shared-chat.css'
 
@@ -51,6 +50,8 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
   const opener = useRef(null)
   const held = useRef(null)
   const paging = useRef(false)
+  // Everything asked of the other computer ends with this view.
+  const open = useRef(null)
   const now = useRef(null)
   now.current = live
   const asked = useRef(null)
@@ -60,6 +61,7 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
 
   useEffect(() => {
     const controller = new AbortController()
+    open.current = controller
     void followShared(question, {
       who,
       signal: controller.signal,
@@ -67,11 +69,7 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
       onProblem: setProblem,
       onPage: (page, first) => {
         setProblem(null)
-        setLive((old) => {
-          const at = { title: page.title, app: page.app, working: page.working }
-          return first ? { ...at, events: page.events, before: page.before }
-            : { ...at, events: mergeEvents(old.events, page.events), before: old.before }
-        })
+        setLive((old) => withPage(old, page, first))
       },
     })
     return () => controller.abort()
@@ -79,15 +77,15 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
 
   const scroller = () => box.current?.querySelector('.cv-scroll')
   const loadOlder = useCallback(async () => {
-    const before = now.current?.before
-    if (before == null || paging.current) return
+    const was = now.current
+    if (paging.current) return
     paging.current = true
     try {
-      const page = await question({ q: 'read', before })
-      if (now.current?.before !== before) return
+      const page = await olderPage(question, was, open.current?.signal)
+      if (!page || now.current?.before !== was.before || now.current.part !== was.part) return
       const node = scroller()
       held.current = node && { top: node.scrollTop, height: node.scrollHeight }
-      setLive((old) => ({ ...old, events: mergeEvents(page.events, old.events), before: page.before }))
+      setLive((old) => (old.part === page.part ? withOlder(old, page) : old))
     } catch {
       // Scrolling up again asks again.
     } finally {
@@ -106,8 +104,8 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
   // A short page does not fill the view, so nothing would ever scroll.
   useEffect(() => {
     const node = scroller()
-    if (node && live?.before != null && node.scrollTop < OLDER_AT) void loadOlder()
-  }, [live?.before, live?.events, loadOlder])
+    if (node && live?.before != null && !live.full && node.scrollTop < OLDER_AT) void loadOlder()
+  }, [live?.before, live?.events, live?.full, loadOlder])
 
   useEffect(() => {
     const view = box.current
@@ -124,7 +122,7 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
     const pictures = new Map()
     const picture = (blob) => {
       if (!pictures.has(blob)) {
-        pictures.set(blob, sharedPicture(question, blob).catch((error) => {
+        pictures.set(blob, sharedPicture(question, blob, open.current?.signal).catch((error) => {
           pictures.delete(blob)
           throw error
         }))
@@ -136,7 +134,7 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
     return {
       ...shell,
       apiFor: (device) => (device ? shell.apiFor(device) : own),
-      sendPrompt: nothing, queueMessage: nothing, wakeChat: nothing, resumeChat: nothing, refreshChat: nothing, updateChatSettings: nothing,
+      sendPrompt: nothing, queueMessage: nothing, answerDecision: nothing, wakeChat: nothing, resumeChat: nothing, refreshChat: nothing, updateChatSettings: nothing,
     }
   }, [shell, chatId, question])
 
@@ -152,7 +150,7 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
     try {
       const apps = (await capabilitiesFor(computer.id))?.harnesses
       if (!apps) return refuse(`${computer.id ? computer.name : 'This computer'} did not answer. Try again.`)
-      const { session, refused } = await continueShared({ ask: question, row, live: now.current, api: shell.apiFor(computer.id), apps, synced })
+      const { session, refused } = await continueShared({ ask: question, row, live: now.current, api: shell.apiFor(computer.id), apps, synced, signal: open.current?.signal })
       if (refused) return refuse(refused)
       shell.takeNewChat?.(session)
       return onOpenChat(session.id, session)

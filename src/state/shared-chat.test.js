@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  followShared, newestThatFit, readAgainIn, readProblem, saidInShared, sharedApi, sharedChat, sharedPicture, shareState, sharesAnswer, wholeShared,
+  followShared, newestThatFit, olderPage, readAgainIn, readProblem, saidInShared, sharedApi, sharedChat, sharedPage, sharedPicture, shareState,
+  sharesAnswer, wholeShared, withinWindow, withOlder, withPage,
 } from './shared-chat.js'
 
 const refusal = (status, code) => Object.assign(new Error('x'), { status, code })
+const page = (extra) => ({ part: 'p', next: 9, working: false, events: [], before: null, ...extra })
 const said = (seq, text, role = 'user') => ({ type: 'message.added', seq, at: seq, message: { id: 'm' + seq, role, turn: 0, text } })
 
 test('the list puts working chats first, then the latest to have moved', () => {
@@ -12,6 +14,7 @@ test('the list puts working chats first, then the latest to have moved', () => {
   const rows = sharesAnswer({ shares: [row('old'), row('new', { active_at: 9 }), row('busy', { working: true }), row('off', { working: true, online: false }), { id: 'no-key' }] })
   assert.deepEqual(rows.map(({ id }) => id), ['busy', 'new', 'off', 'old'])
   assert.throws(() => sharesAnswer({}), /incomplete/)
+  assert.deepEqual(sharesAnswer({ shares: [{ id: 'a', key: 'k', title: {}, app: 7 }] })[0], { id: 'a', key: 'k', title: 'New chat', app: '', email: 'A teammate' })
 })
 
 test('a chat whose computer is off says so before anything else', () => {
@@ -37,19 +40,74 @@ test('following reads the newest part once, then waits for what comes after it, 
   const asked = []
   const pages = []
   const problems = []
-  const answers = [{ events: [said(5, 'a')], next: 6, working: true }, refusal(503, 'share_offline'), { events: [said(6, 'b')], next: 7, working: false }, refusal(404, 'share_not_found')]
+  const answers = [page({ events: [said(5, 'a')], next: 6, working: true }), refusal(503, 'share_offline'), page({ events: [said(6, 'b')], next: 7 }), refusal(404, 'share_not_found')]
   await followShared(async (question) => {
     asked.push(question)
     const answer = answers.shift()
     if (answer instanceof Error) throw answer
     return answer
-  }, { who: 'a@x.dev', signal: stop.signal, onPage: (page, first) => pages.push([page.next, first]), onProblem: ({ over }) => problems.push(over), rest: async () => {} })
+  }, { who: 'a@x.dev', signal: stop.signal, onPage: ({ next }, first) => pages.push([next, first]), onProblem: ({ over }) => problems.push(over), rest: async () => {} })
   assert.deepEqual(asked, [
-    { q: 'read' }, { q: 'read', from: 6, wait: true, working: true },
-    { q: 'read', from: 6, wait: true, working: true }, { q: 'read', from: 7, wait: true, working: false },
+    { q: 'read' }, { q: 'read', from: 6, part: 'p', wait: true, working: true },
+    { q: 'read', from: 6, part: 'p', wait: true, working: true }, { q: 'read', from: 7, part: 'p', wait: true, working: false },
   ])
   assert.deepEqual(pages, [[6, true], [7, false]])
   assert.deepEqual(problems, [false, true])
+})
+
+test('a chat that was rewound is shown anew, without what was taken back', async () => {
+  let live = null
+  const answers = [page({ events: [said(1, 'keep'), said(2, 'taken back')], next: 3 }), page({ part: 'q', events: [said(1, 'keep')], next: 2 }), refusal(404, 'share_not_found')]
+  await followShared(async () => {
+    const answer = answers.shift()
+    if (answer instanceof Error) throw answer
+    return answer
+  }, { who: 'You', signal: new AbortController().signal, onPage: (one, first) => { live = withPage(live, one, first) }, onProblem: () => {}, rest: async () => {} })
+  assert.deepEqual(live.events.map(({ message }) => message.text), ['keep'])
+  // An older part of the chat as it was is not put in front of it.
+  assert.equal(await olderPage(async () => page({ part: 'r', events: [said(0, 'x')] }), { ...live, before: 1 }), null)
+})
+
+test('a computer that answers at once is not asked without a pause', async () => {
+  const rests = []
+  const stop = new AbortController()
+  let asked = 0
+  await followShared(async () => {
+    asked += 1
+    if (asked === 4) stop.abort()
+    return page()
+  }, { who: 'You', signal: stop.signal, onPage: () => {}, onProblem: () => assert.fail('no problem'), rest: async (ms) => { rests.push(ms) }, now: () => 0 })
+  assert.deepEqual(rests, [400, 400, 400])
+})
+
+test('an answer is taken apart by name, and what is not part of a shared chat is left out', () => {
+  const blob = 'a'.repeat(64)
+  const read = sharedPage({ part: 'p', next: 9, title: { a: 1 }, app: 'claude', working: 'yes', before: -1, events: [
+    null, 'x', { type: 'message.added', seq: 'one', message: {} }, { type: 'message.added', seq: 1 },
+    { type: 'decision.requested', seq: 2, decision: { id: 'd' } }, { type: 'constructor', seq: 3 },
+    { type: 'message.added', seq: 4, message: { id: 'theirs', role: 'user', turn: 0, text: { a: 1 }, images: [{ blob, mime: 'image/svg+xml' }, { blob, mime: 'image/png' }, { blob: '../x', mime: 'image/png' }], origin: { chat: 'mine', title: 'a' } } },
+    { type: 'message.added', seq: 5, message: { role: 'system', text: 'x' } },
+    { type: 'tool.started', seq: 6, turn: 1, name: 'Read', call_id: 's6', input: { command: 'x' }, shown: [1] },
+  ] })
+  assert.deepEqual([read.title, read.working, read.before], ['New chat', false, null])
+  assert.deepEqual(read.events, [
+    { type: 'message.added', seq: 4, message: { id: 'm4', turn: 0, role: 'user', text: '', images: [{ blob, mime: 'image/png' }], origin: { kind: 'agent', chat: '', title: 'a', report: false } } },
+    { type: 'tool.started', seq: 6, turn: 1, name: 'Read', call_id: 's6', input: {} },
+  ])
+  for (const wrong of [null, {}, { part: 'p', next: 1, events: {} }, { part: 'p', next: null, events: [] }]) {
+    assert.throws(() => sharedPage(wrong), /could not be read/)
+  }
+})
+
+test('the window holds only so much of a chat, the newest of it', () => {
+  const events = [1, 2, 3, 4].map((seq) => said(seq, 'x'))
+  assert.deepEqual(withinWindow({ events, before: 1 }), { events, before: 1, full: false })
+  const kept = withinWindow({ events, before: null }, { mostEvents: 2 })
+  assert.deepEqual([kept.events.map(({ seq }) => seq), kept.before, kept.full], [[3, 4], 3, true])
+  const live = { part: 'p', events: [said(5, 'e')], before: 5 }
+  assert.deepEqual(withOlder(live, page({ events: [said(4, 'd')], before: 4 })).before, 4)
+  // An answer that is no older ends it.
+  assert.equal(withOlder(live, page({ before: 5 })).before, null)
 })
 
 test('closing the chat stops the reading without a word', async () => {
@@ -61,9 +119,26 @@ test('closing the chat stops the reading without a word', async () => {
 })
 
 test('continuing reads every older part, and an answer that is no older ends it', async () => {
-  const older = { 5: { events: [said(3, 'c'), said(4, 'd')], before: 3 }, 3: { events: [said(1, 'a'), said(2, 'b')], before: 3 } }
-  const all = await wholeShared(async ({ before }) => older[before], { events: [said(5, 'e')], before: 5 })
+  const older = { 5: page({ events: [said(3, 'c'), said(4, 'd')], before: 3 }), 3: page({ events: [said(1, 'a'), said(2, 'b')], before: 3 }) }
+  const live = { part: 'p', events: [said(5, 'e')], before: 5 }
+  const all = await wholeShared(async ({ before }) => older[before], live)
   assert.deepEqual(all.map(({ seq }) => seq), [1, 2, 3, 4, 5])
+  await assert.rejects(wholeShared(async () => page({ part: 'q' }), live), /just changed/)
+  await assert.rejects(wholeShared(async () => assert.fail('not asked'), live, AbortSignal.abort()), { name: 'AbortError' })
+})
+
+test('continuing stops asking once a new chat could not take more', async () => {
+  let asked = 0
+  const endless = async ({ before }) => {
+    asked += 1
+    return page({ events: [said(before - 1, 'x'.repeat(100))], before: before - 1 })
+  }
+  const live = { part: 'p', events: [said(9000, 'x')], before: 9000 }
+  await wholeShared(endless, live, undefined, { most: 1000 })
+  assert.ok(asked < 10, `${asked}`)
+  asked = 0
+  await wholeShared(endless, live, undefined, { pages: 5 })
+  assert.equal(asked, 5)
 })
 
 test('what is carried over is what was said, the newest of it when it is too much', () => {
@@ -85,15 +160,19 @@ test('a shared chat is drawn like any chat, and leaves out a step whose start is
 })
 
 test('a picture is put together from its parts', async () => {
-  const parts = ['ab', 'cd', 'e']
+  const parts = ['GIF89a', 'cd', 'e']
   const asked = []
   const blob = await sharedPicture(async ({ offset }) => {
     asked.push(offset)
-    return { mime: 'image/png', size: 5, data: btoa(parts.shift()) }
+    return { mime: 'text/html', size: 9, data: btoa(parts.shift()) }
   }, 'b1')
-  assert.deepEqual(asked, [0, 2, 4])
-  assert.equal(blob.type, 'image/png')
-  assert.equal(await blob.text(), 'abcde')
+  assert.deepEqual(asked, [0, 6, 8])
+  // Its own bytes say what it is.
+  assert.equal(blob.type, 'image/gif')
+  assert.equal(await blob.text(), 'GIF89acde')
+  for (const answer of [{ size: 4, data: btoa('<svg') }, { size: 2 ** 40, data: btoa('GIF89a') }, { size: 9, data: '' }, { size: 3, data: btoa('GIF89a') }]) {
+    await assert.rejects(sharedPicture(async () => answer, 'b1'), /could not be read/)
+  }
 })
 
 test('nothing about a shared chat is asked of the reader’s own computer', async () => {

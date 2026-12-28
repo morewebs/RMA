@@ -7,7 +7,7 @@
 //! or anything that changes the chat.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use axum::http::{Uri, header};
@@ -18,7 +18,7 @@ use openremote_cloud::{Cloud, link};
 use openremote_core::{Session, SessionId, SessionStatus};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{Mutex, OwnedMutexGuard, broadcast, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::{
@@ -27,9 +27,9 @@ use tokio_tungstenite::tungstenite::{
 use tokio_tungstenite::{WebSocketStream, client_async_with_config};
 use uuid::Uuid;
 
-use super::transcript::{Head, Page, Transcript};
-use super::{Share, SharedChats};
-use crate::supervisor::{Supervisor, lock_recovering};
+use super::transcript::{Head, Log, Page, Transcript};
+use super::{MAX_SHARES, Share, SharedChats};
+use crate::supervisor::Supervisor;
 
 type Socket = WebSocketStream<Box<dyn openremote_cloud::https::Io>>;
 
@@ -45,7 +45,6 @@ const WAIT: Duration = Duration::from_secs(20);
 const GATHER: Duration = Duration::from_millis(300);
 const MAX_FRAME: usize = 256 * 1024;
 const MAX_OPEN: usize = 256;
-const LOG_BYTES: usize = 4 * 1024 * 1024;
 /// A picture's part, which base64 makes a third longer.
 const PICTURE_BYTES: u64 = 150 * 1024;
 
@@ -60,6 +59,10 @@ enum Question {
         from: Option<u64>,
         #[serde(default)]
         before: Option<u64>,
+        /// The transcript those places are in. In another one they mean
+        /// nothing, and the answer is the newest part.
+        #[serde(default)]
+        part: Option<String>,
         #[serde(default)]
         wait: bool,
         /// Whether the chat was working when the reader last heard, so that
@@ -75,11 +78,18 @@ enum Question {
     },
 }
 
-/// One shared chat while the socket is open.
+/// Where in a transcript a teammate reads.
+struct Place {
+    from: Option<u64>,
+    before: Option<u64>,
+    part: Option<String>,
+}
+
+/// One shared chat.
 struct Live {
     session: SessionId,
-    /// None until somebody reads it.
-    transcript: Mutex<Option<Transcript>>,
+    /// Empty until somebody reads it.
+    transcript: Arc<Mutex<Transcript>>,
     changed: watch::Sender<u64>,
 }
 
@@ -87,7 +97,7 @@ impl Live {
     fn new(session: SessionId) -> Arc<Self> {
         Arc::new(Self {
             session,
-            transcript: Mutex::new(None),
+            transcript: Arc::default(),
             changed: watch::channel(0).0,
         })
     }
@@ -96,47 +106,23 @@ impl Live {
         self.changed.send_modify(|n| *n = n.wrapping_add(1));
     }
 
-    /// Reads the log from where the transcript stands to its end.
-    fn catch_up(&self, supervisor: &Supervisor) {
-        let mut transcript = lock_recovering(&self.transcript);
-        let transcript = transcript.get_or_insert_default();
-        loop {
-            let from = transcript.next();
-            let read = supervisor.with_store(|s| s.raw_range(&self.session, from, LOG_BYTES));
-            let Ok((lines, head)) = read else { return };
-            let last = lines.is_empty();
-            for raw in lines {
-                if let Ok(Head { seq, .. }) = serde_json::from_str(&raw) {
-                    transcript.take(seq, &raw);
-                }
-            }
-            // A line that cannot be read must not be asked for for ever.
-            if last {
-                transcript.read_to(head);
-            }
-            if transcript.next() >= head || transcript.next() == from {
-                return;
-            }
-        }
-    }
-
-    /// An event of this chat just happened.
-    fn hear(&self, seq: u64, raw: &str, supervisor: &Supervisor) {
-        let gap = {
-            let mut transcript = lock_recovering(&self.transcript);
-            let Some(transcript) = transcript.as_mut() else {
-                return self.poke();
+    /// The transcript as far as the chat is now. The file is read off the
+    /// async threads and without holding up the chats; readers who ask at the
+    /// same time wait for one of them to read it.
+    async fn read(&self, supervisor: Arc<Supervisor>) -> Option<OwnedMutexGuard<Transcript>> {
+        let mut transcript = Arc::clone(&self.transcript).lock_owned().await;
+        let session = self.session;
+        let read = tokio::task::spawn_blocking(move || {
+            let log = || {
+                supervisor.with_store(|store| Log {
+                    file: store.event_log(&session),
+                    head: store.head(&session),
+                    rewinds: store.rewinds(&session),
+                })
             };
-            let gap = seq > transcript.next();
-            if !gap {
-                transcript.take(seq, raw);
-            }
-            gap
-        };
-        if gap {
-            self.catch_up(supervisor);
-        }
-        self.poke();
+            transcript.follow(log).map(|()| transcript)
+        });
+        read.await.ok()?.ok()
     }
 }
 
@@ -166,15 +152,16 @@ pub(super) struct Host {
 impl Host {
     pub(super) async fn run(self: Arc<Self>) {
         let mut delay = Duration::from_secs(1);
+        // Kept when the socket is lost, so readers go on where they were.
+        let mut chats = HashMap::new();
         loop {
             if self.supervisor.strong_count() == 0 {
                 return;
             }
-            self.shared.finish_ended(&self.cloud).await;
             let me = self.cloud.device_id();
             if me.is_none() || self.shared.open(me).is_empty() {
-                // Nothing is shared: no socket. What could not be ended yet is
-                // tried again.
+                // Nothing is shared: no socket.
+                chats.clear();
                 let rest = Duration::from_secs(60);
                 let _ = tokio::time::timeout(rest, self.shared.wake.notified()).await;
                 delay = Duration::from_secs(1);
@@ -182,10 +169,21 @@ impl Host {
             }
             if let Ok(Some(socket)) = tokio::time::timeout(CONNECT_WITHIN, self.connect()).await {
                 delay = Duration::from_secs(1);
-                self.serve(socket).await;
+                self.serve(socket, &mut chats).await;
             }
             let _ = tokio::time::timeout(delay, self.shared.wake.notified()).await;
             delay = (delay * 2).min(Duration::from_secs(60));
+        }
+    }
+
+    /// Tells the gateway what ended here. On its own, so that a gateway that
+    /// is slow to hear it holds up no reader.
+    pub(super) async fn finish(self: Arc<Self>) {
+        while self.supervisor.strong_count() > 0 {
+            self.shared.finish_ended(&self.cloud).await;
+            // What could not be ended yet is tried again.
+            let rest = Duration::from_secs(60);
+            let _ = tokio::time::timeout(rest, self.shared.ended.notified()).await;
         }
     }
 
@@ -211,12 +209,11 @@ impl Host {
         Some(socket)
     }
 
-    async fn serve(self: &Arc<Self>, mut socket: Socket) {
+    async fn serve(self: &Arc<Self>, mut socket: Socket, chats: &mut HashMap<Uuid, Arc<Live>>) {
         let Some(mut events) = self.supervisor.upgrade().map(|s| s.subscribe()) else {
             return;
         };
         let me = self.cloud.device_id();
-        let mut chats: HashMap<Uuid, Arc<Live>> = HashMap::new();
         let mut told: HashMap<Uuid, (String, String, bool)> = HashMap::new();
         // The shares the gateway last named, once it has.
         let mut listed: Option<HashSet<Uuid>> = None;
@@ -296,30 +293,20 @@ impl Host {
                 }
                 event = events.recv() => match event {
                     Ok(raw) => {
-                        let Some(supervisor) = self.supervisor.upgrade() else { return };
-                        if let Ok(Head { seq, session_id }) = serde_json::from_str(&raw) {
+                        if let Ok(Head { session_id, .. }) = serde_json::from_str(&raw) {
                             for chat in chats.values().filter(|chat| chat.session == session_id) {
-                                chat.hear(seq, &raw, &supervisor);
+                                chat.poke();
                                 look = true;
                             }
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
-                        let Some(supervisor) = self.supervisor.upgrade() else { return };
-                        for chat in chats.values() {
-                            if lock_recovering(&chat.transcript).is_some() {
-                                chat.catch_up(&supervisor);
-                            }
-                            chat.poke();
-                        }
+                        chats.values().for_each(|chat| chat.poke());
                         look = true;
                     }
                     Err(broadcast::error::RecvError::Closed) => return,
                 },
-                () = self.shared.wake.notified() => {
-                    self.shared.finish_ended(&self.cloud).await;
-                    look = true;
-                }
+                () = self.shared.wake.notified() => look = true,
                 _ = tick.tick() => {
                     if heard.elapsed() > SILENCE { return }
                     if let Some(ids) = &listed {
@@ -378,11 +365,12 @@ impl Host {
             Question::Read {
                 from,
                 before,
+                part,
                 wait,
                 working,
             } => {
-                self.read(chat, from, before, wait.then_some(working))
-                    .await?
+                let place = Place { from, before, part };
+                self.read(chat, place, wait.then_some(working)).await?
             }
             Question::Picture { blob, offset } => self.picture(chat, blob, offset).await?,
         };
@@ -395,71 +383,47 @@ impl Host {
         reply.seal(answer.to_string().as_bytes()).ok()
     }
 
-    /// The chat's log, read off the async threads the first time.
-    async fn opened(&self, chat: &Arc<Live>) -> Option<()> {
-        if lock_recovering(&chat.transcript).is_none() {
-            let supervisor = self.supervisor.upgrade()?;
-            let chat = Arc::clone(chat);
-            tokio::task::spawn_blocking(move || chat.catch_up(&supervisor))
-                .await
-                .ok()?;
-        }
-        Some(())
-    }
-
-    async fn read(
-        &self,
-        chat: &Arc<Live>,
-        from: Option<u64>,
-        before: Option<u64>,
-        wait: Option<Option<bool>>,
-    ) -> Option<Value> {
+    async fn read(&self, chat: &Live, place: Place, wait: Option<Option<bool>>) -> Option<Value> {
+        let Place { from, before, part } = place;
         let mut changed = chat.changed.subscribe();
-        self.opened(chat).await?;
-        let now = || {
-            let session = self.supervisor.upgrade()?.session(&chat.session).ok()?;
-            Some((working(&session), session))
-        };
-        if let (Some(from), Some(was)) = (from, wait) {
-            let until = Instant::now() + WAIT;
-            loop {
-                let (working, _) = now()?;
-                let news = lock_recovering(&chat.transcript)
-                    .as_ref()
-                    .is_some_and(|t| t.has_after(from));
-                if news || was.is_some_and(|was| was != working) {
-                    break;
-                }
-                if !matches!(
-                    tokio::time::timeout_at(until, changed.changed()).await,
-                    Ok(Ok(()))
-                ) {
-                    break;
-                }
+        let until = Instant::now() + WAIT;
+        loop {
+            changed.borrow_and_update();
+            let supervisor = self.supervisor.upgrade()?;
+            let session = supervisor.session(&chat.session).ok()?;
+            let working = working(&session);
+            let transcript = chat.read(supervisor).await?;
+            let same = part.as_deref() == Some(transcript.id());
+            let settled = same
+                && from.is_some_and(|from| !transcript.has_after(from))
+                && wait.is_some_and(|was| was.is_none_or(|was| was == working));
+            if !settled || Instant::now() >= until {
+                let Page {
+                    events,
+                    before,
+                    next,
+                    more,
+                } = match from.filter(|_| same) {
+                    Some(from) => transcript.forward(from),
+                    None => transcript.backward(before.filter(|_| same)),
+                };
+                return Some(json!({
+                    "title": title(&session), "app": session.harness, "working": working,
+                    "part": transcript.id(), "events": events, "before": before, "next": next, "more": more,
+                }));
+            }
+            drop(transcript);
+            if tokio::time::timeout_at(until, changed.changed())
+                .await
+                .is_ok()
+            {
                 tokio::time::sleep(GATHER).await;
             }
         }
-        let (working, session) = now()?;
-        let transcript = lock_recovering(&chat.transcript);
-        let transcript = transcript.as_ref()?;
-        let Page {
-            events,
-            before,
-            next,
-            more,
-        } = match from {
-            Some(from) => transcript.forward(from),
-            None => transcript.backward(before),
-        };
-        Some(json!({
-            "title": title(&session), "app": session.harness, "working": working,
-            "events": events, "before": before, "next": next, "more": more,
-        }))
     }
 
-    async fn picture(&self, chat: &Arc<Live>, blob: String, offset: u64) -> Option<Value> {
-        self.opened(chat).await?;
-        if !lock_recovering(&chat.transcript).as_ref()?.shows(&blob) {
+    async fn picture(&self, chat: &Live, blob: String, offset: u64) -> Option<Value> {
+        if !chat.read(self.supervisor.upgrade()?).await?.shows(&blob) {
             return None;
         }
         let blobs = self.supervisor.upgrade()?.blobs();
@@ -477,7 +441,8 @@ fn share_list(text: &str) -> Option<HashSet<Uuid>> {
         ids: Vec<Uuid>,
     }
     let said: Shares = serde_json::from_str(text).ok()?;
-    (said.r#type == "shares").then(|| said.ids.into_iter().collect())
+    let whole = said.r#type == "shares" && said.ids.len() <= MAX_SHARES;
+    whole.then(|| said.ids.into_iter().collect())
 }
 
 async fn send(socket: &mut Socket, message: Message) -> bool {

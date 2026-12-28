@@ -18,9 +18,9 @@ test('the copy carries the whole conversation, whose it was, and none of the ste
   const api = { call: async (...call) => { sent.push(call); return { id: 'new' } } }
   const ask = async ({ before }) => {
     assert.equal(before, 3)
-    return { events: [said(1, 'user', 'first'), { type: 'tool.started', seq: 2, name: 'Read', call_id: 's2' }], before: null }
+    return { part: 'p', next: 4, events: [said(1, 'user', 'first'), { type: 'tool.started', seq: 2, name: 'Read', call_id: 's2' }], before: null }
   }
-  const live = { app: 'claude', title: 'Now', events: [said(3, 'assistant', 'second')], before: 3 }
+  const live = { app: 'claude', title: 'Now', part: 'p', events: [said(3, 'assistant', 'second')], before: 3 }
   assert.deepEqual(await continueShared({ ask, row, live, api, apps, synced: true, newChats }), { session: { id: 'new' } })
   const [method, path, body] = sent[0]
   assert.deepEqual([method, path], ['POST', '/sessions/from-shared'])

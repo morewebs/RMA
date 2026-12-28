@@ -36,6 +36,9 @@ pub(crate) const ID: &str = "shared-chats";
 /// What `data_changed` calls a chat that is shared or not any more.
 const CHANGED: &str = "shared_chats";
 const FILE: &str = "shares.json";
+/// What one computer may share, as the gateway counts it, and how many shares
+/// it keeps on its record that are over but not yet ended there.
+const MAX_SHARES: usize = 100;
 /// How long the gateway's list may be older than a share just made.
 const FRESH_MS: i64 = 15_000;
 /// The largest chat to carry on with. Another device's request fits in 4 MB.
@@ -89,6 +92,8 @@ pub(crate) struct SharedChats {
     /// None until it is read.
     shares: Mutex<Option<Vec<Share>>>,
     wake: Notify,
+    /// Something is to be ended at the gateway.
+    ended: Notify,
     /// One change at a time.
     changing: tokio::sync::Mutex<()>,
 }
@@ -99,6 +104,7 @@ impl SharedChats {
             ctx,
             shares: Mutex::new(None),
             wake: Notify::new(),
+            ended: Notify::new(),
             changing: tokio::sync::Mutex::new(()),
         })
     }
@@ -110,6 +116,7 @@ impl SharedChats {
             cloud: Arc::clone(&app.cloud),
             supervisor: Arc::downgrade(&app.supervisor),
         });
+        tokio::spawn(Arc::clone(&host).finish());
         tokio::spawn(host.run());
     }
 
@@ -141,6 +148,7 @@ impl SharedChats {
             self.with(|shares| act(shares));
         }
         self.wake.notify_one();
+        self.ended.notify_one();
         self.ctx.notify_data_changed(CHANGED, None);
     }
 
@@ -181,9 +189,11 @@ impl SharedChats {
                 && (share.since + FRESH_MS < now || share.ended)
         };
         let (any, unknown) = self.with(|shares| {
+            let ended = shares.iter().filter(|share| share.ended).count();
             let unknown: Vec<Uuid> = listed
                 .iter()
                 .filter(|id| shares.iter().all(|share| share.id != **id))
+                .take(MAX_SHARES.saturating_sub(ended))
                 .copied()
                 .collect();
             (shares.iter().any(gone), unknown)
@@ -350,6 +360,7 @@ async fn share(
         return error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string());
     }
     shared.wake.notify_one();
+    shared.ended.notify_one();
     shared.ctx.notify_data_changed(CHANGED, None);
     (StatusCode::CREATED, Json(json!({"share": share.view()}))).into_response()
 }
