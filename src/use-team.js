@@ -66,6 +66,8 @@ export function useTeams(request, accountId, signIns = null) {
     teams,
     invites: current?.invites ?? [],
     joinable: current?.joinable ?? [],
+    email: current?.email ?? null,
+    unverified: current?.unverified === true,
     offers: offerCount(current),
     selected,
     selectTeam: (id) => {
@@ -78,6 +80,8 @@ export function useTeams(request, accountId, signIns = null) {
     },
   }
 }
+
+const MAIL_ASKS = 12
 
 // One team's people, settings and App guidance. A refresh keeps the last
 // answer on screen until the new one arrives, so nothing blinks.
@@ -101,6 +105,21 @@ export function useTeamDetail(request, teamId, stamp) {
     return () => controller.abort()
   }, [path, request, version, stamp])
   const refresh = useCallback(() => setVersion((n) => n + 1), [])
+  // An invitation says "Sending email" until the Cloud knows how it went, so
+  // ask again for a while.
+  const asks = useRef(0)
+  useEffect(() => {
+    if (!loaded?.team.invites?.some((row) => row.mail === 'queued')) {
+      asks.current = 0
+      return undefined
+    }
+    if (asks.current >= MAIL_ASKS) return undefined
+    const timer = setTimeout(() => {
+      asks.current += 1
+      refresh()
+    }, 2500)
+    return () => clearTimeout(timer)
+  }, [loaded, refresh])
   return {
     path,
     detail: loaded?.path === path ? loaded.team : null,

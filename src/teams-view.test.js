@@ -47,10 +47,32 @@ test('a connected computer whose account sign-in ended gets a sign-in button, no
   const show = (cloud) => signedOut({ state: 'online', ...cloud }, { directory: ended, signedIn: true, signInEnded: true })
   const html = show({ sign_in_pending: false })
   assert.match(html, /<button[^>]*>Sign in again<\/button>/)
-  assert.doesNotMatch(html, />Retry<|New team|Join with code/)
+  assert.doesNotMatch(html, />Retry<|New team|Join with a code|Create team/)
   const waiting = show({ sign_in_pending: true })
   assert.match(waiting, />Open browser</)
   assert.match(waiting, />Cancel</)
+})
+
+const signedIn = (extra) => signedOut({ state: 'online' }, { directory: { ...directory, state: {}, ...extra }, signedIn: true })
+
+test('someone on no team names one straight away, or joins with a code', () => {
+  const html = signedIn()
+  assert.match(html, /Name your team/)
+  assert.match(html, />Create team</)
+  assert.match(html, />Join with a code</)
+})
+
+test('the team is the page: its name is the heading and opens the other teams', () => {
+  const team = { id: 'a', name: 'Atlas', role: 'owner', member_count: 3 }
+  const html = signedIn({ teams: [team], selected: team })
+  assert.match(html, /<h1[^>]*><button[^>]*aria-haspopup="listbox"[^>]*><span class="pv">Atlas<\/span>/)
+  assert.doesNotMatch(html, /<h1[^>]*>Teams</)
+  assert.match(html, /People<span class="teams-count">3<\/span>/)
+})
+
+test('only an account whose email is unproven is asked to verify it', () => {
+  assert.match(signedIn({ unverified: true, email: 'a@x.dev' }), /Verify <span class="pv">a@x\.dev<\/span> to send invitations/)
+  assert.doesNotMatch(signedIn(), /Verify/)
 })
 
 const offers = (props) => renderToStaticMarkup(createElement(Offers, {

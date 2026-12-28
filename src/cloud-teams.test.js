@@ -2,9 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   BATCH_PART, ROLE_DETAIL, batchOutcome, batchParts, changeProblem, csvFileName, directoryAnswer, emailsInText, expiringSoon, filterRoster,
-  guideRows, initials, inviteEnds, inviteOutcome, joinedDate, mayRemove, nextSort, renewParts, rosterCsv, setupSteps, sortRoster,
-  mergeBatches, methodsFor, needsUpdate, offerCount, parseEmails, roleChoices, roleLabel, rosterCounts, rosterRows, rowWhen,
-  safeLink, standing, teamAnswer, teamChoice, teamHue, teamRoles, teamsProblem,
+  guideRows, inviteEnds, inviteOutcome, inviteState, inviteStuck, joinCode, joinedDate, mayRemove, nextSort, renewParts, rosterCsv, sortRoster,
+  mergeBatches, methodsFor, needsUpdate, offerCount, parseEmails, roleChoices, roleLabel, rosterCounts, rosterRows,
+  safeLink, teamAnswer, teamChoice, teamRoles, teamsProblem,
 } from './cloud-teams.js'
 
 test('only the owner can grant administrator access, and the last owner stays', () => {
@@ -32,7 +32,10 @@ test('roles change in place within what each role manages', () => {
 test('the directory carries invitations and joinable teams, and an older Cloud sends only teams', () => {
   assert.throws(() => directoryAnswer(null), /incomplete response/)
   assert.deepEqual(teamAnswer({ teams: [] }), [])
-  assert.deepEqual(directoryAnswer({ teams: [] }), { teams: [], invites: [], joinable: [] })
+  assert.deepEqual(directoryAnswer({ teams: [] }), { teams: [], invites: [], joinable: [], email: null, unverified: false })
+  // Only a Cloud that says the email is unproven asks for proof.
+  assert.equal(directoryAnswer({ teams: [], email: 'a@x.dev', email_verified: false }).unverified, true)
+  assert.equal(directoryAnswer({ teams: [], email: 'a@x.dev', email_verified: true }).unverified, false)
   const full = directoryAnswer({
     teams: [{ id: 'a', name: 'A' }],
     invites: [{ id: 'i', team_name: 'B' }, { broken: true }],
@@ -81,24 +84,56 @@ test('one roster holds people and invitations, filtered and searched', () => {
   assert.deepEqual(filterRoster(rows, { query: 'acme member' }).map((row) => row.key), ['3'])
 })
 
-test('rows say when someone joined and when an invite ends', () => {
-  const now = Date.UTC(2026, 11, 17)
-  assert.equal(rowWhen({ kind: 'invite', expires_at: now / 1000 + 6 * 86400 }, now), 'Invite ends in 6 days')
-  assert.equal(rowWhen({ kind: 'invite', expires_at: now / 1000 + 3600 }, now), 'Invite ends today')
-  assert.match(rowWhen({ kind: 'member', joined_at: Date.UTC(2026, 11, 3) / 1000 }, now), /^Joined /)
-  assert.equal(rowWhen({ kind: 'member' }, now), '')
+test('an invitation says "emailed" only once the Cloud has sent it', () => {
+  const now = Date.UTC(2026, 11, 28, 12)
+  const row = (extra) => ({ kind: 'invite', expires_at: now / 1000 + 6.5 * 86400, ...extra })
+  assert.equal(inviteState(row({ mail: 'queued' }), now), 'Invited. Sending email')
+  assert.equal(inviteState(row({ mail: 'sent', mailed_at: now / 1000 - 7200 }), now), 'Invited. Emailed 2 hours ago')
+  assert.equal(inviteState(row({ mail: 'failed' }), now), 'Invited. Not emailed')
+  assert.equal(inviteState(row({ mail: 'limit' }), now), 'Invited. Not emailed, daily limit reached')
+  assert.equal(inviteState(row({ mail: 'unverified' }), now), 'Invited. Not emailed, verify your email first')
+  // A Cloud from before emails says nothing about them, and nor do we.
+  assert.equal(inviteState(row({}), now), 'Invited. Ends in 7 days')
+  assert.equal(inviteState(row({ mail: 'sent', mailed_at: 1, expires_at: now / 1000 + 3600 }), now), 'Invited. Ends today')
+  assert.equal(inviteState(row({ mail: 'sent', expired: true }), now), 'Invitation expired')
+  assert.deepEqual(['queued', 'sent', undefined, 'off', 'failed'].map((mail) => inviteStuck({ mail })), [false, false, false, true, true])
+  assert.equal(inviteStuck({ mail: 'sent', expired: true }), true)
 })
 
-test('a bulk invite reports what it did and hands over codes for manual delivery', () => {
-  const outcome = inviteOutcome({
-    invites: [{ email: 'a@x.dev', code: 'ori_1' }, { email: 'b@x.dev', code: 'ori_2' }],
-    skipped: [{ reason: 'already_member' }, { reason: 'invalid_email' }, { reason: 'invalid_email' }],
-  })
+test('expired invitations stay on the list, to send again', () => {
+  const rows = rosterRows({ members: [], invites: [{ id: 'a', email: 'a@x.dev' }], expired_invites: [{ id: 'b', email: 'b@x.dev' }] })
+  assert.deepEqual(rows.map((row) => [row.key, row.expired ?? false]), [['invite:a', false], ['invite:b', true]])
+  assert.equal(rosterCounts(rows).invited, 2)
+})
+
+test('a pasted link and a pasted code join the same way', () => {
+  assert.equal(joinCode(' ori_abc '), 'ori_abc')
+  assert.equal(joinCode('https://rma.sh/join#orl_abc\n'), 'orl_abc')
+  assert.equal(joinCode(null), '')
+})
+
+test('a bulk invite reports what it did, with nothing to hand over when emails are on their way', () => {
+  const invites = [{ email: 'a@x.dev', code: 'ori_1', url: 'u#1', mail: 'queued' }, { email: 'b@x.dev', code: 'ori_2', url: 'u#2', mail: 'queued' }]
+  const outcome = inviteOutcome({ invites, skipped: [{ reason: 'already_member' }, { reason: 'invalid_email' }, { reason: 'invalid_email' }] })
   assert.equal(outcome.text, 'Invited 2 people. 1 already on the team. 2 addresses were not valid.')
-  assert.equal(outcome.codes, 'a@x.dev\tori_1\nb@x.dev\tori_2')
-  assert.equal(inviteOutcome({ email: 'a@x.dev', code: 'ori_1' }).sent, 1)
-  assert.equal(inviteOutcome({ invites: [], skipped: [] }).text, 'Nobody new to invite.')
+  assert.equal(outcome.copy, null)
+  assert.equal(inviteOutcome({ invites: [invites[0]] }).text, 'Invited a@x.dev.')
+  assert.deepEqual(inviteOutcome({ invites: [], skipped: [] }), { sent: 0, text: 'Nobody new to invite.', copy: null })
   assert.equal(batchOutcome({ changed: ['1', '2'], skipped: [{}] }, 'Removed'), 'Removed 2 people. 1 could not be changed with your role.')
+})
+
+test('people who were not emailed come with links to send, and an older Cloud with codes', () => {
+  const some = inviteOutcome({ invites: [
+    { email: 'a@x.dev', code: 'ori_1', url: 'u#1', mail: 'queued' }, { email: 'b@x.dev', code: 'ori_2', url: 'u#2', mail: 'limit' }] })
+  assert.equal(some.text, 'Invited 2 people. 1 not emailed, daily limit reached. Send the link yourself.')
+  assert.deepEqual(some.copy, { label: 'Copy link', text: 'b@x.dev\tu#2' })
+  const one = inviteOutcome({ invites: [{ email: 'a@x.dev', code: 'ori_1', url: 'u#1', mail: 'failed' }] })
+  assert.equal(one.text, 'Invited a@x.dev. Not emailed. Send the link yourself.')
+  assert.deepEqual(one.copy, { label: 'Copy link', text: 'u#1' })
+  const old = inviteOutcome({ invites: [{ email: 'a@x.dev', code: 'ori_1' }, { email: 'b@x.dev', code: 'ori_2' }] })
+  assert.deepEqual(old.copy, { label: 'Copy codes', text: 'a@x.dev\tori_1\nb@x.dev\tori_2' })
+  assert.match(old.text, /Join with a code/)
+  assert.deepEqual(inviteOutcome({ email: 'a@x.dev', code: 'ori_1' }).copy, { label: 'Copy code', text: 'ori_1' })
 })
 
 test('a selection of everyone on a large team goes in parts the Cloud accepts', () => {
@@ -139,22 +174,9 @@ test('the active team falls back only to a membership still present', () => {
   assert.equal(teamChoice([], 'removed'), null)
 })
 
-test('people and teams get two-letter marks from their names or email', () => {
-  assert.equal(initials('me@moreweb.space'), 'ME')
-  assert.equal(initials('jane.doe@example.test'), 'JD')
-  assert.equal(initials('moreweb Team'), 'MT')
-  assert.equal(initials('x'), 'X')
-  assert.equal(initials(''), '?')
-  assert.equal(initials(null), '?')
-})
-
-test('a team keeps one colour, and roles read as plain words', () => {
-  assert.equal(teamHue('product'), teamHue('product'))
-  assert.equal(typeof teamHue(undefined), 'number')
+test('roles read as plain words', () => {
   assert.equal(roleLabel('admin'), 'Admin')
   assert.equal(roleLabel(undefined), '')
-  assert.match(standing('owner'), /own this team/)
-  assert.equal(standing('stranger'), '')
 })
 
 test('the roster sorts by person, role or date, with invites after the people on the team', () => {
@@ -214,17 +236,11 @@ test('a dropped file gives up only its email addresses', () => {
   assert.deepEqual(emailsInText('name,email\nAna Lima,Ana@Acme.dev\n"Bo",bo@acme.dev;bo@acme.dev\nnot-an-email'), ['ana@acme.dev', 'bo@acme.dev'])
 })
 
-test('renewing invites keeps each role and stays within one request\'s limit', () => {
+test('inviting again keeps each role and stays within one request\'s limit', () => {
   const invites = [
     ...Array.from({ length: 250 }, (_, n) => ({ kind: 'invite', email: `m${n}@example.test`, role: 'member' })),
     { kind: 'invite', email: 'v@example.test', role: 'viewer' },
   ]
   const parts = renewParts(invites)
   assert.deepEqual(parts.map((part) => [part.role, part.emails.length]), [['member', 200], ['member', 50], ['viewer', 1]])
-})
-
-test('a new team shows what is left to set up', () => {
-  assert.deepEqual(setupSteps({ member_count: 1, members: [{}], invites: [], apps: [] }).map((step) => step.done), [false, false])
-  assert.deepEqual(setupSteps({ member_count: 1, members: [{}], invites: [{}], apps: [] }).map((step) => step.done), [true, false])
-  assert.deepEqual(setupSteps({ member_count: 300, members: [], apps: [{ app: 'claude' }] }).map((step) => step.done), [true, true])
 })

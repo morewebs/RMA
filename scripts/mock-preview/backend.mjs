@@ -32,16 +32,18 @@ function previewCrowd(self, count, invited) {
   }
   const invites = Array.from({ length: invited }, (_, i) => ({
     id: `preview-invite-${i}`, email: `new.hire${i + 1}@example.test`, role: i % 7 === 0 ? 'viewer' : 'member',
-    expires_at: now + (1 + (i % 7)) * DAY,
+    expires_at: now + (1 + (i % 7)) * DAY, invited_by: self.email,
+    ...(i % 11 === 3 ? { mail: 'limit', mailed_at: null } : { mail: 'sent', mailed_at: now - (6 - (i % 7)) * DAY - 7200 }),
   }))
-  return { members, invites }
+  const expired = [{ id: 'preview-expired', email: 'late.reply@example.test', role: 'member', expires_at: now - 3 * DAY, mail: 'sent', mailed_at: now - 10 * DAY }]
+  return { members, invites, expired }
 }
 
 function previewTeam(id, name, self, myRole, people, extra = {}) {
   const now = Date.now() / 1000
   const members = people.map(([account, email, role], i) => ({ account_id: account, email, role, joined_at: now - (60 - i) * DAY }))
   if (self) members.push({ ...self, role: myRole, joined_at: now - 12 * DAY })
-  return { id, name, domain: null, join_role: 'member', members, invites: [], apps: [], ...extra }
+  return { id, name, domain: null, join_role: 'member', members, invites: [], expired: [], link: null, apps: [], ...extra }
 }
 
 // Plainly a stand-in: it copies nothing of a provider's page and asks for nothing.
@@ -186,6 +188,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     sessions.forEach((chat, i) => { chat.machine = cloud.machines[i % cloud.machines.length] })
   }
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
+  // OPENREMOTE_MOCK_UNVERIFIED=1 shows an account that never proved its email.
+  const proof = { asked: process.env.OPENREMOTE_MOCK_UNVERIFIED === '1' }
   const streams = new Map()
   let revision = 1
   // What the list shows of a chat changes with these; the words of a reply do not.
@@ -226,13 +230,21 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       prefs: { enabled: true, hide_projects: false, last_shown_week: '' },
     }
     teams = next === 'cloud' ? [
-      { id: 'product', name: 'Product Team', domain: 'example.test', join_role: 'member', ...previewCrowd(previewSelf, 299, 40), apps: [
+      { id: 'product', name: 'Product Team', domain: 'example.test', link: { url: 'https://rma.sh/join#orl_preview', role: 'member' }, join_role: 'member', ...previewCrowd(previewSelf, 299, 40), apps: [
         { app: 'claude', method: 'company_plan', note: 'Sign in with your work Google account. The company plan covers everyone on the team.', url: 'https://claude.ai/login', recommended: true, updated_at: stamp - 3 * DAY },
         { app: 'codex', method: 'gateway', note: 'Point Codex at the company gateway. Ask in #platform for a gateway account.', url: 'https://example.test/gateway', recommended: true, updated_at: stamp - 9 * DAY },
         { app: 'opencode', method: 'personal', note: 'Optional. Use your own provider account if you want it.', url: null, recommended: true, updated_at: stamp - 20 * DAY },
       ] },
       previewTeam('design', 'Design Team', previewSelf, 'member', [['preview-ria', 'ria@example.test', 'owner']]),
       previewTeam('research', 'Research', previewSelf, 'viewer', [['preview-noor', 'noor.haddad@example.test', 'owner']]),
+      // A real id, as links to a team carry.
+      previewTeam('5b0c3a52-7f3e-4c0e-9d55-2f6a1c9e8b10', 'Weekend Project', previewSelf, 'owner', [['preview-ana', 'ana@example.test', 'admin'], ['preview-bo', 'bo@example.test', 'member']], {
+        invites: [
+          { id: 'preview-w1', email: 'cy@example.test', role: 'member', expires_at: stamp + 6.9 * DAY, mail: 'sent', mailed_at: stamp - 7300, invited_by: previewSelf.email },
+          { id: 'preview-w2', email: 'dee@example.test', role: 'viewer', expires_at: stamp + 6 * DAY, mail: 'failed', mailed_at: null, invited_by: previewSelf.email },
+        ],
+        expired: [{ id: 'preview-w3', email: 'eli@example.test', role: 'member', expires_at: stamp - DAY, mail: 'sent', mailed_at: stamp - 8 * DAY }],
+      }),
       // Not joined yet: an invitation to your email, and a team open to your domain.
       previewTeam('support', 'Support', null, null, [['preview-ola', 'ola@example.test', 'owner'], ['preview-max', 'max@example.test', 'member']],
         { invites: [{ id: 'preview-offer', email: previewSelf.email, role: 'member', expires_at: stamp + 5 * DAY }] }),
@@ -614,7 +626,9 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   async function handle(req, res) {
     try {
       const url = new URL(req.url, 'http://localhost')
-      const path = url.pathname.replace(/^\/devices\/[^/]+/, '')
+      // The web console asks the Cloud for Teams itself, not through a computer.
+      const webTeams = /^\/teams(\/|$)/.test(url.pathname)
+      const path = webTeams ? '/cloud' + url.pathname : url.pathname.replace(/^\/devices\/[^/]+/, '')
       const method = req.method
       // The web console says which computer of the account it asks.
       const device = req.headers?.['x-preview-machine'] || DEVICE
@@ -953,7 +967,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       if (scenario === 'cloud' && path.startsWith('/cloud/teams')) {
         const [first, second, third] = path.slice('/cloud/teams'.length).split('/').filter(Boolean).map(decodeURIComponent)
         const now = Date.now() / 1000
-        const refuse = (status, code, message) => reply(res, { error: message, code }, status)
+        const refuse = (status, code, message) => reply(res, webTeams ? { error: code, message } : { error: message, code }, status)
         const roleIn = (team) => team.members.find(({ account_id }) => account_id === previewSelf.account_id)?.role ?? null
         const owners = (team) => team.members.filter(({ role }) => role === 'owner').length
         const manages = (actor, target) => actor === 'owner' || (actor === 'admin' && ['member', 'viewer'].includes(target))
@@ -968,14 +982,22 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         if (!first && method === 'GET') {
           const waiting = teams.filter((team) => !roleIn(team))
           return reply(res, {
+            email: previewSelf.email, email_verified: !proof.asked,
             teams: joined().map(summary),
             invites: waiting.filter(offerFor).map((team) => {
               const offer = offerFor(team)
-              return { id: offer.id, team_id: team.id, team_name: team.name, role: offer.role, expires_at: offer.expires_at, member_count: team.members.length }
+              return { id: offer.id, team_id: team.id, team_name: team.name, role: offer.role, expires_at: offer.expires_at, member_count: team.members.length, invited_by: 'ola@example.test' }
             }),
             joinable: waiting.filter((team) => team.domain === 'example.test' && !offerFor(team))
               .map((team) => ({ id: team.id, name: team.name, role: team.join_role, member_count: team.members.length, domain: team.domain })),
           })
+        }
+        // Any six digits prove the email here.
+        if (first === 'email' && method === 'POST') {
+          if (!second) return reply(res, { email: previewSelf.email, verified: false, retry_after: 60 }, 202)
+          if (!/^[0-9]{6}$/.test(body.code ?? '')) return refuse(400, 'invalid_code', 'That code is not right or has expired.')
+          proof.asked = false
+          return reply(res, { verified: true })
         }
         if (!first && method === 'POST') {
           const team = previewTeam(randomUUID(), body.name, previewSelf, 'owner', [])
@@ -1027,7 +1049,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           return reply(res, {
             id: team.id, name: team.name, role: own, domain: team.domain, join_role: team.join_role,
             member_count: team.members.length, members: team.members, apps: team.apps,
-            ...(editor ? { invites: team.invites } : {}),
+            ...(editor ? { invites: team.invites, expired_invites: team.expired, link: team.link } : {}),
           })
         }
         if (!second && method === 'PATCH') {
@@ -1063,9 +1085,12 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
             seen.add(email)
             if (team.members.some((member) => member.email === email)) { skipped.push({ email, reason: 'already_member' }); continue }
             team.invites = team.invites.filter((invite) => invite.email !== email)
-            const invite = { id: randomUUID(), email, role: body.role, expires_at: now + 7 * DAY }
+            team.expired = team.expired.filter((invite) => invite.email !== email)
+            const invite = { id: randomUUID(), email, role: body.role, expires_at: now + 7 * DAY, mail: 'queued', mailed_at: null, invited_by: previewSelf.email }
+            setTimeout(() => Object.assign(invite, { mail: 'sent', mailed_at: Date.now() / 1000 }), 1500).unref()
             team.invites.push(invite)
-            created.push({ ...invite, code: 'ori_' + randomUUID().replace(/-/g, '') })
+            const code = 'ori_' + randomUUID().replace(/-/g, '')
+            created.push({ ...invite, code, url: 'https://rma.sh/join#' + code })
           }
           if (!batch && !created.length) return refuse(409, skipped[0]?.reason ?? 'invalid_email', 'That person is already on the team.')
           return reply(res, batch ? { invites: created, skipped } : created[0], 201)
@@ -1073,7 +1098,24 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         if (second === 'invites' && third && method === 'DELETE') {
           if (!editor) return forbidden()
           team.invites = team.invites.filter(({ id }) => id !== third)
+          team.expired = team.expired.filter(({ id }) => id !== third)
           return reply(res, null, 204)
+        }
+        if (second === 'invites' && third && method === 'POST' && path.endsWith('/resend')) {
+          if (!editor) return forbidden()
+          const invite = [...team.invites, ...team.expired].find(({ id }) => id === third)
+          if (!invite) return refuse(404, 'invalid_invite', 'This invitation is no longer there.')
+          team.expired = team.expired.filter((row) => row !== invite)
+          if (!team.invites.includes(invite)) team.invites.push(invite)
+          Object.assign(invite, { expires_at: now + 7 * DAY }, body.mail === false ? {} : { mail: 'sent', mailed_at: now })
+          const code = 'ori_preview' + invite.id.replace(/-/g, '')
+          return reply(res, { ...invite, code, url: 'https://rma.sh/join#' + code })
+        }
+        if (second === 'link' && (method === 'PUT' || method === 'DELETE')) {
+          if (!editor) return forbidden()
+          team.link = method === 'DELETE' ? null
+            : { role: body.role, url: team.link && !body.reset ? team.link.url : 'https://rma.sh/join#orl_' + randomUUID().replace(/-/g, '') }
+          return reply(res, team.link, team.link ? 200 : 204)
         }
         if (second === 'members' && !third && method === 'PATCH') {
           if (!editor) return forbidden()
@@ -1089,6 +1131,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           for (const id of body.invite_ids ?? []) {
             if (!body.remove) { skipped.push({ id, reason: 'invalid_invite' }); continue }
             team.invites = team.invites.filter((invite) => invite.id !== id)
+            team.expired = team.expired.filter((invite) => invite.id !== id)
             changed.push(id)
           }
           return reply(res, { changed, skipped })

@@ -1,6 +1,6 @@
 import MotionFold from './MotionFold.jsx'
 import PickerMenu from './PickerMenu.jsx'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { ArrowSquareOut, CaretDown, DotsThree, PencilSimple, Trash, X } from '@phosphor-icons/react'
 import { HarnessMark } from './brand-marks.jsx'
 import { appTag, harnessLabel } from './harness-names.js'
@@ -93,13 +93,13 @@ function GuideEditor({ guide, taken, harnesses, pending, onSave, onCancel }) {
       <p className="teams-editor-safe">Never paste a key or password here. Everyone on the team can read this.</p>
       <div className="teams-editor-actions">
         <button type="submit" className="teams-btn is-primary" disabled={pending || badLink}>{pending ? 'Saving...' : 'Save'}</button>
-        <button type="button" className="teams-btn is-quiet" onClick={onCancel}>Cancel</button>
+        <button type="button" className="teams-btn" onClick={onCancel}>Cancel</button>
       </div>
     </form>
   )
 }
 
-export default function TeamApps({ detail, path, request, refresh, reload, harnesses, renderApps, askAdd = false, onAsked }) {
+export default function TeamApps({ detail, path, request, refresh, reload, harnesses, renderApps }) {
   const id = useId()
   const manager = detail.role === 'owner' || detail.role === 'admin'
   const guides = Array.isArray(detail.apps) ? detail.apps : []
@@ -120,12 +120,6 @@ export default function TeamApps({ detail, path, request, refresh, reload, harne
     setArmed(null)
     setMenu(null)
   }
-  // The setup checklist asks for the Add App form.
-  useEffect(() => {
-    if (!askAdd) return
-    if (manager) setEditing('new')
-    onAsked?.()
-  }, [askAdd, manager, onAsked])
   const save = (guide) => run('guide', () => request('PUT', path + '/apps/' + seg(guide.app), { ...guide, recommended: true }), {
     at: 'guides',
     done: () => {
@@ -157,13 +151,14 @@ export default function TeamApps({ detail, path, request, refresh, reload, harne
             <h3 id={id + '-guides'}>How <span className="pv">{detail.name}</span> signs in</h3>
             <p>Sign-ins stay on each person’s machine. RMA never shares one person’s sign-in with the team.</p>
           </div>
+          {manager && editing !== 'new' && <button type="button" className="teams-btn" onClick={() => setEditing('new')}>Add App</button>}
         </div>
         {manager && <MotionFold open={editing === 'new'}>{editing === 'new' && editor}</MotionFold>}
         <MotionFold open={notice?.at === 'guides'}>
           {notice?.at === 'guides' && (
             <p className={notice.problem ? 'teams-notice is-problem' : 'teams-notice'} role="status">
               <span>{notice.text}</span>
-              <button type="button" className="teams-notice-close" aria-label="Dismiss" onClick={() => setNotice(null)}><X size={13} aria-hidden="true" /></button>
+              <button type="button" className="teams-icon-btn" aria-label="Dismiss" onClick={() => setNotice(null)}><X size={13} aria-hidden="true" /></button>
             </p>
           )}
         </MotionFold>
@@ -184,58 +179,53 @@ export default function TeamApps({ detail, path, request, refresh, reload, harne
               if (editing?.app === row.app) return <li key={row.app} className="teams-guide is-editing">{editor}</li>
               return (
                 <li key={row.app} className="teams-guide">
-                  <div className="teams-guide-top">
-                    <span className="teams-guide-mark"><HarnessMark harness={row.app} size={20} /></span>
-                    <div className="teams-guide-name">
-                      <strong>{name}</strong>
-                      <span className="teams-guide-method">{methodName(row.method)}</span>
-                    </div>
-                    {manager && (
-                      <span className="teams-menu-anchor">
-                        <button type="button" className="teams-icon-btn" aria-haspopup="menu" aria-expanded={menu === row.app} data-picker="guide-actions"
-                          aria-label={`Actions for ${name}`} title="Actions" onClick={(event) => {
-                            opener.current = event.currentTarget
-                            setMenu((open) => open === row.app ? null : row.app)
-                          }}>
-                          <DotsThree size={18} weight="bold" aria-hidden="true" />
-                        </button>
-                        {menu === row.app && (
-                          <PickerMenu label={`Actions for ${name}`} presentation="actions" hideSearch portal align="right" opener={opener.current}
-                            items={[{ id: 'edit', name: 'Edit', icon: PencilSimple }, { id: 'remove', name: 'Remove from team', icon: Trash, tone: 'danger' }]}
-                            renderIcon={({ icon: Icon }) => <Icon size={16} aria-hidden="true" />}
-                            onClose={() => setMenu(null)} onChoose={(action) => {
-                              setMenu(null)
-                              if (action === 'edit') setEditing(row)
-                              else setArmed(row.app)
-                            }} />
-                        )}
+                  <div className="teams-guide-line">
+                    <HarnessMark harness={row.app} size={18} />
+                    <span className="teams-guide-name"><strong>{name}</strong> <span>{methodName(row.method)}</span></span>
+                    {armed === row.app ? (
+                      <span className="teams-confirm">
+                        <button type="button" className="teams-btn is-danger" disabled={Boolean(pending)} onClick={() => remove(row.app)}>Remove from team</button>
+                        <button type="button" className="teams-btn" onClick={() => setArmed(null)}>Cancel</button>
                       </span>
+                    ) : (
+                      <>
+                        {known && <span className="teams-state" data-state={row.state}>{stateWords(row.state)}</span>}
+                        {known && renderApps && (
+                          <button type="button" className={row.state === 'ready' ? 'teams-text-btn' : 'teams-btn'} onClick={() => setUp(row.app)}>{ACTION[row.state]}</button>
+                        )}
+                        {manager && (
+                          <span className="teams-menu-anchor">
+                            <button type="button" className="teams-icon-btn" aria-haspopup="menu" aria-expanded={menu === row.app} data-picker="guide-actions"
+                              aria-label={`Actions for ${name}`} title="Actions" onClick={(event) => {
+                                opener.current = event.currentTarget
+                                setMenu((open) => open === row.app ? null : row.app)
+                              }}>
+                              <DotsThree size={18} weight="bold" aria-hidden="true" />
+                            </button>
+                            {menu === row.app && (
+                              <PickerMenu label={`Actions for ${name}`} presentation="actions" hideSearch portal align="right" opener={opener.current}
+                                items={[{ id: 'edit', name: 'Edit', icon: PencilSimple }, { id: 'remove', name: 'Remove from team', icon: Trash, tone: 'danger' }]}
+                                renderIcon={({ icon: Icon }) => <Icon size={16} aria-hidden="true" />}
+                                onClose={() => setMenu(null)} onChoose={(action) => {
+                                  setMenu(null)
+                                  if (action === 'edit') setEditing(row)
+                                  else setArmed(row.app)
+                                }} />
+                            )}
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
-                  {row.note && <p className="teams-guide-note pv">{row.note}</p>}
-                  {link && (
-                    <a className="teams-guide-link" href={link} target="_blank" rel="noreferrer" onClick={(event) => openLink(event, link)}>
-                      <ArrowSquareOut size={13} aria-hidden="true" /><span className="pv">{hostOf(link)}</span>
-                    </a>
-                  )}
-                  {(known || armed === row.app) && (
-                    <div className="teams-guide-foot">
-                      {armed === row.app ? (
-                        <span className="teams-confirm">
-                          <button type="button" className="teams-btn is-danger" disabled={Boolean(pending)} onClick={() => remove(row.app)}>Remove</button>
-                          <button type="button" className="teams-btn is-quiet" onClick={() => setArmed(null)}>Cancel</button>
-                        </span>
-                      ) : (
-                        <>
-                          <span className="teams-state" data-state={row.state}>{stateWords(row.state)}</span>
-                          {renderApps && (
-                            <button type="button" className={row.state === 'ready' ? 'teams-btn is-quiet' : 'teams-btn'} onClick={() => setUp(row.app)}>
-                              {ACTION[row.state]}
-                            </button>
-                          )}
-                        </>
+                  {(row.note || link) && (
+                    <p className="teams-guide-note">
+                      {row.note && <span className="pv">{row.note}</span>}{' '}
+                      {link && (
+                        <a href={link} target="_blank" rel="noreferrer" onClick={(event) => openLink(event, link)}>
+                          <span className="pv">{hostOf(link)}</span><ArrowSquareOut size={12} aria-hidden="true" />
+                        </a>
                       )}
-                    </div>
+                    </p>
                   )}
                 </li>
               )
@@ -252,11 +242,11 @@ export default function TeamApps({ detail, path, request, refresh, reload, harne
           </div>
         </div>
         {machine.length > 0 && (
-          <div className="teams-app-strip" role="group" aria-label="Choose an App">
+          <div className="teams-app-pick-row" role="group" aria-label="Choose an App">
             {machine.map((app) => {
               const state = appState(app)
               return (
-                <button key={app.id} type="button" className="teams-app-chip" aria-pressed={focus?.app === app.id}
+                <button key={app.id} type="button" aria-pressed={focus?.app === app.id}
                   title={stateWords(state)} onClick={() => select(app.id)}>
                   <HarnessMark harness={app.id} size={16} />
                   <span>{harnessLabel(app.id, harnesses)}</span>

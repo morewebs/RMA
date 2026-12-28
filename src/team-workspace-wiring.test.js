@@ -41,14 +41,13 @@ test('one team page carries People, Apps and Settings', () => {
   assert.doesNotMatch(view, /Back to workspace|onWorkspace/)
 })
 
-test('only people who can invite see the invite, export and bulk controls', () => {
+test('only people who can invite see the invite, link, export and bulk controls', () => {
   const people = read('TeamPeople.jsx')
-  const view = read('TeamsView.jsx')
   assert.match(people, /const manager = inviteAs\.length > 0/)
-  // The tab row carries People's actions, for owners and admins only.
-  assert.match(view, /const manager = myRole === 'owner' \|\| myRole === 'admin'/)
-  assert.match(view, /\{detail && manager && tab === 'people' && \(\s*<div className="teams-tab-actions">/)
-  assert.match(people, /\{manager && \(\s*<MotionFold open=\{inviting\}>/)
+  assert.match(people, /\{manager && \(\s*<InviteForm /)
+  assert.match(people, /\{manager && <TeamLink /)
+  assert.match(people, /\{big && manager && \(\s*<input type="checkbox"/)
+  assert.equal(people.match(/exportRoster\(detail\)\}/g).length, people.match(/\{manager && [^\n]*(\n[^\n]*)?exportRoster\(detail\)\}/g).length)
   assert.match(people, /const selectable = \(row\) => manager && !you\(row\)/)
   // Select-all on a big team spans more than one Cloud request.
   assert.match(people, /for \(const part of batchParts\(body\)\) answers\.push\(await request\('PATCH', path \+ '\/members', part\)\)/)
