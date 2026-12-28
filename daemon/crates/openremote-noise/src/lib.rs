@@ -41,6 +41,95 @@ pub fn prologue(account: &str, a: DeviceId, b: DeviceId) -> Vec<u8> {
     out
 }
 
+/// Binds one question about a shared chat, and its answer, to that share. It is
+/// never the prologue of a link between an account's own devices, so neither
+/// can be passed off as the other.
+fn share_prologue(share: &[u8; 16]) -> Vec<u8> {
+    let mut out = b"openremote-share/1\0".to_vec();
+    out.extend_from_slice(share);
+    out
+}
+
+/// A teammate's question about a shared chat, sealed for the computer that
+/// shares it. Each question is a handshake of its own that carries it, so
+/// nothing is kept between two of them. Questions only read.
+pub fn ask_share(
+    private: &[u8],
+    owner: &[u8],
+    share: &[u8; 16],
+    question: &[u8],
+) -> Result<(Link, Vec<u8>), snow::Error> {
+    initiate(private, owner, &share_prologue(share), question)
+}
+
+/// Opens a question at the computer that shares the chat: the question, and
+/// what its answer goes back through.
+pub fn hear_share(
+    private: &[u8],
+    reader: &[u8],
+    share: &[u8; 16],
+    sealed: &[u8],
+) -> Result<(Vec<u8>, ShareReply), snow::Error> {
+    let Some((&HS1, body)) = sealed.split_first() else {
+        return Err(snow::Error::Input);
+    };
+    let (link, question, hs2) = respond(private, reader, &share_prologue(share), body, b"")?;
+    Ok((question, ShareReply { link, hs2 }))
+}
+
+/// The way back to whoever asked.
+pub struct ShareReply {
+    link: Link,
+    hs2: Vec<u8>,
+}
+
+impl ShareReply {
+    /// The answer: the handshake's second message and then the answer in as
+    /// many parts as it takes, each behind its length.
+    pub fn seal(mut self, answer: &[u8]) -> Result<Vec<u8>, snow::Error> {
+        let mut out = Vec::with_capacity(answer.len() + 256);
+        let mut push = |frame: &[u8]| {
+            out.extend_from_slice(&(frame.len() as u32).to_be_bytes());
+            out.extend_from_slice(frame);
+        };
+        push(&self.hs2);
+        for part in answer.chunks(MAX_PLAINTEXT) {
+            push(&self.link.seal(part)?);
+        }
+        Ok(out)
+    }
+}
+
+/// Opens the answer to a question `ask_share` sealed. A part that was changed,
+/// moved or repeated on the way fails. One cut off the end does not, so the
+/// answer itself must say where it ends, as JSON does.
+pub fn open_share(link: Link, sealed: &[u8]) -> Result<Vec<u8>, snow::Error> {
+    let mut rest = sealed;
+    let mut frame = |kind: u8| -> Result<Option<&[u8]>, snow::Error> {
+        if rest.is_empty() {
+            return Ok(None);
+        }
+        let (length, after) = rest.split_first_chunk::<4>().ok_or(snow::Error::Input)?;
+        let length = u32::from_be_bytes(*length) as usize;
+        if length > after.len() {
+            return Err(snow::Error::Input);
+        }
+        let (frame, after) = after.split_at(length);
+        rest = after;
+        match frame.split_first() {
+            Some((first, body)) if *first == kind => Ok(Some(body)),
+            _ => Err(snow::Error::Input),
+        }
+    };
+    let hs2 = frame(HS2)?.ok_or(snow::Error::Input)?;
+    let (mut link, _) = complete(link, hs2)?;
+    let mut out = Vec::with_capacity(sealed.len());
+    while let Some(part) = frame(MSG)? {
+        out.extend_from_slice(&link.open(part)?);
+    }
+    Ok(out)
+}
+
 /// The lower id initiates; the higher one nudges.
 pub fn initiates(me: DeviceId, peer: DeviceId) -> bool {
     me.to_bytes() < peer.to_bytes()
@@ -260,6 +349,41 @@ mod tests {
         let (_, hs1) = initiate(&a.0, &b.1, &prologue("other", ida, idb), b"").unwrap();
         assert!(respond(&b.0, &a.1, &p, &hs1[1..], b"").is_err());
         assert!(initiates(ida, idb) != initiates(idb, ida));
+    }
+
+    #[test]
+    fn a_shared_chats_answer_opens_only_for_who_asked_about_that_share() {
+        let (reader, owner, stranger) = (keys(4), keys(5), keys(6));
+        let (share, other) = ([7u8; 16], [8u8; 16]);
+        // Longer than one Noise message, so it travels in parts.
+        let answer: Vec<u8> = (0..200_000u32).map(|n| (n % 251) as u8).collect();
+
+        let (link, asked) = ask_share(&reader.0, &owner.1, &share, b"what is new?").unwrap();
+        assert!(!asked.windows(7).any(|w| w == b"is new?"));
+        // Another share, or a reader the gateway did not name, is refused.
+        assert!(hear_share(&owner.0, &reader.1, &other, &asked).is_err());
+        assert!(hear_share(&owner.0, &stranger.1, &share, &asked).is_err());
+        assert!(hear_share(&owner.0, &reader.1, &share, b"").is_err());
+
+        let (question, reply) = hear_share(&owner.0, &reader.1, &share, &asked).unwrap();
+        assert_eq!(question, b"what is new?");
+        let sealed = reply.seal(&answer).unwrap();
+        assert_eq!(open_share(link, &sealed).unwrap(), answer);
+
+        // Somebody else's question does not open it, nor does a changed one.
+        let (link, _) = ask_share(&reader.0, &owner.1, &share, b"what is new?").unwrap();
+        assert!(open_share(link, &sealed).is_err());
+        for broken in [&sealed[..3], &sealed[..sealed.len() - 1], &[]] {
+            let (link, asked) = ask_share(&reader.0, &owner.1, &share, b"?").unwrap();
+            let (_, reply) = hear_share(&owner.0, &reader.1, &share, &asked).unwrap();
+            drop(reply);
+            assert!(open_share(link, broken).is_err());
+        }
+
+        // A link between one account's own devices is never a share's.
+        let (a, b) = (DeviceId::new(), DeviceId::new());
+        let (_, hs1) = initiate(&reader.0, &owner.1, &prologue("acct", a, b), b"").unwrap();
+        assert!(hear_share(&owner.0, &reader.1, &share, &hs1).is_err());
     }
 
     #[test]

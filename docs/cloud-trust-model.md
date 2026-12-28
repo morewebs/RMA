@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-287 rows: 5 Sync, 233 Machine, 45 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+291 rows: 5 Sync, 234 Machine, 48 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier
@@ -110,6 +110,7 @@ sessions.
 | `POST /machines/{id}/harnesses/{harness}/update` | Machine | update an installed built-in App on this computer using its owner's update command | update an uninstalled App, a plugin/custom ACP App, or an App already updating (409) |
 | `POST /harnesses/updates/check` | Machine | check upstream stable release versions for installed built-in Apps on this machine | mutate App binaries or read credentials |
 | `POST /sessions` | Machine | create a chat here: harness, folder, model, effort, model endpoint, bot, and the harness's permission word, optionally in a new git worktree of that folder on a branch of its own (`worktree`). A chat a peer creates is synced | name another device (400, a chat runs where it is created), create on a phone (409), use a folder that is not an existing absolute path (422), or create a private chat |
+| `POST /sessions/from-shared` | Machine | make a chat here that starts with messages the caller sends, read from a chat a teammate shares: App, model, effort and permission word. It is synced, belongs to no project and stays stopped | run anything (the next message does, through its own row), name a folder, or make it on a phone (409) |
 | `POST /sessions/with-app-account` | Machine | create a synced chat on this machine with a ready managed account for its App. The executor stores the account ID with the chat | use another machine's account, combine a managed account with a custom endpoint, or fall back to the App's existing login |
 | `GET /projects` | Machine | list this machine's projects | - |
 | `POST /projects` | Machine | add or update a project entry (store metadata only) | point a project at a folder that is not an absolute existing directory |
@@ -343,6 +344,9 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `POST /sessions/{id}/stop` | Chat | stop the chat's process | - |
 | `POST /sessions/{id}/resume` | Chat | start the chat again, which re-passes its stored model and permission word | choose new settings as part of the resume |
 | `POST /sessions/{id}/title` | Chat | rename the chat, which every device shows | - |
+| `GET /sessions/{id}/share` | Chat | which team the chat is shared with | see a private chat (404) |
+| `POST /sessions/{id}/share` | Chat | let one of the account's teams read the chat. The gateway refuses a team the account may not share with | share a private chat (404) or change what a teammate can see of one |
+| `DELETE /sessions/{id}/share` | Chat | stop sharing the chat | - |
 | `POST /sessions/{id}/workspace` | Chat | move the chat into one of this machine's projects, named by its id, or out of every project into the home folder; an idle harness restarts there, and its conversation is copied beside the new folder (claude) or carried into the next message | name a folder: the body takes a project id, a path never parses as one (400), and an id that is not one of this machine's projects is 404; move a chat while a turn runs (409) |
 | `POST /sessions/{id}/app` | Chat | switch an idle chat to an enabled, installed App on the same computer; its next message carries bounded chat context into a fresh native session. An `app_account_id` in the body is handled, and refused, exactly as `POST /sessions/{id}/app/with-app-account` does. RMA sends an account there and not here, because an RMA from before App accounts would drop it and go on with the existing sign-in | interrupt a running turn or dismiss a pending decision; use stale App selection; carry over native IDs, provider accounts, endpoints or session tool grants |
 | `POST /sessions/{id}/next-app` | Chat | save the App, stored model connection and model the chat moves to when the running reply ends, or clear that pick; with no reply running the chat moves at once. The move passes the same checks as `POST /sessions/{id}/app` and `POST /sessions/{id}/endpoint`. An `app_account_id` in the body is handled, and refused, exactly as `POST /sessions/{id}/next-app/with-app-account` does | interrupt the running reply; pick an App that is not enabled and installed here, or switch Apps while this computer is in Direct mode; invent an endpoint |

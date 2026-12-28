@@ -27,6 +27,7 @@ mod context;
 pub(crate) mod machine_mcp;
 pub(crate) mod mcp_apps;
 pub(crate) mod recap;
+pub(crate) mod shared_chats;
 
 pub use context::{
     DataChangedFn, FeatureContext, FeatureSecret, FeatureSecrets, HubParts, SECRET_REF_PREFIX,
@@ -47,6 +48,7 @@ const REGISTRY: &[Registration] = &[
     recap::REGISTRATION,
     machine_mcp::REGISTRATION,
     mcp_apps::REGISTRATION,
+    shared_chats::REGISTRATION,
 ];
 
 /// Features that exist only in the daemon's own tests.

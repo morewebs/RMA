@@ -653,6 +653,20 @@ pub(crate) fn lock_recovering<T>(m: &StdMutex<T>) -> std::sync::MutexGuard<'_, T
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// A new chat made from the messages of one a teammate shares.
+pub(crate) struct SharedStart {
+    pub harness: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub permission_mode: Option<String>,
+    pub fast: bool,
+    pub executor: Option<openremote_core::DeviceId>,
+    pub title: Option<String>,
+    pub messages: Vec<openremote_core::ChatMessage>,
+    /// Said under the messages: whose chat they are from.
+    pub note: String,
+}
+
 /// Configuration options for creating a Bot-bound session (local or synced).
 pub struct BotSessionOptions {
     pub harness: String,
@@ -3532,6 +3546,50 @@ impl Supervisor {
             payloads.push(EventPayload::MessageAdded { message });
         }
         self.emit_all(&id, payloads)?;
+        self.session(&id)
+    }
+
+    /// A new chat that starts with what a teammate's shared chat said. It is
+    /// made as any new chat is, and stays stopped: the next message starts its
+    /// App and carries what is here as context.
+    pub(crate) fn start_from_shared(
+        &self,
+        start: SharedStart,
+    ) -> Result<Session, SupervisorError> {
+        let id = SessionId::new();
+        let draft = self.draft_new_chat(
+            id,
+            &start.harness,
+            None,
+            start.model,
+            start.effort,
+            start.permission_mode,
+            start.fast,
+            start.executor,
+            None,
+            None,
+            None,
+            start.title,
+            None,
+            Vec::new(),
+            None,
+            None,
+            false,
+        )?;
+        let mut session = draft.session;
+        session.status = SessionStatus::Stopped;
+        session.next_turn = start.messages.last().map_or(0, |last| last.turn + 1);
+        // The chat's own first event, and then the messages.
+        session.carry_transcript = Some(1 + start.messages.len() as u64);
+        let mut events = vec![EventPayload::SessionCreated { session }];
+        events.extend(
+            start
+                .messages
+                .into_iter()
+                .map(|message| EventPayload::MessageAdded { message }),
+        );
+        events.push(EventPayload::NoteAdded { text: start.note });
+        self.emit_all(&id, events)?;
         self.session(&id)
     }
 

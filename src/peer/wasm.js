@@ -105,6 +105,19 @@ function wrap(instance) {
         return api.take(ptr)
       })
     },
+    /** Seals a question about a chat a teammate shares. The handle is for this
+     *  question alone; `openShare` or `dropShare` lets it go. */
+    askShare(handle, ownerPublic, share, question) {
+      return api.withBufs([ownerPublic, share, question], (ownerPtr, sharePtr, ptrIn) =>
+        checked(api, e.wp_share_ask(handle, ownerPtr, sharePtr, ptrIn, question.length)),
+      )
+    },
+    openShare(handle, sealed) {
+      return api.withBufs([sealed], (ptrIn) => checked(api, e.wp_share_open(handle, ptrIn, sealed.length)))
+    },
+    dropShare(handle) {
+      e.wp_share_open(handle, 0, 0)
+    },
     /** Opens one relay payload. Throws rather than answering empty. */
     open(handle, frame) {
       return api.withBufs([frame], (ptrIn) => {

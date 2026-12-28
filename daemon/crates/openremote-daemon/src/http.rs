@@ -233,7 +233,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (223)
+    // Machine tier (234)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -525,7 +525,10 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/receipts/{request_id}", Tier::Machine),
     ("GET", "/diagnostics", Tier::Machine),
     ("POST", "/state/backup", Tier::Machine),
-    // Chat tier (43)
+    // A chat that starts with what a teammate's shared chat said. It names no
+    // folder and runs nothing until a message is sent to it.
+    ("POST", "/sessions/from-shared", Tier::Machine),
+    // Chat tier (48)
     ("DELETE", "/sessions/{id}", Tier::Chat),
     ("GET", "/sessions/{id}/decisions", Tier::Chat),
     ("POST", "/sessions/{id}/prompts", Tier::Chat),
@@ -540,6 +543,10 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/sessions/{id}/stop", Tier::Chat),
     ("POST", "/sessions/{id}/resume", Tier::Chat),
     ("POST", "/sessions/{id}/title", Tier::Chat),
+    // Letting one of the account's teams read the chat, and ending that.
+    ("GET", "/sessions/{id}/share", Tier::Chat),
+    ("POST", "/sessions/{id}/share", Tier::Chat),
+    ("DELETE", "/sessions/{id}/share", Tier::Chat),
     // Moving a chat between the projects of the machine that runs it. The
     // Chat tier keeps it to a machine and to a synced chat that runs here;
     // the body names one of this machine's projects by id (a path never

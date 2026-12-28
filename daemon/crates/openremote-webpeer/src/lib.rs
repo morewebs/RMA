@@ -416,6 +416,73 @@ pub unsafe extern "C" fn wp_complete(handle: u32, hs2: WpPtr, hs2_len: u32) -> i
     }) as i32
 }
 
+/// Seals a question about a chat a teammate shares: the bytes to send. The
+/// handle is for this question alone, and `wp_share_open` ends it.
+///
+/// # Safety
+/// `owner_pub` must point at 32 bytes, `share` at 16 and `question` at
+/// `question_len`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_share_ask(
+    handle: u32,
+    owner_pub: WpPtr,
+    share: WpPtr,
+    question: WpPtr,
+    question_len: u32,
+) -> WpPtr {
+    guarded(|world| {
+        let Some(mut peer) = world.peers.remove(&handle) else {
+            world.err = ERR_STATE;
+            return 0;
+        };
+        let (Some(owner), Some(Ok(share)), Some(question)) = (
+            bytes(owner_pub, 32),
+            bytes(share, 16).map(<&[u8; 16]>::try_from),
+            bytes(question, question_len),
+        ) else {
+            world.err = ERR_KEY;
+            return 0;
+        };
+        match noise::ask_share(&peer.private, owner, share, question) {
+            Ok((link, sealed)) => {
+                peer.link = Some(link);
+                world.peers.insert(handle, peer);
+                answer(world, sealed)
+            }
+            Err(_) => {
+                world.err = ERR_HANDSHAKE;
+                0
+            }
+        }
+    })
+}
+
+/// Opens the answer to the question this handle sealed, and lets the handle
+/// go. With `sealed` 0 there is no answer and it only lets go. Failure is told
+/// through `wp_error`.
+///
+/// # Safety
+/// `sealed` must point at `sealed_len` bytes, or be 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wp_share_open(handle: u32, sealed: WpPtr, sealed_len: u32) -> WpPtr {
+    guarded(|world| {
+        let Some(link) = world.peers.remove(&handle).and_then(|peer| peer.link) else {
+            world.err = ERR_STATE;
+            return 0;
+        };
+        let Some(sealed) = bytes(sealed, sealed_len) else {
+            return 0;
+        };
+        match noise::open_share(link, sealed) {
+            Ok(data) => answer(world, data),
+            Err(_) => {
+                world.err = ERR_HANDSHAKE;
+                0
+            }
+        }
+    })
+}
+
 /// Seals one message: the transport frame to send (type byte included).
 ///
 /// # Safety
@@ -688,5 +755,43 @@ mod tests {
         assert_eq!(wp_error(), ERR_FRAME);
         assert_eq!(unsafe { wp_open(b, write(&[noise::MSG]), 1) }, 0);
         assert_eq!(wp_error(), ERR_FRAME);
+    }
+
+    #[test]
+    fn a_question_about_a_shared_chat_goes_out_sealed_and_its_answer_opens_once() {
+        let _serial = serial();
+        let (reader, owner, share) = ([3u8; 32], [4u8; 32], [5u8; 16]);
+        let public = |key: &[u8; 32]| noise::public_key(key).expect("a usable key");
+        let ask = |question: &[u8]| unsafe {
+            let handle = wp_new(write(&reader));
+            let length = question.len() as u32;
+            let sealed = wp_share_ask(
+                handle,
+                write(&public(&owner)),
+                write(&share),
+                write(question),
+                length,
+            );
+            assert_eq!(wp_error(), ERR_NONE);
+            (handle, bytes(sealed, wp_len()).expect("a frame").to_vec())
+        };
+        let (handle, sealed) = ask(b"{}");
+        let (question, reply) = noise::hear_share(&owner, &public(&reader), &share, &sealed)
+            .expect("the owner reads it");
+        assert_eq!(question, b"{}");
+        let answer = reply.seal(b"news").expect("sealed");
+        let length = answer.len() as u32;
+        let opened = unsafe { wp_share_open(handle, write(&answer), length) };
+        assert_eq!(bytes(opened, wp_len()), Some(&b"news"[..]));
+        // The handle went with its answer.
+        assert_eq!(unsafe { wp_share_open(handle, write(&answer), length) }, 0);
+        assert_eq!(wp_error(), ERR_STATE);
+
+        // Without an answer the handle is let go too.
+        let (handle, _) = ask(b"{}");
+        assert_eq!(unsafe { wp_share_open(handle, 0, 0) }, 0);
+        assert_eq!(wp_error(), ERR_NONE);
+        assert_eq!(unsafe { wp_share_open(handle, 0, 0) }, 0);
+        assert_eq!(wp_error(), ERR_STATE);
     }
 }
