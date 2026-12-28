@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
+import { ACTIONS, blocksWhileTyping, defaultKey } from './shortcuts.js'
 
 const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
 
@@ -60,17 +61,25 @@ test('an overlay owns the keyboard only while it is really on screen', () => {
   assert.doesNotMatch(keys, /if \(document\.querySelector\(OVERLAY\)\) return/)
 })
 
-test('the sheet explains the leave-the-chat rule where bindings are explained', () => {
+test('the sheet explains the typing rule where bindings are explained', () => {
   const sheet = source('ShortcutSheet.jsx')
-  const at = sheet.indexOf('Actions that leave the chat')
+  const at = sheet.indexOf('Shortcuts work while you write a message')
   assert.ok(at > 0, 'the sentence is in the sheet')
   assert.ok(at > sheet.indexOf('kb-sheet-grid'), 'below the list, not at the top of the sheet')
   // The clause that carries the rule, not the whole sentence: the sheet owns
   // its wording, and a copy edit there should not fail this test.
   assert.match(
     sheet.slice(at),
-    /wait until\s+the caret leaves the message box, so a half-written message is never lost\./,
+    /your draft stays\. In any other text field, the\s+ones that leave the page \([^)]+\) do nothing/,
   )
+  // What it says is what the dispatcher does, for each action it names.
+  for (const id of ['new-chat', 'view-settings', 'archive', 'close-pane']) {
+    const label = ACTIONS.find((a) => a.id === id).label
+    assert.ok(sheet.slice(at).includes(label), `the sheet names ${label}`)
+    const combo = defaultKey(id, false)
+    assert.equal(blocksWhileTyping(id, { combo, keepsDraft: true }), false, `${label} works from a message box`)
+    assert.equal(blocksWhileTyping(id, { combo, keepsDraft: false }), true, `${label} waits in another field`)
+  }
 })
 
 test('the capture refuses a key the dispatcher will not deliver, and says why', () => {
