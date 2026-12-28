@@ -913,7 +913,7 @@ async fn mcp_holds_an_app_to_its_flags_and_to_the_users_answer() {
             scopes: Some("chats:read".into()),
             ..Default::default()
         },
-        &[start.clone()],
+        std::slice::from_ref(&start),
     )
     .await;
     assert!(said[0].0 && said[0].1.contains("scope enabled"), "{said:?}");
