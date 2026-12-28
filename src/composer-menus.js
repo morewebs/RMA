@@ -118,6 +118,14 @@ export function chatList(chats) {
   return Array.isArray(chats) ? chats : Object.values(chats)
 }
 
+// Every chat this console knows: the whole list, and what an open one knows of
+// itself over its row there. `chats` alone holds only those opened so far.
+export function knownChats(chats, sessions) {
+  const byId = new Map((sessions ?? []).map((row) => [row.id, row]))
+  for (const chat of chatList(chats)) byId.set(chat.id, { ...byId.get(chat.id), ...chat })
+  return [...byId.values()]
+}
+
 // The chats a message points at: each pointer's id start, matched to a
 // chat this console knows.
 export function mentionedChats(text, chats) {

@@ -365,6 +365,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/agents/settings", Tier::Machine),
     ("POST", "/agents/settings", Tier::Machine),
     ("POST", "/git/places", Tier::Machine),
+    ("GET", "/git/diff", Tier::Machine),
     // Bots
     ("GET", "/bots", Tier::Machine),
     ("POST", "/bots", Tier::Machine),

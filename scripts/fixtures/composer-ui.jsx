@@ -71,7 +71,7 @@ function Fixture() {
   window.closeSecondComposer = () => setSecond(false)
   return <ConsoleContext.Provider value={context}><KeyboardProvider><PluginProvider><main style={{ height: '100dvh', display: 'flex', flexDirection: 'column', background: '#121212' }}>
     <header style={{ padding: '18px 22px', color: '#ddd', fontSize: 16 }}>OpenRemote</header>
-    {mounted && (view==='chat' ? <ChatView chat={chat} onOpenPlugins={() => { window.pluginsOpened = true }} /> : <NewChat setupSeed={params.has('effort-picker') ? { harness: 'claude', model: 'claude-sonnet', effort: 'medium' } : null} presetProject={params.has('plugin') || projectRead ? project : null} mode={params.has('mobile') || params.has('cloud-destinations') ? 'cloud' : 'local'} onOpen={id => { window.opened = id; if(params.has('firstfail'))setView('chat') }} onOpenPlugins={() => { window.pluginsOpened = true }} />)}
+    {mounted && (view==='chat' ? <ChatView chat={chat} /> : <NewChat setupSeed={params.has('effort-picker') ? { harness: 'claude', model: 'claude-sonnet', effort: 'medium' } : null} presetProject={params.has('plugin') || projectRead ? project : null} mode={params.has('mobile') || params.has('cloud-destinations') ? 'cloud' : 'local'} onOpen={id => { window.opened = id; if(params.has('firstfail'))setView('chat') }} onOpenPlugins={() => { window.pluginsOpened = true }} />)}
     {params.has('split') && second && <NewChat composerScope="second" mode="local" onOpen={noop} focused={false} />}
   </main></PluginProvider></KeyboardProvider></ConsoleContext.Provider>
 }

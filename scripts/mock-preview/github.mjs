@@ -47,6 +47,31 @@ export const GITHUB_PROJECTS = [
   ['no-gh', '/preview/no-gh'], ['unreachable', '/preview/unreachable'], ['slow', '/preview/slow'],
 ].map(([id, folder]) => ({ id, name: id, folders: [folder] }))
 
+const DIFF = `diff --git a/src/Sidebar.jsx b/src/Sidebar.jsx
+index 3f1c2aa..9b04e71 100644
+--- a/src/Sidebar.jsx
++++ b/src/Sidebar.jsx
+@@ -86,3 +86,4 @@
+   const list = useRef(null)
+-  useEffect(() => keepPlace(list.current))
++  // Measure before the rows change, not after.
++  useLayoutEffect(() => keepPlace(list.current))
+`
+
+/** The answer to a `/git/*` request about a project folder, or null for any other path. */
+export function gitAnswer(method, path, query, body = {}) {
+  const inGit = (folder) => ['/preview/rma', '/preview/quiet', '/preview/not-github', '/preview/signed-out', '/preview/slow'].includes(folder)
+  if (path === '/git/places' && method === 'POST') {
+    return { status: 200, body: { places: Object.fromEntries((body.paths ?? []).map((folder) => [folder,
+      inGit(folder) ? { branch: 'main', detached: null, worktree: false, root: folder, main: folder } : null])) } }
+  }
+  if (path !== '/git/diff' || method !== 'GET') return null
+  const cwd = query.get('cwd')
+  if (!inGit(cwd)) return { status: 409, body: { error: 'this folder is not in a git repository' } }
+  const own = cwd === '/preview/rma'
+  return { status: 200, body: query.get('stat') === 'true' ? { files: own ? 1 : 0 } : { diff: own ? DIFF : '', truncated: false } }
+}
+
 /** The answer to a `/github/*` request, or null for any other path. */
 export async function githubAnswer(method, path, query, body = {}) {
   if (!path.startsWith('/github/')) return null

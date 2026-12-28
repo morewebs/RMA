@@ -404,7 +404,6 @@ export default function ChatWindowShell({ initialChatId }) {
                   toolsSlot={toolsSlot}
                   onAccountName={setAccountName}
                   onRename={openRename}
-                  onOpenPlugins={() => forwardChatWindowAction('view', { id: 'plugins' }).catch(() => {})}
                 />
               </ComponentBoundary>
             </ViewBoundary>

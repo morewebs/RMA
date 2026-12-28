@@ -1749,7 +1749,7 @@ function Shell() {
         {!STATIC_VIEWS.includes(view) &&
           (chat ? (<>
             {staleNotice(chat.id)}
-            <ChatView key={chat.id} chat={chat} focused={primaryFocused} onOpenPlugins={() => goView('plugins')}
+            <ChatView key={chat.id} chat={chat} focused={primaryFocused}
               onRename={() => openRename(chat.id)}
               onRetitle={(next) => renameTo(chat.id, next)}
               onPopOut={desktopPopout ? () => popOutChat(chat.id) : null}
@@ -1793,7 +1793,7 @@ function Shell() {
     if (isNativeChatId(paneView)) {
       const row = mode === 'local' ? nativeIndex.byId.get(paneView) : null
       if (row) return <OutsideChat key={row.id} row={row} revision={nativeCatalog.revision} focused={leaf.id === layout.focus}
-        composerScope={scope} onOpenPlugins={() => goView('plugins')}
+        composerScope={scope}
         searchMessage={searchMessage?.chat === paneView ? searchMessage : null} onSearchMessageRevealed={clearSearchMessage}
         onContinued={(session) => openPaneResult(leaf.id, session.id, mode)} />
       return <div className="cv-none">{mode === 'local' && !nativeCatalog.revision
@@ -1825,7 +1825,7 @@ function Shell() {
     const paneChat = chats[paneView]
     return paneChat ? (<>
       {staleNotice(paneChat.id)}
-      <ChatView key={paneChat.id} chat={paneChat} focused={leaf.id === layout.focus} onOpenPlugins={() => goView('plugins')} composerScope={scope}
+      <ChatView key={paneChat.id} chat={paneChat} focused={leaf.id === layout.focus} composerScope={scope}
         onRename={() => openRename(paneChat.id)}
         onRetitle={(next) => renameTo(paneChat.id, next)}
         onPopOut={desktopPopout ? () => popOutChat(paneChat.id) : null}

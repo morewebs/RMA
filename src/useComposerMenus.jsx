@@ -12,21 +12,25 @@ import SlashMenu, { SlashSheet } from './SlashMenu.jsx'
 import {
   applyPick,
   argItems,
-  chatList,
+  chatInsertion,
   filesForQuery,
   firstPickableIndex,
   holdDismissal,
+  knownChats,
   mentionItems,
   menuAt,
   menuKeyOf,
   ownCommands,
   stepPickableIndex,
 } from './composer-menus.js'
+import { activeSessions } from './archive.js'
 import { createBotsClient } from './bots.js'
 import { beginCompletion } from './composer-actions.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { consoleCommands, pendingHint } from './slash-actions.js'
 import { effortStep, slashRows, withoutSlash } from './slash-menu.js'
+
+const NO_CHATS = new Set()
 
 export function useComposerMenus({
   text,
@@ -47,7 +51,7 @@ export function useComposerMenus({
   bots = false,
   enabled = true,
 }) {
-  const { apiFor, commandsFor, commandsRev, filesFor, chats, connection } = useConsole()
+  const { apiFor, commandsFor, commandsRev, filesFor, chats, sessions, archived, connection } = useConsole()
   const [caret, setCaret] = useState(0)
   const [active, setActive] = useState(0)
   // The menu the user closed with Esc stays closed until the caret leaves
@@ -187,12 +191,11 @@ export function useComposerMenus({
   // Other chats to point at: the most recent first, never this one.
   const otherChats = useMemo(
     () =>
-      chatList(chats)
+      activeSessions(knownChats(chats, sessions), archived ?? NO_CHATS)
         .filter((c) => c.id !== sessionId)
-        .slice()
         .sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))
         .slice(0, 50),
-    [chats, sessionId],
+    [chats, sessions, archived, sessionId],
   )
 
   const commandRows = (query) => slashRows(query, {
@@ -200,7 +203,6 @@ export function useComposerMenus({
     own: ownCommands({ inChat, cloud: cloudReady }).filter(canRun),
     inChat,
     panel: {
-      mention: () => begin('@'),
       ...panel,
       effort: panel?.effort && { ...panel.effort, value: wanted ?? panel.effort.value },
     },
@@ -379,6 +381,13 @@ export function useComposerMenus({
     })
   }
 
+  // Points the message at another chat, written where the caret is.
+  const mentionChat = (chat) => {
+    const field = inputRef.current
+    const at = beginCompletion(field?.value ?? text, field?.selectionStart, field?.selectionEnd, '@')
+    write(applyPick(at.text, { start: at.caret - 1, end: at.caret }, chatInsertion(chat)))
+  }
+
   const slashOpen = Boolean(menuElement) && menu?.kind === '/'
   return {
     element: <>
@@ -389,6 +398,8 @@ export function useComposerMenus({
     track,
     dismiss,
     begin,
+    otherChats,
+    mentionChat,
     open: Boolean(menuElement),
     slashOpen: slashOpen || sheet,
     // The / button: opens the panel, and closes it again.

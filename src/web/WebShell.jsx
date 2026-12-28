@@ -1257,7 +1257,6 @@ function Shell({
         paired={paired}
         focused={leaf.id === layout.focus}
         composerScope={scope}
-        onOpenPlugins={paired ? null : () => goView('plugins')}
         onRename={paired ? null : () => openRename(paneChat.id)}
         onRetitle={paired ? null : (next) => renameTo(paneChat.id, next)}
         onBack={() => (primary ? go('new') : setLayout((l) => setLeafView(l, leaf.id, 'new')))}

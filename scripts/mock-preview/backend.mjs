@@ -4,7 +4,7 @@ import { APP_ACCOUNTS, CHAT_APPS, Refusal, createMockModels } from './models.mjs
 import { createBotFromTemplate } from '../../src/bots.js'
 import { addDays, previousWeekStart } from '../../src/recap-summary.js'
 import { botsScenario, createMockBots, eventRoutines } from './bots.mjs'
-import { GITHUB_PROJECTS, githubAnswer } from './github.mjs'
+import { GITHUB_PROJECTS, gitAnswer, githubAnswer } from './github.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 import { createMockLimits, createMockRules, limitsScenario, rulesScenario } from './rules.mjs'
 import { sampleCommands } from './commands.mjs'
@@ -852,6 +852,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       if (machineAnswer) return reply(res, machineAnswer.body, machineAnswer.status)
       const github = await githubAnswer(method, path, url.searchParams, body)
       if (github) return reply(res, github.body, github.status)
+      const git = gitAnswer(method, path, url.searchParams, body)
+      if (git) return reply(res, git.body, git.status)
       if (path === '/projects' && method === 'GET') return reply(res, projects)
       if (path === '/projects' && method === 'POST') {
         const project = { id: randomUUID(), name: body.folders?.[0]?.split('/').at(-1) || 'Project', folders: body.folders ?? [] }

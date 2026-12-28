@@ -238,7 +238,7 @@ try {
   await send('Input.insertText', { text: 'Review this file' })
   await evaluate('document.querySelector(".nc-box textarea").setSelectionRange(7,11)')
   await click('[aria-label="Add to chat"]')
-  await evaluate('[...document.querySelectorAll(".ca-add-menu .nc-item")].find(b=>b.textContent.includes("Reference files")).click()')
+  await evaluate('[...document.querySelectorAll(".ca-add-menu .nc-item")].find(b=>b.textContent.includes("File from this project")).click()')
   await wait('document.querySelector(".nc-box textarea").value === "Review @ file"')
   await wait('document.querySelector(".cm-menu") !== null')
   console.log('PASS mobile/desktop layout, dismissal/focus, keyboard height, reference insertion')
@@ -328,7 +328,7 @@ try {
   await key('Escape')
   console.log('PASS separate real file chooser paths and arrow-key focus')
 
-  await navigate('chat',1280)
+  await navigate('chat&mobile')
   await click('.cv-box textarea');await send('Input.insertText',{text:'Send this draft'})
   await evaluate(`Object.defineProperty(navigator,'clipboard',{configurable:true,value:{read:()=>new Promise(r=>window.resolveClipboard=r)}})`)
   await click('[aria-label="Add to chat"]');await chooseName('Paste from clipboard')

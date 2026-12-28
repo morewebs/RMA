@@ -4,7 +4,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowUUpLeft, At, Copy, Export, Gauge, Lightning, NotePencil, Paperclip, Robot, ShieldCheck,
+  ArrowUUpLeft, Copy, Export, Gauge, Lightning, NotePencil, Robot, ShieldCheck,
 } from '@phosphor-icons/react'
 import { EffortTrack } from './EffortPicker.jsx'
 import { SlashKey } from './SlashKey.jsx'
@@ -18,8 +18,6 @@ import './effort-panel.css'
 import './slash-menu.css'
 
 const ICONS = {
-  attach: Paperclip,
-  mention: At,
   revert: ArrowUUpLeft,
   copy: Copy,
   export: Export,

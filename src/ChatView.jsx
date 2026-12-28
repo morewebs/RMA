@@ -94,7 +94,7 @@ import { usePrivacyMode } from './privacy.js'
 import { useHint, useModelSwitches, usePaletteSource, useShortcut } from './keyboard.jsx'
 import { useComposerMenus } from './useComposerMenus.jsx'
 import { ComposerStart } from './SlashMenu.jsx'
-import { mentionedChats, onlyCommands, ownCommands, takeCommands } from './composer-menus.js'
+import { knownChats, mentionedChats, onlyCommands, ownCommands, takeCommands } from './composer-menus.js'
 import { ACTION_TARGETS, canRunCommand, lastAnswer, refusalFor } from './slash-actions.js'
 import { HelpModal, StatusModal } from './SlashDialogs.jsx'
 import { requestApp } from './app-requests.js'
@@ -648,7 +648,7 @@ const LIVE_SETTINGS = {
 }
 
 export default function ChatView({
-  chat, onBack, focused = true, web = false, paired = false, onOpenPlugins = null, composerScope = null,
+  chat, onBack, focused = true, web = false, paired = false, composerScope = null,
   onRename = null, onRetitle = null, searchMessage = null, onSearchMessageRevealed,
   onPopOut = null, popoutHeader = false, onAccountName = null,
   popoutActionsRef = null, toolsSlot = null, bot = null,
@@ -1213,7 +1213,6 @@ export default function ChatView({
     },
     // The same pickers and saves as the controls under the message.
     panel: {
-      attach: () => attachInput.pickFile(),
       revert: canRevert ? () => setRevertModal({ turn: null }) : null,
       copy: lastAnswer(chat) ? () => void control(() => runCommand({ name: 'copy' }), { lockComposer: false }) : null,
       export: canCopyChat(chat) ? () => void control(() => runCommand({ name: 'export' }), { lockComposer: false }) : null,
@@ -1263,9 +1262,9 @@ export default function ChatView({
     refuse: takesImages ? null : takesNoPictures(harnessText ?? 'This app'),
     inputRef, setText, workspace: chat.workspace ?? null,
     deviceId: chat.executor || thisDevice, projectId: elsewhere ? null : undefined,
-    onReference: () => menus.begin('@'),
-    onCommands: () => menus.begin('/'),
-    onPlugins: onOpenPlugins,
+    work: gitPlace ? { api: placeApi, folder: chat.workspace, machine: where } : null,
+    chats: menus.otherChats, onChat: menus.mentionChat,
+    onReference: chat.workspace ? () => menus.begin('@') : null,
   })
 
   const copyConversation = async ({ conversationOnly = false } = {}) => {
@@ -1359,7 +1358,7 @@ export default function ChatView({
       app: harnessText ?? 'This app',
       remote: Boolean(elsewhere),
     })
-    return { run, message: payload.text, pointed: mentionedChats(message, chats), attachments: payload.attachments }
+    return { run, message: payload.text, pointed: mentionedChats(message, knownChats(chats, sessions)), attachments: payload.attachments }
   }
 
   useEffect(() => {

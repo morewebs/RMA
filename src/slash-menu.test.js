@@ -21,7 +21,7 @@ const commands = [
 ]
 
 const panel = {
-  attach: act, mention: act, revert: act, copy: act, export: act, newChat: act,
+  revert: act, copy: act, export: act, newChat: act,
   model: { value: 'Opus 5.6', open: act },
   effort: { tiers: ['low', 'high'], value: 'low', set: act },
   fast: { on: true, set: act },
@@ -30,26 +30,25 @@ const panel = {
 
 test('with only a slash the panel lists what the chat can do, in its groups', () => {
   const rows = restingRows({ panel, commands, own: ownCommands() })
-  assert.deepEqual([...new Set(rows.map((row) => row.group))], ['Context', 'Chat', 'Model', 'Commands'])
-  assert.deepEqual(labels(rows).slice(0, 10), [
-    'Attach file', 'Mention a file from this project',
+  assert.deepEqual([...new Set(rows.map((row) => row.group))], ['Chat', 'Model', 'Commands'])
+  assert.deepEqual(labels(rows).slice(0, 8), [
     'Revert turn', 'Copy last answer', 'Export', 'New chat',
     'Switch model', 'Effort', 'Fast', 'Permission',
   ])
   assert.equal(rows.find((row) => row.id === 'model').value, 'Opus 5.6')
   assert.equal(rows.find((row) => row.id === 'fast').on, true)
   // The App's own, then custom, skills, plugins and MCP prompts.
-  assert.deepEqual(rows.slice(10).map((row) => [row.label, row.origin]), [
+  assert.deepEqual(rows.slice(8).map((row) => [row.label, row.origin]), [
     ['/compact', null], ['/ship', 'Custom'], ['/deep-research', 'Skill'], ['/notes:jot', 'Plugin'], ['/mcp__docs__search', 'MCP'],
   ])
 })
 
 test('what the App, the model or the chat cannot do has no row at rest', () => {
   const rows = restingRows({
-    panel: { attach: act, copy: null, model: panel.model, effort: { tiers: [], value: null, set: act }, fast: null, permission: null },
+    panel: { copy: null, model: panel.model, effort: { tiers: [], value: null, set: act }, fast: null, permission: null },
     commands, inChat: false,
   })
-  assert.deepEqual(labels(rows).slice(0, 3), ['Attach file', 'Switch model', '/compact'])
+  assert.deepEqual(labels(rows).slice(0, 2), ['Switch model', '/compact'])
   assert.ok(!labels(rows).includes('/theme'), 'a refused command waits until it is typed')
 })
 

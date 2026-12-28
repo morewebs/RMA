@@ -69,8 +69,6 @@ export function restingRows({ panel = {}, commands = [], own = [], inChat = true
   const action = (group, id, label, run, more) => {
     if (typeof run === 'function') rows.push({ key: `do:${id}`, kind: 'action', id, group, label, run, ...more })
   }
-  action('Context', 'attach', 'Attach file', panel.attach)
-  action('Context', 'mention', 'Mention a file from this project', panel.mention)
   action('Chat', 'revert', 'Revert turn', panel.revert)
   action('Chat', 'copy', 'Copy last answer', panel.copy)
   action('Chat', 'export', 'Export', panel.export)

@@ -75,7 +75,6 @@ export default function BotStart({
       return []
     },
     panel: {
-      attach: () => attachInput.pickFile(),
       model: picks && run.app?.available ? { value: run.modelName, open: open('model') } : null,
       effort: picks && run.efforts.length ? { tiers: run.efforts, value: run.effort, set: (effort) => onRun({ effort }) } : null,
       permission: picks ? { value: permissionModeLabel(permission), open: open('permission') } : null,

@@ -83,6 +83,8 @@ export default function PickerMenu({
   portal = false, // escape the phone sheet, except when a dialog owns the menu
   renderIcon,
   renderTrailing,
+  renderBeside, // more buttons at the end of an item's row, each its own action
+  empty, // the line when nothing matches, in place of the one made from the label
   renderSubline, // a muted second line inside the item (efforts, paths)
   wide, // room for sublines without cramped trailing text
   compact = false, // tighter row density and width (e.g. model selector)
@@ -187,6 +189,17 @@ export default function PickerMenu({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // An action menu shows its next list in the same panel: it starts unsearched
+  // and with the keyboard, which the row that opened it took along.
+  const shownLabel = useRef(label)
+  useLayoutEffect(() => {
+    if (!actions || shownLabel.current === label) return
+    shownLabel.current = label
+    setQuery('')
+    setCursor(0)
+    ;(phone ? panelRef.current : searchRef.current ?? panelRef.current)?.focus({ preventScroll: true })
+  }, [actions, label, phone])
+
   useEffect(() => {
     // With nothing selected a folding list starts on its first row, not on
     // the header above it: Enter should pick, as it does in every other list.
@@ -278,7 +291,7 @@ export default function PickerMenu({
       if (section.open === (e.key === 'ArrowLeft')) toggleSection(section)
       return
     }
-    if (!(hideSearch || typingInQuery)) return
+    if (!(hideSearch || typingInQuery || (actions && e.target.closest?.('.nc-item')))) return
     if (actions && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       e.preventDefault()
       const rows = [...ref.current.querySelectorAll('.nc-item')]
@@ -355,14 +368,15 @@ export default function PickerMenu({
     if (/[^aeiou]y$/.test(lower)) return `${lower.slice(0, -1)}ies`
     return `${lower}s`
   }
-  const emptyLine = query.trim()
+  const emptyLine = empty ?? (query.trim()
     ? `No ${plural(label)} match "${query}"`
-    : `No ${plural(label)} yet`
+    : `No ${plural(label)} yet`)
 
   const renderItem = (item) => {
     flatIndex++
     const i = flatIndex
-    return (
+    const beside = renderBeside?.(item)
+    const row = (
       <button
         key={item.id}
         className={`nc-item${item.detail ? ' has-detail' : ''}${item.tone === 'danger' ? ' is-danger' : ''}${
@@ -396,6 +410,7 @@ export default function PickerMenu({
         {renderSubline?.(item)}
       </button>
     )
+    return beside ? <div key={item.id} className="ca-add-row">{row}{beside}</div> : row
   }
 
   const menu = (

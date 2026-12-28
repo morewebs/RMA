@@ -21,7 +21,7 @@ const OLDER_AT = 900
  * A chat from another App, in the same view as RMA's own. Reading it changes
  * nothing; the first message makes it an RMA chat on the same conversation.
  */
-export default function OutsideChat({ row, revision, focused, composerScope, onOpenPlugins, onContinued, searchMessage = null, onSearchMessageRevealed }) {
+export default function OutsideChat({ row, revision, focused, composerScope, onContinued, searchMessage = null, onSearchMessageRevealed }) {
   const shell = useConsole()
   const { api } = shell
   const chatId = 'native-' + row.id
@@ -293,7 +293,7 @@ export default function OutsideChat({ row, revision, focused, composerScope, onO
         </div>
       </div>
       <ConsoleContext.Provider value={context}>
-        <ChatView chat={chat} focused={focused} onOpenPlugins={onOpenPlugins} composerScope={composerScope}
+        <ChatView chat={chat} focused={focused} composerScope={composerScope}
           searchMessage={searchMessage} onSearchMessageRevealed={onSearchMessageRevealed} />
       </ConsoleContext.Provider>
     </div>

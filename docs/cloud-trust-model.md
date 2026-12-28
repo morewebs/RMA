@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-282 rows: 5 Sync, 228 Machine, 45 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+283 rows: 5 Sync, 229 Machine, 45 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -161,6 +161,7 @@ sessions.
 | `GET /agents/settings` | Machine | read agent delegation limits and settings on this machine | - |
 | `POST /agents/settings` | Machine | update agent delegation limits and settings on this machine | - |
 | `POST /git/places` | Machine | query git branch and worktree labels for chat folders on this machine | modify git state or read file contents |
+| `GET /git/diff` | Machine | read the diff of a project folder on this machine against `HEAD`, untracked files included, or with `stat` only how many files changed | modify git state or the staging area |
 | `GET /bots` | Machine | list bots on this machine (optionally with full config, soul, memory) | - |
 | `POST /bots` | Machine | create a bot on this machine, and choose which managed account of its App it runs on, by ID | choose a local-only ChatGPT plan account, or read an account's credentials |
 | `GET /bots/templates` | Machine | list starter bot templates | - |

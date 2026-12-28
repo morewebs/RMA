@@ -66,7 +66,7 @@ import { composerOpener } from './composer-controls.js'
 import { usePickerDismissal } from './use-picker-dismissal.js'
 import { useComposerMenus } from './useComposerMenus.jsx'
 import { ComposerStart } from './SlashMenu.jsx'
-import { mentionedChats, ownCommands, takeCommands } from './composer-menus.js'
+import { knownChats, mentionedChats, ownCommands, takeCommands } from './composer-menus.js'
 import { ACTION_TARGETS, refusalFor } from './slash-actions.js'
 import { HelpModal } from './SlashDialogs.jsx'
 import { requestApp } from './app-requests.js'
@@ -1611,7 +1611,6 @@ function NewChatPage({
     },
     // The same pickers and values as the controls under the message.
     panel: {
-      attach: () => attachInput.pickFile(),
       model: canPickModel ? { value: shownModelName ?? 'Default model', open: () => openModelPicker()() } : null,
       effort: effortChoice,
       fast: fastChoice,
@@ -1651,9 +1650,9 @@ function NewChatPage({
     disabled: !currentHarness || connection.state !== 'connected' || targetOffline,
     inputRef, setText, workspace,
     projectId: chosenProject?.id ?? null, deviceId: target || thisDevice,
-    onReference: () => menus.begin('@'),
-    onCommands: () => menus.begin('/'),
-    onPlugins: onOpenPlugins,
+    work: inGit && workspace ? { api: apiFor(target), folder: workspace, machine: targetItem?.name ?? 'this computer' } : null,
+    chats: menus.otherChats, onChat: menus.mentionChat,
+    onReference: workspace ? () => menus.begin('@') : null,
   })
   useEffect(() => {
     releaseInserter.current = claimInserter(attach, composerKey, inputRef, focused)
@@ -1786,7 +1785,7 @@ function NewChatPage({
     const { run, message, payload } = readMessage(words, items)
     // The message before this one made the chat.
     if (chat) {
-      await queueMessage(chat, payload.text, mentionedChats(message, chats), payload.attachments,
+      await queueMessage(chat, payload.text, mentionedChats(message, knownChats(chats, sessions)), payload.attachments,
         { requestId: outbox.asking(heldId, 'queue').requestId })
       return chat
     }
@@ -1889,7 +1888,7 @@ function NewChatPage({
     const selectedModel = planSelected
       ? selectCatalogModel(models, requestedModel, { fallbackToFirst: true })
       : requestedModel
-    const pointed = mentionedChats(message, chats)
+    const pointed = mentionedChats(message, knownChats(chats, sessions))
     // A Bot has its own setup, so a chat with one says nothing about the next.
     const used = resolvedBotId ? null : {
       harness: currentHarness.id,

@@ -59,3 +59,17 @@ html[data-reduce-motion] .nc-menu.ca-add-menu { animation: none; }
   .ca-chip.ca-document { padding-right: 38px; }
   .ca-document .ca-remove { top: calc(50% - 16px); width: 28px; height: 32px; background: none; }
 }
+/* The open page's row: its words are the row, the rest are small buttons at
+   its end. */
+.ca-add-row { display: flex; align-items: center; }
+.ca-add-row > .nc-item { flex: 1; min-width: 0; }
+.ca-add-beside { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--menu-row-radius); background: none; color: var(--text-3); cursor: pointer; }
+.ca-add-beside:hover { background: var(--menu-fill); color: var(--text-1); }
+.ca-add-beside:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.ca-add-menu.is-phone .ca-add-beside { width: 44px; height: 44px; }
+.ca-add-menu.is-phone .ca-add-beside svg { width: 22px; height: 22px; }
+/* One narrow width for every list, so moving between
+   them keeps the menu's sides where they were. */
+.nc-menu.ca-add-menu:not(.is-phone) { width: 260px; }
+.ca-add-menu.is-phone .nc-group:not(.ca-add-tiles) .nc-item-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ca-add-menu.is-phone .nc-group:not(.ca-add-tiles) .nc-item-main { min-width: 0; }

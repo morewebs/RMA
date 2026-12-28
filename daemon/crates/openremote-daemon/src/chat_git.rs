@@ -20,7 +20,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -901,6 +901,64 @@ async fn get_diff(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -
     }
 }
 
+#[derive(Deserialize)]
+struct FolderDiffQuery {
+    cwd: String,
+    /// Only count the changed files, without reading what changed in them.
+    #[serde(default)]
+    stat: bool,
+}
+
+/// `GET /git/diff?cwd=<folder>` - the diff of a project folder before any chat
+/// works in it. With `stat=true`, `{"files": n}` alone.
+async fn get_folder_diff(
+    State(app): State<Arc<App>>,
+    Query(query): Query<FolderDiffQuery>,
+) -> Response {
+    let folder = PathBuf::from(&query.cwd);
+    if !folder.is_absolute() || !folder.is_dir() {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "cwd must point to an existing directory",
+        );
+    }
+    let Some(top) = crate::git_place::root(&folder) else {
+        return json_error(
+            StatusCode::CONFLICT,
+            "this folder is not in a git repository",
+        );
+    };
+    let answer = if query.stat {
+        changed_files(&top)
+            .await
+            .map(|files| json!({"files": files}))
+    } else {
+        working_diff(&app.data_dir, &top)
+            .await
+            .map(|(diff, truncated)| json!({"diff": diff, "truncated": truncated}))
+    };
+    match answer {
+        Ok(value) => Json(value).into_response(),
+        Err(e) => json_error(StatusCode::BAD_GATEWAY, &e),
+    }
+}
+
+/// How many files of a repository differ from `HEAD`, untracked ones included.
+async fn changed_files(top: &Path) -> Result<usize, String> {
+    let raw = git_text(
+        top,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--untracked-files=all",
+        ],
+    )
+    .await?;
+    Ok(parse_porcelain_v2(&raw).files_total)
+}
+
 // ---- Commit ----
 
 #[derive(Deserialize)]
@@ -1494,6 +1552,7 @@ async fn post_remove_worktree(
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route("/git/diff", get(get_folder_diff))
         .route("/sessions/{id}/git", get(get_status))
         .route("/sessions/{id}/git/diff", get(get_diff))
         .route("/sessions/{id}/git/commit", post(post_commit))
@@ -1749,6 +1808,7 @@ mod tests {
         let (repo, _) = a_repo(tmp.path()).await;
         std::fs::write(repo.join("src/a.txt"), "two\n").unwrap();
         std::fs::write(repo.join("new.txt"), "hello\n").unwrap();
+        assert_eq!(changed_files(&repo).await.unwrap(), 2);
         let before = sh(&repo, &["diff", "--cached", "--name-only"]).await;
         let (diff, truncated) = working_diff(&tmp.path().join("data"), &repo).await.unwrap();
         assert!(!truncated);

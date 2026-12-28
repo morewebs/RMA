@@ -14,6 +14,7 @@ import { usePluginComposerActions } from './PluginComposerButtons.jsx'
 import ComposerAddMenu from './ComposerAddMenu.jsx'
 import DocumentPreview from './DocumentPreview.jsx'
 import { composerTarget } from './composer-insert.js'
+import { isMobile } from './platform.js'
 
 const NONE = []
 
@@ -117,7 +118,7 @@ export function AttachmentChips({ composerKey, takesImages = true, app = 'This a
  * and text actions remain available to text-only Apps. `disabled` follows
  * whether this composer can currently be edited.
  */
-export function useAttachInput(composerKey, { enabled, onError, refuse = null, disabled = false, inputRef, setText, workspace = null, projectId, deviceId, onReference, onCommands, onPlugins }) {
+export function useAttachInput(composerKey, { enabled, onError, refuse = null, disabled = false, inputRef, setText, workspace = null, projectId, deviceId, work = null, chats, onChat, onReference }) {
   const fileRef = useRef(null)
   const photoRef = useRef(null)
   const cameraRef = useRef(null)
@@ -178,15 +179,15 @@ export function useAttachInput(composerKey, { enabled, onError, refuse = null, d
       <input
         ref={fileRef}
         type="file"
-        accept={FILE_ACCEPT}
+        accept={enabled && !isMobile ? `image/*,${FILE_ACCEPT}` : FILE_ACCEPT}
         multiple
         hidden
         onChange={picked}
       />
       <input ref={photoRef} type="file" accept="image/*" multiple hidden onChange={picked} />
       <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={picked} />
-      <ComposerAddMenu composerKey={composerKey} takesImages={enabled} disabled={disabled} pickPhoto={() => photoRef.current?.click()} pickFile={() => fileRef.current?.click()} pickCamera={() => cameraRef.current?.click()} pasteClipboard={pasteClipboard} onReference={onReference} onCommands={onCommands} onPlugins={onPlugins} pluginActions={pluginActions} onError={onError} />
+      <ComposerAddMenu composerKey={composerKey} takesImages={enabled} disabled={disabled} pickPhoto={() => photoRef.current?.click()} pickFile={() => fileRef.current?.click()} pickCamera={() => cameraRef.current?.click()} pasteClipboard={pasteClipboard} work={work} chats={chats} onChat={onChat} onReference={onReference} pluginActions={pluginActions} onError={onError} />
     </>
   )
-  return { onPaste, onDragOver, onDrop, button, pluginActions, pickFile: () => fileRef.current?.click() }
+  return { onPaste, onDragOver, onDrop, button, pluginActions }
 }

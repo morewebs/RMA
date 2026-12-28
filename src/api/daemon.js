@@ -1310,6 +1310,13 @@ export class DaemonApi {
     return this.call('POST', '/git/places', { paths })
   }
 
+  // A project folder's diff against HEAD, before any chat works in it:
+  // { diff, truncated }, or { files } alone with `stat`.
+  folderDiff(cwd, { stat = false } = {}) {
+    const query = new URLSearchParams({ cwd, ...(stat ? { stat: 'true' } : {}) })
+    return this.call('GET', `/git/diff?${query}`, undefined, { timeoutMs: stat ? 35_000 : 130_000 })
+  }
+
   // ---- a chat's own git (the Changes view's Git side) ----
 
   // Branch, upstream, ahead/behind, changed files, remote, the commits a pull
