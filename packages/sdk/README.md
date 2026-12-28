@@ -57,9 +57,9 @@ const client = new RmaClient({
 - `client.bots` - `list` (`{ bots }`), `templates` (`{ templates }`), `get`, `create`, `update`, `remove`, `getSoul`, `setSoul`, `getMemory`, `setMemory`, `memoryHistory`, `undoMemory`, `getAcl`, `setAcl`, `checkAcl`, `getConnectors`, `setConnectors`, `checkGuard`, `activity`, `import`
 - `client.pairing` - `phones`, `mintCode`, `mintWorkspaceCode`, `cancel`, `revoke`
 - `client.receipts` - `get`
+- `parseSseStream(stream, { signal })` - standalone async-generator SSE parser
 
 Every call that changes something carries a request id, so that a repeated call runs once. The client makes one up. To choose it yourself, pass `{ requestId }` as the last argument.
-- `parseSseStream(stream, { signal })` - standalone async-generator SSE parser
 
 ## Testing
 
