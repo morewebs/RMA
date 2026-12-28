@@ -27,7 +27,7 @@
   container-type: size;
   display: grid;
   place-items: center;
-  color: rgb(var(--ink-rgb) / 9%);
+  color: rgb(var(--ink-rgb) / 5%);
   pointer-events: none;
 }
 .nc-backdrop > svg { width: min(62cqmin, 380px); aspect-ratio: 1; }
