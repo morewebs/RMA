@@ -312,7 +312,8 @@ fn registry_error(e: RegistryError) -> Response {
 }
 
 /// The closed set of Teams routes the signed-in account's bearer may reach:
-/// the directory, one team's settings, people, invites, and App guidance.
+/// the directory, proof of the account's email, and one team's settings,
+/// people, invites, join link, and App guidance.
 fn team_route_allowed(method: &Method, path: &str) -> bool {
     let parts: Vec<_> = path.strip_prefix('/').unwrap_or(path).split('/').collect();
     let id = |value: &str| uuid::Uuid::parse_str(value).is_ok() && value.len() == 36;
@@ -326,8 +327,10 @@ fn team_route_allowed(method: &Method, path: &str) -> bool {
     match (method, parts.as_slice()) {
         (&Method::GET | &Method::POST, [""]) => path.is_empty(),
         (&Method::GET | &Method::PATCH | &Method::DELETE, [team]) => id(team),
-        (&Method::POST, ["invites", "accept"]) => true,
+        (&Method::POST, ["invites", "accept"] | ["email"] | ["email", "confirm"]) => true,
         (&Method::POST, [team, "invites"]) => id(team),
+        (&Method::POST, [team, "invites", target, "resend"]) => id(team) && id(target),
+        (&Method::PUT | &Method::DELETE, [team, "link"]) => id(team),
         (&Method::PATCH, [team, "members"]) => id(team),
         (&Method::DELETE, [team, "invites" | "members", target]) => id(team) && id(target),
         (&Method::PATCH, [team, "members", target]) => id(team) && id(target),
@@ -956,12 +959,17 @@ mod tests {
             (Method::GET, String::new()),
             (Method::POST, String::new()),
             (Method::POST, "/invites/accept".into()),
+            (Method::POST, "/email".into()),
+            (Method::POST, "/email/confirm".into()),
             (Method::GET, team.into()),
             (Method::PATCH, team.into()),
             (Method::DELETE, team.into()),
             (Method::POST, format!("{team}/invites")),
             (Method::PATCH, format!("{team}/members")),
             (Method::DELETE, format!("{team}/invites/{person}")),
+            (Method::POST, format!("{team}/invites/{person}/resend")),
+            (Method::PUT, format!("{team}/link")),
+            (Method::DELETE, format!("{team}/link")),
             (Method::DELETE, format!("{team}/members/{person}")),
             (Method::PATCH, format!("{team}/members/{person}")),
             (Method::PUT, format!("{team}/apps/claude")),
@@ -981,6 +989,11 @@ mod tests {
             (Method::POST, format!("{team}/members/{person}")),
             (Method::DELETE, format!("{team}/members")),
             (Method::GET, format!("{team}/activity")),
+            (Method::GET, "/email".into()),
+            (Method::POST, "/email/other".into()),
+            (Method::GET, format!("{team}/link")),
+            (Method::POST, format!("{team}/invites/{person}")),
+            (Method::POST, format!("{team}/invites/not-an-invite/resend")),
         ];
         for (method, path) in refused {
             assert!(!team_route_allowed(&method, &path), "{method} {path}");

@@ -612,7 +612,7 @@ html[data-density='compact'] .machines-row {
 
 html[data-density='compact'] .teams-row {
   min-height: 40px;
-  contain-intrinsic-size: auto 39px;
+  contain-intrinsic-size: auto 40px;
 }
 
 html[data-density='compact'] .am-rule {

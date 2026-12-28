@@ -1,3 +1,5 @@
+import { relativeTime } from './relative-time.js'
+
 // Pure rules for Teams: who may do what, how the roster is read and
 // filtered, and how answers from older daemons and Cloud servers read.
 
@@ -44,7 +46,13 @@ export function directoryAnswer(payload) {
     throw new Error('The team directory returned an incomplete response.')
   }
   const list = (value) => Array.isArray(value) ? value.filter(named) : []
-  return { teams: payload.teams, invites: list(payload.invites), joinable: list(payload.joinable) }
+  return {
+    teams: payload.teams, invites: list(payload.invites), joinable: list(payload.joinable),
+    // The account's own email, and whether it is known to be theirs. An older
+    // Cloud says neither, so only a plain false asks for proof.
+    email: typeof payload.email === 'string' ? payload.email : null,
+    unverified: payload.email_verified === false,
+  }
 }
 
 export function teamAnswer(payload) {
@@ -105,10 +113,16 @@ export function parseEmails(text) {
   return { emails, invalid }
 }
 
+// What someone was sent: a code, or the whole link around one.
+export const joinCode = (text) => String(text ?? '').trim().split('#').pop().trim()
+
 // One list holds the people on a team and the people invited to it.
 export function rosterRows(detail) {
   const members = (detail?.members ?? []).map((row) => ({ ...row, key: row.account_id, kind: 'member' }))
-  const invites = (detail?.invites ?? []).map((row) => ({ ...row, key: 'invite:' + row.id, kind: 'invite' }))
+  const invites = [
+    ...(detail?.invites ?? []),
+    ...(detail?.expired_invites ?? []).map((row) => ({ ...row, expired: true })),
+  ].map((row) => ({ ...row, key: 'invite:' + row.id, kind: 'invite' }))
   return [...members, ...invites]
 }
 
@@ -124,6 +138,10 @@ export function rosterCounts(rows) {
   return counts
 }
 
+// A team this small is read whole, with its invitations under its people.
+// Past it, search, filters, sorting and selection earn their place.
+export const SCAN_LIMIT = 12
+
 export function filterRoster(rows, { query = '', filter = 'all' } = {}) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   return rows.filter((row) => {
@@ -134,18 +152,25 @@ export function filterRoster(rows, { query = '', filter = 'all' } = {}) {
   })
 }
 
-// "Joined 3 Dec" or "Invite ends in 6 days", from Cloud seconds.
-export function rowWhen(row, now = Date.now()) {
-  if (row.kind === 'invite') {
-    const days = Math.ceil((row.expires_at * 1000 - now) / 86400000)
-    if (!Number.isFinite(days)) return 'Invited'
-    return days <= 1 ? 'Invite ends today' : `Invite ends in ${days} days`
-  }
-  if (!Number.isFinite(row.joined_at)) return ''
-  const date = new Date(row.joined_at * 1000)
-  const sameYear = date.getFullYear() === new Date(now).getFullYear()
-  return 'Joined ' + date.toLocaleDateString(undefined, sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' })
+// Where an invitation stands. "Emailed" is said only once the Cloud says it
+// sent one; an older Cloud sends none and says nothing about it.
+const NOT_MAILED = {
+  failed: 'Not emailed',
+  limit: 'Not emailed, daily limit reached',
+  unverified: 'Not emailed, verify your email first',
+  off: 'Not emailed',
 }
+
+export function inviteState(row, now = Date.now()) {
+  if (row.expired) return 'Invitation expired'
+  if (row.mail === 'queued') return 'Invited. Sending email'
+  if (row.mail in NOT_MAILED) return `Invited. ${NOT_MAILED[row.mail]}`
+  if (expiringSoon(row, now)) return `Invited. ${inviteEnds(row, now)}`
+  if (row.mail === 'sent') return `Invited. Emailed ${Number.isFinite(row.mailed_at) ? relativeTime(row.mailed_at * 1000, now) : ''}`.trim()
+  return ['Invited.', inviteEnds(row, now)].filter(Boolean).join(' ')
+}
+
+export const inviteStuck = (row) => Boolean(row.expired || row.mail in NOT_MAILED)
 
 // What each role may do, from the rules the Cloud enforces today. Member and
 // viewer have the same rights in Teams, so the words do not invent one.
@@ -231,8 +256,9 @@ export function emailsInText(text) {
   return parseEmails(found.join('\n')).emails
 }
 
-// Renewing sends each invitation again with its own role. The Cloud then
-// replaces it with a new code that lasts 7 days.
+// Inviting the same people again, each with their own role, emails them again
+// and gives them 7 more days. It takes one request for many people, and every
+// Cloud and daemon knows it.
 export function renewParts(invites, size = 200) {
   const byRole = new Map()
   for (const row of invites) {
@@ -246,33 +272,34 @@ export function renewParts(invites, size = 200) {
   return parts
 }
 
-// What a new team still needs: people, and word on how it signs in to Apps.
-export function setupSteps(detail) {
-  const count = detail?.member_count ?? detail?.members?.length ?? 0
-  return [
-    { key: 'invite', done: count > 1 || (detail?.invites?.length ?? 0) > 0 },
-    { key: 'apps', done: (detail?.apps?.length ?? 0) > 0 },
-  ]
-}
+const people = (count) => `${count} ${count === 1 ? 'person' : 'people'}`
 
-// What a bulk invite did, in words, and the codes for people to be sent
-// by hand. A single-address answer from an older Cloud has the same shape.
-export function inviteOutcome(answer) {
+// What inviting did, in words, and what is left to hand over: links for the
+// people who were not emailed, or codes from a Cloud that sends no email.
+export function inviteOutcome(answer, { verb = 'Invited' } = {}) {
   const invites = Array.isArray(answer?.invites) ? answer.invites : answer?.code ? [answer] : []
   const skipped = Array.isArray(answer?.skipped) ? answer.skipped : []
   const members = skipped.filter((row) => row.reason === 'already_member').length
   const invalid = skipped.filter((row) => row.reason === 'invalid_email').length
   const blocked = skipped.length - members - invalid
+  const byCode = invites.filter((row) => row.code && !row.url)
+  const byLink = invites.filter((row) => row.url && row.mail in NOT_MAILED)
   const parts = []
-  if (invites.length) parts.push(`Invited ${invites.length} ${invites.length === 1 ? 'person' : 'people'}.`)
+  if (invites.length) parts.push(`${verb} ${invites.length === 1 ? invites[0].email : people(invites.length)}.`)
   if (members) parts.push(`${members} already on the team.`)
   if (invalid) parts.push(`${invalid} ${invalid === 1 ? 'address was' : 'addresses were'} not valid.`)
   if (blocked) parts.push(`${blocked} had an invite you cannot change.`)
-  return {
-    sent: invites.length,
-    text: parts.join(' ') || 'Nobody new to invite.',
-    codes: invites.filter((row) => row.code).map((row) => `${row.email}\t${row.code}`).join('\n'),
+  if (byLink.length) {
+    const why = NOT_MAILED[byLink[0].mail].split(', ')[1]
+    parts.push(`${byLink.length === invites.length ? 'Not' : `${byLink.length} not`} emailed${why ? `, ${why}` : ''}. Send the ${byLink.length === 1 ? 'link' : 'links'} yourself.`)
   }
+  if (byCode.length) parts.push(`Send ${byCode.length === 1 ? 'them the code. They join' : 'each person their code. They join'} in Teams, with Join with a code.`)
+  if (answer?.stopped) parts.push(`The rest were not invited: ${answer.stopped}`)
+  const lines = (rows, key) => rows.length === 1 && invites.length === 1 ? rows[0][key] : rows.map((row) => `${row.email}\t${row[key]}`).join('\n')
+  const copy = byCode.length ? { label: byCode.length === 1 ? 'Copy code' : 'Copy codes', text: lines(byCode, 'code') }
+    : byLink.length ? { label: byLink.length === 1 ? 'Copy link' : 'Copy links', text: lines(byLink, 'url') }
+      : null
+  return { sent: invites.length, text: parts.join(' ') || 'Nobody new to invite.', copy }
 }
 
 export function batchOutcome(answer, verb) {
@@ -360,33 +387,7 @@ export function offerCount(state) {
   return (state?.invites?.length ?? 0) + (state?.joinable?.length ?? 0)
 }
 
-// Two letters stand in for a person or a team: the first two words of a
-// name, or the first two letters of an email's local part.
-export function initials(text) {
-  const base = String(text ?? '').split('@')[0].trim()
-  const words = base.split(/[\s._+-]+/).filter(Boolean)
-  if (!words.length) return '?'
-  if (words.length > 1) return ([...words[0]][0] + [...words[1]][0]).toUpperCase()
-  return [...words[0]].slice(0, 2).join('').toUpperCase()
-}
-
-// A team keeps the same colour on every device, because it comes from the id.
-const HUES = [214, 158, 38, 274, 332, 192]
-export function teamHue(key) {
-  let hash = 0
-  for (const char of String(key ?? '')) hash = (hash * 31 + char.codePointAt(0)) >>> 0
-  return HUES[hash % HUES.length]
-}
-
 export function roleLabel(role) {
   const text = String(role ?? '')
   return text ? text[0].toUpperCase() + text.slice(1) : ''
-}
-
-export function standing(role) {
-  if (role === 'owner') return 'You own this team'
-  if (role === 'admin') return 'You’re an admin'
-  if (role === 'viewer') return 'You can view this team'
-  if (role === 'member') return 'You’re a member'
-  return ''
 }
