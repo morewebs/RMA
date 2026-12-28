@@ -263,6 +263,9 @@ fn after_sign_in(app: &Arc<App>, signed_in: &SignedIn) -> bool {
         let _ = store.set_this_device(Some(signed_in.device_id));
     }
     app.start_cloud();
+    // Consoles ask again now. A computer that was online stays online, so
+    // nothing else would tell them that the sign-in is back.
+    app.supervisor.bump_workspace_rev();
     true
 }
 
@@ -368,10 +371,11 @@ pub async fn teams(
     let token = match app.cloud.account_token().await {
         Ok(token) => token,
         Err(CloudError::SignedOut | CloudError::OAuth(OAuthError::Refused(_))) => {
-            return json_error(
+            return (
                 StatusCode::UNAUTHORIZED,
-                "Sign in to OpenRemote Cloud to use Teams.",
-            );
+                Json(json!({"error": "Sign in to RMA Cloud to use Teams.", "code": "signed_out"})),
+            )
+                .into_response();
         }
         Err(err) => return cloud_error(err),
     };

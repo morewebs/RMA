@@ -36,6 +36,9 @@ is a phone that has not signed in yet.
 Add `app_waiting: true` to the reset below for an app that waits to be allowed to
 use RMA (Settings > Connected apps).
 
+Add `machine_mcp: 'expired'` to a `cloud` reset for a computer that is still
+connected but whose account sign-in ended (Teams, Settings > Account).
+
 In `cloud`, `POST {"names": ["Firefox on Windows"]}` to `/__mock/__preview/join`
 adds devices to the account while you watch.
 

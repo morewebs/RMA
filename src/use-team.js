@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { seg } from './shape.js'
-import { changeProblem, directoryAnswer, offerCount, teamChoice, teamsProblem } from './cloud-teams.js'
+import { changeProblem, directoryAnswer, offerCount, signInRefused, teamChoice, teamsProblem } from './cloud-teams.js'
 
 const activeKey = (accountId) => `openremote.teams.active.${accountId}`
 
@@ -15,7 +15,8 @@ function rememberedTeam(accountId) {
 // The directory: your teams, invitations waiting for you, and teams you may
 // join. Every answer is tied to the sign-in that asked for it, so an old
 // request cannot bring back a list after sign-out or an account change.
-export function useTeams(request, accountId) {
+// `signIns` is the daemon's count of finished sign-ins: a new one asks again.
+export function useTeams(request, accountId, signIns = null) {
   const [state, setState] = useState(null)
   const [revision, setRevision] = useState(0)
   const [active, setActive] = useState(() => accountId ? { accountId, id: rememberedTeam(accountId) } : null)
@@ -35,7 +36,7 @@ export function useTeams(request, accountId) {
         const answer = directoryAnswer(await request('GET', '', null, controller.signal))
         if (active && !controller.signal.aborted) setState({ accountId, ...answer })
       } catch (error) {
-        if (active && !controller.signal.aborted) setState({ accountId, error: teamsProblem(error, true) })
+        if (active && !controller.signal.aborted) setState({ accountId, signIns, error: teamsProblem(error, true), signInEnded: signInRefused(error) })
       }
     }
     // Coming back to the window is when a new invitation is most likely to
@@ -50,8 +51,10 @@ export function useTeams(request, accountId) {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [request, accountId, revision])
-  const current = accountId && state?.accountId === accountId ? state : null
+  }, [request, accountId, revision, signIns])
+  // A refusal from before the latest sign-in is out of date.
+  const outdated = state?.signInEnded && state.signIns !== signIns
+  const current = accountId && state?.accountId === accountId && !outdated ? state : null
   const teams = current?.teams ?? []
   // With no account, nothing was remembered: an unloaded account (undefined)
   // must not match a missing choice (null).

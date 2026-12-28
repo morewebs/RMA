@@ -59,6 +59,10 @@ export function needsUpdate(error) {
   return null
 }
 
+// The account sign-in ended. The device keeps its own credential, so it can
+// still be online; only signing in again brings Teams back.
+export const signInRefused = (error) => error?.status === 401
+
 export function teamsProblem(error, listing = false) {
   if (error?.status === 404 && listing) return 'Teams is not available on this Cloud server yet.'
   return error?.message || 'Could not reach RMA Teams. Try again.'

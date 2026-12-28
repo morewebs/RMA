@@ -19,13 +19,13 @@ before(async () => {
 })
 after(() => vite?.close())
 
-function signedOut(cloud) {
+function signedOut(cloud, props = { signedIn: false }) {
   const value = {
     cloud, connection: { state: 'connected' },
     signInCloud: async () => ({ opened: true }), cancelCloudSignIn: async () => {},
   }
   return renderToStaticMarkup(createElement(ConsoleContext.Provider, { value },
-    createElement(TeamsView, { directory, signedIn: false })))
+    createElement(TeamsView, { directory, ...props })))
 }
 
 test('signed out, Teams starts the Cloud sign-in itself instead of sending the person to Account', () => {
@@ -40,6 +40,17 @@ test('while the browser sign-in is open, Teams offers to open the page, copy its
   assert.match(html, />Copy link</)
   assert.match(html, />Cancel</)
   assert.doesNotMatch(html, /<button[^>]*>Sign in<\/button>/)
+})
+
+test('a connected computer whose account sign-in ended gets a sign-in button, not Retry', () => {
+  const ended = { ...directory, state: { error: 'Sign in to RMA Cloud to use Teams.', signInEnded: true } }
+  const show = (cloud) => signedOut({ state: 'online', ...cloud }, { directory: ended, signedIn: true, signInEnded: true })
+  const html = show({ sign_in_pending: false })
+  assert.match(html, /<button[^>]*>Sign in again<\/button>/)
+  assert.doesNotMatch(html, />Retry<|New team|Join with code/)
+  const waiting = show({ sign_in_pending: true })
+  assert.match(waiting, />Open browser</)
+  assert.match(waiting, />Cancel</)
 })
 
 const offers = (props) => renderToStaticMarkup(createElement(Offers, {

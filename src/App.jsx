@@ -253,7 +253,7 @@ function Shell() {
   }, [cloud?.state, teamsAccount])
   const teamsRequest = useCallback((method, path, body, signal) =>
     api.call(method, '/cloud/teams' + path, body, { signal }), [api])
-  const directory = useTeams(api?.ready ? teamsRequest : null, teamsAccount)
+  const directory = useTeams(api?.ready ? teamsRequest : null, teamsAccount, cloud?.sign_in_revision)
   // Teams shows this machine's App manager under the team's own guidance,
   // so every sign-in is one press from the team that asks for it.
   const renderTeamApps = useCallback(({ appId, nonce }) => (
@@ -1604,7 +1604,7 @@ function Shell() {
     ) : isFeatureView(view) ? (
       featureContent(view)
     ) : view === 'teams' ? (
-      <TeamsView key={teamsAccount} directory={directory} email={cloud?.account?.email} signedIn={Boolean(teamsAccount)}
+      <TeamsView key={teamsAccount} directory={directory} email={cloud?.account?.email} signedIn={Boolean(teamsAccount)} signInEnded={directory.state?.signInEnded}
         harnesses={capabilities?.harnesses ?? null} renderApps={renderTeamApps} />
     ) : view === 'mobile' ? (
       <MobileView />

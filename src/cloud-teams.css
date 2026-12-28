@@ -227,39 +227,17 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 .teams-offers-more { margin: 0 0 8px -8px; min-height: 32px; padding: 0 8px; }
 
 /* Empty, signed out, and unreachable */
-.teams-blank {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 44px 28px 36px;
-  border: 1px solid var(--tm-line);
-  border-radius: var(--tm-radius);
-  background: var(--tm-surface);
-  text-align: center;
-}
-.teams-blank-icon {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border: 1px solid var(--tm-line-strong);
-  border-radius: 50%;
-  background: var(--tm-control);
-}
-.teams-blank h2 { margin-top: 16px; font: 600 15px/1.4 var(--font-sans); }
-.teams-blank > p { max-width: 46ch; margin-top: 6px; color: var(--tm-muted); font-size: 13px; line-height: 1.6; }
-.teams-blank-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 20px; }
-.teams-blank-alert { max-width: 46ch; margin-top: 8px; font-size: 13px; line-height: 1.5; }
+.teams-blank { display: flex; flex-direction: column; align-items: flex-start; }
+.teams-blank h2 { font: 600 15px/1.4 var(--font-sans); }
+.teams-blank > p { max-width: 60ch; margin-top: 6px; color: var(--tm-muted); font-size: 13px; line-height: 1.6; }
+.teams-blank-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.teams-blank-alert { max-width: 60ch; margin-top: 8px; font-size: 13px; line-height: 1.5; }
 .teams-blank-link { width: min(100%, 52ch); margin-top: 16px; text-align: start; }
 .teams-problem {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 12px 14px 12px 16px;
-  border: 1px solid rgb(255 195 36 / 28%);
-  border-radius: var(--tm-radius);
-  background: rgb(255 195 36 / 8%);
   color: var(--tm-warn, var(--attention));
   font-size: 13px;
   line-height: 1.55;
@@ -931,7 +909,6 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
   .teams-start-row { flex-wrap: wrap; }
   .teams-start-row .teams-field { flex-basis: 100%; }
   .teams-start-row .teams-btn.is-primary { flex: 1; }
-  .teams-blank { padding: 32px 16px 24px; }
   .teams-mark { width: 40px; height: 40px; font-size: 14px; }
   /* Search takes its own line in the pinned bar; the filters sit under it. */
   .teams-filterbar { flex-wrap: wrap; gap: 4px; padding: 8px 0 4px; }

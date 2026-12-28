@@ -5,7 +5,7 @@ import TeamPeople from './TeamPeople.jsx'
 import TeamApps from './TeamApps.jsx'
 import TeamSettings from './TeamSettings.jsx'
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
-import { CaretDown, Check, DownloadSimple, Plus, SignIn, Ticket, UserPlus, UsersThree, X } from '@phosphor-icons/react'
+import { CaretDown, Check, DownloadSimple, Plus, Ticket, UserPlus, X } from '@phosphor-icons/react'
 import {
   DEFAULT_SORT, csvFileName, initials, rosterCsv, rosterRows, setupSteps, sortRoster, standing, teamHue, teamsProblem,
 } from './cloud-teams.js'
@@ -366,19 +366,20 @@ function Team({ team, teams, onSelect, request, self, reload, harnesses, renderA
  */
 // Teams works through the Cloud account, so its signed-out page starts that
 // sign-in on the spot, the way Account's row does, rather than sending the
-// person to Account to press the same button there.
-function TeamsSignIn({ headingId }) {
+// person to Account to press the same button there. `ended` is a computer that
+// is still connected, whose account sign-in the server no longer accepts.
+function TeamsSignIn({ headingId, ended = false }) {
   const signIn = useCloudSignIn()
   const body = signIn.guidance ? signIn.guidance
     : signIn.signingIn ? (isMobile
       ? "The sign-in page is open. Authorize RMA and you'll come straight back here."
       : "moreweb's sign-in page is open in your browser. Come back once it says you're signed in.")
+    : ended ? `This ${isMobile ? 'phone' : 'computer'} is still connected and your chats still sync, but your account sign-in ended.`
     : 'Use your own RMA account to start a team or accept an invite.'
   const alert = signIn.alertFor(body)
   return (
     <section className="teams-blank" aria-labelledby={headingId}>
-      <span className="teams-blank-icon"><SignIn size={22} aria-hidden="true" /></span>
-      <h2 id={headingId}>Sign in to use Teams</h2>
+      <h2 id={headingId}>{ended ? 'Sign in again to use Teams' : 'Sign in to use Teams'}</h2>
       <p>{body}</p>
       {alert && <p className="teams-blank-alert is-problem" role="alert">{alert}</p>}
       {signIn.link && <div className="teams-blank-link"><CloudSignInLink link={signIn.link} inRow /></div>}
@@ -392,7 +393,7 @@ function TeamsSignIn({ headingId }) {
         ) : (
           <button type="button" className="teams-btn is-primary" onClick={signIn.start} disabled={signIn.busy || !signIn.ready}
             title={signIn.ready ? undefined : 'The console is not connected to its daemon yet, so sign-in cannot start'}>
-            {signIn.again ? 'Sign in again' : 'Sign in'}
+            {ended || signIn.again ? 'Sign in again' : 'Sign in'}
           </button>
         )}
       </div>
@@ -400,7 +401,7 @@ function TeamsSignIn({ headingId }) {
   )
 }
 
-export default function TeamsView({ directory, email, signedIn, headingId, harnesses = null, renderApps = null }) {
+export default function TeamsView({ directory, email, signedIn: inCloud, signInEnded = false, headingId, harnesses = null, renderApps = null }) {
   const id = useId()
   const [form, setForm] = useState(null)
   const [value, setValue] = useState('')
@@ -439,6 +440,7 @@ export default function TeamsView({ directory, email, signedIn, headingId, harne
       setPending(false)
     }
   }
+  const signedIn = inCloud && !signInEnded
   const ready = signedIn && state && !state.error
   const creating = form === 'create'
   const toggle = (next) => show(form === next ? null : next)
@@ -494,7 +496,7 @@ export default function TeamsView({ directory, email, signedIn, headingId, harne
         )}
 
         {!signedIn ? (
-          <TeamsSignIn headingId={id + '-blank'} />
+          <TeamsSignIn headingId={id + '-blank'} ended={signInEnded} />
         ) : !state ? (
           <LoadingIndicator skeleton label="Loading your teams" />
         ) : state.error ? (
@@ -505,7 +507,6 @@ export default function TeamsView({ directory, email, signedIn, headingId, harne
         ) : !selected ? (
           !waiting && (
             <section className="teams-blank" aria-labelledby={id + '-blank'}>
-              <span className="teams-blank-icon"><UsersThree size={22} aria-hidden="true" /></span>
               <h2 id={id + '-blank'}>You’re not on a team yet</h2>
               <p>Start one with New team and invite the people you work with. Invitations sent to your email show up here.</p>
             </section>

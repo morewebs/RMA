@@ -131,6 +131,10 @@ struct Inner {
     /// account.
     joining: Weak<()>,
     sign_in_revision: u64,
+    /// The refresh token the server last refused. While it is still the one
+    /// in `credentials`, the account sign-in has ended, though the device
+    /// credential may keep this computer online.
+    refused_refresh: Option<String>,
     phase: Phase,
     error: Option<String>,
 }
@@ -231,6 +235,7 @@ impl Cloud {
                 pending: pending.into_iter().collect(),
                 joining: Weak::new(),
                 sign_in_revision: 0,
+                refused_refresh: None,
                 phase,
                 error: error.map(str::to_string),
             }),
@@ -270,8 +275,11 @@ impl Cloud {
                 .pending
                 .iter()
                 .any(|p| p.started.elapsed() < SIGN_IN_WINDOW);
+        let account_sign_in_ended = inner.refused_refresh.is_some()
+            && inner.refused_refresh == inner.credentials.refresh_token;
         json!({
             "state": inner.phase,
+            "account_sign_in_ended": account_sign_in_ended,
             "sign_in_pending": sign_in_pending,
             "sign_in_revision": inner.sign_in_revision,
             "error": inner.error,
@@ -811,8 +819,12 @@ impl Cloud {
             &self.config.client_id,
             &refresh,
         )
-        .await?;
+        .await;
         let mut inner = self.inner();
+        if matches!(tokens, Err(oauth::OAuthError::Refused(_))) {
+            inner.refused_refresh = Some(refresh.clone());
+        }
+        let tokens = tokens?;
         // A signout or leave finished while the refresh was in flight and
         // cleared or replaced these credentials. Writing the minted tokens
         // now would put a live, brand-new refresh token into the signed-out

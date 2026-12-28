@@ -8,7 +8,7 @@ import { UserCircle } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import CloudSignInLink from './CloudSignInLink.jsx'
 import { useCloudSignIn } from './use-cloud-sign-in.js'
-import { cloudAnswered, signedIn, daemonReason, signOutNote } from './cloud.js'
+import { accountSignInEnded, cloudAnswered, signedIn, daemonReason, signOutNote } from './cloud.js'
 import { isIOS } from './platform.js'
 import './panels.css'
 import { errorCopy } from './error-copy.js'
@@ -24,14 +24,21 @@ const signedName = (email) =>
 
 // What the row says for each state. CloudMode says the same things on
 // its door; this is the quiet, in-list version.
-function words(cloud, one) {
+function words(cloud, one, signingIn) {
   const email = cloud?.account?.email
   // Not asked yet: the console starts before the daemon has said anything,
   // and a signed-in person must not read "Not signed in" for that gap.
   if (!cloudAnswered(cloud)) {
     return { name: 'Checking the Cloud sign-in', detail: `Checking the account on this ${one}.` }
   }
-  switch (cloud?.state) {
+  // Still connected, but the server no longer accepts the account sign-in.
+  if (accountSignInEnded(cloud) && !signingIn) {
+    return {
+      name: 'Your account sign-in ended',
+      detail: `This ${one} is still connected and your chats still sync. Sign in again to use Teams and change your devices.`,
+    }
+  }
+  switch (signingIn ? 'signing_in' : cloud?.state) {
     case 'signing_in':
       return {
         name: 'Signing in',
@@ -77,12 +84,14 @@ export default function CloudStateRow({ one = 'computer', identity = false }) {
   const signIn = useCloudSignIn()
   const { cloud, busy } = signIn
   // One started while still connected leaves this row its account and Sign out.
-  const signingIn = cloud?.state === 'signing_in'
+  // One that ended is signed in to again from here, so its steps show here.
+  const ended = accountSignInEnded(cloud)
+  const signingIn = cloud?.state === 'signing_in' || (ended && signIn.signingIn)
   const [signingOut, setSigningOut] = useState(false)
   const [error, setError] = useState(null)
   const [confirmSignOut, setConfirmSignOut] = useState(false)
   const inCloud = signedIn(cloud)
-  const answers = words(cloud, one)
+  const answers = words(cloud, one, signingIn)
   // While the confirm is up or the sign-out is running, the row says what the
   // button is about to do and then what it is doing, instead of continuing to
   // describe a Cloud state that is being left.
@@ -151,14 +160,22 @@ export default function CloudStateRow({ one = 'computer', identity = false }) {
               </button>
             </div>
           ) : (
-            <button
-              type="button"
-              className="pn-btn"
-              onClick={() => setConfirmSignOut(true)}
-              disabled={signingOut}
-            >
-              Sign out
-            </button>
+            <div className="pn-actions">
+              {ended && (
+                <button type="button" className="pn-btn" onClick={() => { setError(null); signIn.start() }}
+                  data-cloud-sign-in disabled={busy || signingOut || !signIn.ready}>
+                  Sign in again
+                </button>
+              )}
+              <button
+                type="button"
+                className="pn-btn"
+                onClick={() => setConfirmSignOut(true)}
+                disabled={signingOut}
+              >
+                Sign out
+              </button>
+            </div>
           )
         ) : !cloudAnswered(cloud) ? null : (
           <button

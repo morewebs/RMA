@@ -62,8 +62,8 @@ export const MACHINE_MCP_STATES = ['off', 'e2ee', 'on', 'empty', 'offline', 'age
 // How long somebody takes to sign in again in the preview.
 const SIGN_IN = 4000
 
-const account = (signIns, pending) => ({
-  state: 'online', error: null, sign_in_revision: signIns, sign_in_pending: pending,
+const account = (signIns, pending, ended) => ({
+  state: 'online', error: null, account_sign_in_ended: ended, sign_in_revision: signIns, sign_in_pending: pending,
   device: { id: 'preview-desktop', name: 'Preview desktop', kind: 'machine' },
   account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' },
 })
@@ -165,9 +165,10 @@ export function createMachineMcpMock() {
       }
       if (at === 'POST /cloud/signin/cancel') {
         signingInSince = null
-        return { status: 200, body: account(signIns, false) }
+        return { status: 200, body: account(signIns, false, mode === 'expired') }
       }
-      if (at === 'GET /cloud') return { status: 200, body: account(signIns, signingInSince != null) }
+      if (at === 'GET /cloud') return { status: 200, body: account(signIns, signingInSince != null, mode === 'expired') }
+      if (mode === 'expired' && path.startsWith('/cloud/teams')) return refuse(401, 'signed_out', 'Sign in to RMA Cloud to use Teams.')
     }
     if (at === 'GET /machine-mcp') {
       return { status: 200, body: view(Math.min(200, Math.max(1, Number(query.get('activity_limit')) || 50))) }

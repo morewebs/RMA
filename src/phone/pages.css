@@ -350,8 +350,7 @@
 .is-mobile > .app-sheet .teams-guide-foot { padding-top: 0; border: 0; }
 .is-mobile > .app-sheet .teams-row { border: 0; }
 .is-mobile > .app-sheet .teams-setting { border: 0; }
-.is-mobile > .app-sheet .teams-blank { align-items: flex-start; padding: 8px 0; text-align: start; }
-.is-mobile > .app-sheet .teams-blank-icon { display: none; }
+.is-mobile > .app-sheet .teams-blank { padding: 8px 0; }
 .is-mobile > .app-sheet .teams-blank p { font-size: 15px; line-height: 21px; }
 
 /* ---- Skills and Plugins ---- */

@@ -12,6 +12,14 @@ export function signedIn(cloud) {
 }
 
 /**
+ * Whether the account sign-in ended while this device stays in Cloud on its
+ * own credential. Teams and changes to the account need the sign-in back.
+ */
+export function accountSignInEnded(cloud) {
+  return signedIn(cloud) && cloud.account_sign_in_ended === true
+}
+
+/**
  * Whether a sign-in is under way. One started while still connected leaves
  * `state` alone, and the daemon says so in `sign_in_pending`. An older one
  * does not: there it is known by `since`, the daemon's count of finished

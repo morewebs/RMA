@@ -503,6 +503,8 @@ test('Machine MCP answers every route its page uses, through the page’s own cl
   await assert.rejects(client.newLink(), error => error.code === 'signed_out')
   assert.ok((await read()).link, 'without a sign-in the old link stays')
   assert.equal((await api.cloud()).sign_in_pending, false)
+  assert.equal((await api.cloud()).account_sign_in_ended, true)
+  await assert.rejects(api.call('GET', '/cloud/teams'), error => error.status === 401 && error.code === 'signed_out')
   assert.equal((await api.cloudSignIn({ open: true })).sign_in_revision, 0)
   assert.equal((await api.cloud()).sign_in_pending, true)
   assert.equal((await api.cloudSignInCancel()).sign_in_pending, false)

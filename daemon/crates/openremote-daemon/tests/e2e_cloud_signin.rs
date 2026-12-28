@@ -317,6 +317,42 @@ async fn a_desktop_mints_an_install_command_for_a_machine() {
     );
 }
 
+/// The device credential outlives the account's sign-in: this computer stays
+/// online, Teams is refused, and the console is told so until a new sign-in.
+#[tokio::test]
+async fn an_ended_account_sign_in_is_told_while_the_computer_stays_online() {
+    let cloud = FakeCloud::start().await;
+    cloud.set_short_tokens(true);
+    let daemon = start_cloud_daemon(&[], Some(config(&cloud, "desk-ended"))).await;
+    assert_eq!(browser_sign_in(&daemon).await.0, 200);
+    let view = || async { call(&daemon, "GET", "/cloud", None).await.body };
+    common::cloud::until("the relay is online", || async {
+        (view().await["state"] == "online").then_some(())
+    })
+    .await;
+    assert_eq!(view().await["account_sign_in_ended"], false);
+
+    cloud.set_auth_down(true);
+    assert_eq!(call(&daemon, "GET", "/cloud/teams", None).await.status, 502);
+    assert_eq!(
+        view().await["account_sign_in_ended"],
+        false,
+        "a server that is down says nothing about the sign-in"
+    );
+    cloud.set_auth_down(false);
+
+    cloud.end_sign_ins();
+    let refused = call(&daemon, "GET", "/cloud/teams", None).await;
+    assert_eq!(refused.status, 401, "{}", refused.raw);
+    assert_eq!(refused.body["code"], "signed_out");
+    let ended = view().await;
+    assert_eq!(ended["state"], "online");
+    assert_eq!(ended["account_sign_in_ended"], true);
+
+    assert_eq!(browser_sign_in(&daemon).await.0, 200);
+    assert_eq!(view().await["account_sign_in_ended"], false);
+}
+
 #[tokio::test]
 async fn the_console_can_detect_reauthentication_while_already_online() {
     let cloud = FakeCloud::start().await;

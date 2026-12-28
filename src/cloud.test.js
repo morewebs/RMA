@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { chatAccess, cloudAnswered, kindLabel, machinePickerItems, sessionsForMode, signedIn, signingInFrom } from './cloud.js'
+import { accountSignInEnded, chatAccess, cloudAnswered, kindLabel, machinePickerItems, sessionsForMode, signedIn, signingInFrom } from './cloud.js'
 
 const me = 'dev-me'
 const devices = [
@@ -202,6 +202,14 @@ test('signing in again while connected is under way until it is counted or fails
   assert.equal(signingInFrom({ ...online, error: 'The sign-in was refused' }, 2), false)
   assert.equal(signingInFrom({ ...online, state: 'signed_out' }, 2), false)
   assert.equal(signingInFrom(null, 2), false)
+})
+
+test('an account sign-in can end while the device stays connected', () => {
+  assert.equal(accountSignInEnded({ state: 'online', account_sign_in_ended: true }), true)
+  assert.equal(accountSignInEnded({ state: 'online', account_sign_in_ended: false }), false)
+  assert.equal(accountSignInEnded({ state: 'online' }), false, 'an older daemon does not say')
+  assert.equal(accountSignInEnded({ state: 'signed_out', account_sign_in_ended: true }), false)
+  assert.equal(accountSignInEnded(null), false)
 })
 
 test('a daemon that says whether a sign-in is pending is believed over the count', () => {
