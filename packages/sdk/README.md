@@ -6,7 +6,7 @@ Licensed under `Apache-2.0`.
 
 ## Quickstart
 
-Auto-discover the running local daemon (reads `RMA_API_URL` / `OPENREMOTE_API_URL`, `RMA_TOKEN` / `OPENREMOTE_TOKEN`, or `~/.openremote/{mcp-port,token}`):
+Auto-discover the running local daemon (reads `RMA_API_URL` / `OPENREMOTE_API_URL`, `RMA_TOKEN` / `OPENREMOTE_TOKEN`, or the files `mcp-port` and `token` in `RMA_DATA_DIR` / `OPENREMOTE_DATA_DIR`, by default `~/.openremote`):
 
 ```js
 import { RmaClient } from '@morewebs/rma-sdk';
@@ -17,9 +17,12 @@ const chat = await client.chats.create({ app: 'claude', workspace: process.cwd()
 await client.chats.send(chat.id, 'Summarize recent changes');
 
 for await (const event of client.chats.stream(chat.id, { after: 0 })) {
-  console.log(event.id, event.data);
+  if (event.data.type === 'message.delta') process.stdout.write(event.data.text);
+  if (event.data.type === 'turn.completed') break;
 }
 ```
+
+The stream stays open after a turn, so leave the loop on `turn.completed`.
 
 Or connect explicitly (works in both Node and browser/edge runtimes):
 
@@ -45,7 +48,7 @@ const client = new RmaClient({
 - `client.harnesses` - `models`, `refreshCatalog`
 - `client.plugins` - `list`, `stage`, `installStaged`, `cancelStaged`, `setEnabled`, `remove`, `getSettings`, `saveSettings`, `request`, `readFile`
 - `client.marketplaces` - `list`, `add`, `catalog`, `refresh`, `setEnabled`, `remove`
-- `client.mcpServers` - `list`, `add`, `remove`, `setEnabled`, `setKey`
+- `client.mcpServers` - `list`, `add`, `remove`, `setEnabled`, `acknowledgeKey`
 - `client.automations` - `list`, `create`, `remove`, `setEnabled`, `run`, `triggerWebhook`
 - `client.projects` - `list`, `create`, `remove`
 - `client.skills` - `list`, `toggle`
@@ -54,6 +57,8 @@ const client = new RmaClient({
 - `client.bots` - `list` (`{ bots }`), `templates` (`{ templates }`), `get`, `create`, `update`, `remove`, `getSoul`, `setSoul`, `getMemory`, `setMemory`, `memoryHistory`, `undoMemory`, `getAcl`, `setAcl`, `checkAcl`, `getConnectors`, `setConnectors`, `checkGuard`, `activity`, `import`
 - `client.pairing` - `phones`, `mintCode`, `mintWorkspaceCode`, `cancel`, `revoke`
 - `client.receipts` - `get`
+
+Every call that changes something carries a request id, so that a repeated call runs once. The client makes one up. To choose it yourself, pass `{ requestId }` as the last argument.
 - `parseSseStream(stream, { signal })` - standalone async-generator SSE parser
 
 ## Testing

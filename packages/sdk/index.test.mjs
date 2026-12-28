@@ -72,6 +72,11 @@ test('discoverDaemon reads mcp-port and token from dataDir and respects env over
     assert.equal(fromEnv.baseUrl, 'http://127.0.0.1:9999');
     assert.equal(fromEnv.token, 'env-tok');
 
+    const fromRmaDataDir = await discoverDaemon({
+      env: { RMA_DATA_DIR: dir, OPENREMOTE_DATA_DIR: '/elsewhere' },
+    });
+    assert.equal(fromRmaDataDir.token, 'disk-secret-token');
+
     const connected = await RmaClient.connect({
       dataDir: dir,
       env: {},
@@ -228,6 +233,66 @@ test('chat, harness, plugin, marketplace, mcp, automation, project, skill, bot, 
 
   await client.request('GET', 'notices');
   assert.equal(calls.at(-1).url, 'http://127.0.0.1:5000/notices');
+});
+
+test('every call that changes something carries the request id the daemon requires', async () => {
+  const calls = [];
+  const client = new RmaClient({
+    baseUrl: 'http://127.0.0.1:5000',
+    fetch: async (url, init) => {
+      calls.push({ url: new URL(url), method: init.method, body: init.body ? JSON.parse(init.body) : null });
+      return jsonResponse({ ok: true });
+    },
+  });
+  const folder = { kind: 'folder', path: '/plugins/standup' };
+  const opts = { requestId: 'mine' };
+  // [the call without an id of its own, the same call with one]
+  const pairs = [
+    [() => client.harnesses.refreshCatalog('freebuff'), () => client.harnesses.refreshCatalog('freebuff', opts)],
+    [() => client.plugins.stage(folder), () => client.plugins.stage(folder, opts)],
+    [() => client.plugins.installStaged('st1'), () => client.plugins.installStaged('st1', opts)],
+    [() => client.plugins.cancelStaged('st1'), () => client.plugins.cancelStaged('st1', opts)],
+    [() => client.marketplaces.add({ source: 'acme/plugins' }), () => client.marketplaces.add({ source: 'acme/plugins' }, opts)],
+    [() => client.marketplaces.refresh('acme'), () => client.marketplaces.refresh('acme', opts)],
+    [() => client.marketplaces.setEnabled('acme', true), () => client.marketplaces.setEnabled('acme', true, opts)],
+    [() => client.marketplaces.remove('acme'), () => client.marketplaces.remove('acme', opts)],
+    [() => client.mcpServers.add({ name: 'docs' }), () => client.mcpServers.add({ name: 'docs' }, opts)],
+    [() => client.mcpServers.remove('docs'), () => client.mcpServers.remove('docs', opts)],
+    [() => client.mcpServers.setEnabled('docs', false), () => client.mcpServers.setEnabled('docs', false, opts)],
+    [() => client.mcpServers.acknowledgeKey('docs'), () => client.mcpServers.acknowledgeKey('docs', opts)],
+    [() => client.mcpServers.setKey('docs', 'KEY', 'v'), () => client.mcpServers.setKey('docs', 'KEY', 'v', opts)],
+    [() => client.automations.create({ name: 'Nightly' }), () => client.automations.create({ name: 'Nightly' }, opts)],
+    [() => client.automations.remove('a1'), () => client.automations.remove('a1', opts)],
+    [() => client.projects.create({ folders: ['/repo'] }), () => client.projects.create({ folders: ['/repo'] }, opts)],
+    [() => client.projects.remove('p1'), () => client.projects.remove('p1', opts)],
+    [() => client.modelEndpoints.create({ name: 'Local' }), () => client.modelEndpoints.create({ name: 'Local' }, opts)],
+    [() => client.modelEndpoints.setEnabled('e1', true), () => client.modelEndpoints.setEnabled('e1', true, opts)],
+    [() => client.modelEndpoints.setDefault({ harness: 'claude' }), () => client.modelEndpoints.setDefault({ harness: 'claude' }, opts)],
+    [() => client.machines.create({ name: 'box' }), () => client.machines.create({ name: 'box' }, opts)],
+    [() => client.machines.remove('m1'), () => client.machines.remove('m1', opts)],
+  ];
+  const idOf = ({ url, method, body }) => (method === 'DELETE' ? url.searchParams.get('request_id') : body.request_id);
+  for (const [plain, named] of pairs) {
+    await plain();
+    assert.ok(idOf(calls.at(-1)), `${calls.at(-1).method} ${calls.at(-1).url.pathname} has no request id`);
+    await named();
+    assert.equal(idOf(calls.at(-1)), 'mine', calls.at(-1).url.pathname);
+    assert.equal(calls.at(-1).body?.requestId, undefined);
+  }
+
+  // The daemon stores no key, so the secret never leaves the caller.
+  await client.mcpServers.setKey('docs', 'KEY', 'secret-value');
+  assert.equal(JSON.stringify(calls.at(-1).body).includes('secret-value'), false);
+
+  await client.plugins.stage(folder);
+  assert.deepEqual(calls.at(-1).body.source, folder);
+  // The whole body, the only form that worked before 0.2.1.
+  await client.plugins.stage({ request_id: 'old', source: folder });
+  assert.deepEqual(calls.at(-1).body, { request_id: 'old', source: folder });
+  await client.plugins.installStaged('st1', { scope: 'global' });
+  assert.equal(calls.at(-1).body.scope, 'global');
+  await client.skills.toggle('global:review', false, { project: '/repo' });
+  assert.deepEqual(calls.at(-1).body, { id: 'global:review', enabled: false, project: '/repo' });
 });
 
 test('non-2xx responses throw structured OpenRemoteError / RmaError', async () => {
