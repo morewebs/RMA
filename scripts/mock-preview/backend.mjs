@@ -1084,12 +1084,14 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
             if (seen.has(email)) continue
             seen.add(email)
             if (team.members.some((member) => member.email === email)) { skipped.push({ email, reason: 'already_member' }); continue }
+            // An address invited again keeps its invitation, as on the Cloud.
+            const id = [...team.invites, ...team.expired].find((invite) => invite.email === email)?.id ?? randomUUID()
             team.invites = team.invites.filter((invite) => invite.email !== email)
             team.expired = team.expired.filter((invite) => invite.email !== email)
-            const invite = { id: randomUUID(), email, role: body.role, expires_at: now + 7 * DAY, mail: 'queued', mailed_at: null, invited_by: previewSelf.email }
+            const invite = { id, email, role: body.role, expires_at: now + 7 * DAY, mail: 'queued', mailed_at: null, invited_by: previewSelf.email }
             setTimeout(() => Object.assign(invite, { mail: 'sent', mailed_at: Date.now() / 1000 }), 1500).unref()
             team.invites.push(invite)
-            const code = 'ori_' + randomUUID().replace(/-/g, '')
+            const code = 'ori_preview' + id.replace(/-/g, '')
             created.push({ ...invite, code, url: 'https://rma.sh/join#' + code })
           }
           if (!batch && !created.length) return refuse(409, skipped[0]?.reason ?? 'invalid_email', 'That person is already on the team.')
