@@ -13,6 +13,7 @@ pub mod linux_guard;
 pub mod paths;
 pub mod process;
 pub mod question;
+pub mod startup;
 #[cfg(windows)]
 mod store_package;
 pub mod tasks;
@@ -32,6 +33,11 @@ pub enum DriverError {
     Spawn(String),
     #[error("harness process io: {0}")]
     Io(#[from] std::io::Error),
+    /// The App ended, or never got ready, before a chat could use it. Whole
+    /// sentences, shown as they are: how it ended, then its own last words on
+    /// the lines after.
+    #[error("{0}")]
+    Start(String),
     #[error("harness protocol: {0}")]
     Protocol(String),
     #[error("harness rejected the call: {0}")]
@@ -138,7 +144,7 @@ pub async fn cli_version(
 ) -> Option<String> {
     const DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
     const CAP: usize = 120;
-    let mut command = tokio::process::Command::new(program);
+    let mut command = paths::app_command(program);
     command
         .args(leading)
         .arg("--version")

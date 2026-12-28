@@ -358,8 +358,16 @@ pub enum SupervisorError {
     Harness(String),
     #[error("store: {0}")]
     Store(#[from] openremote_core::store::StoreError),
-    #[error("driver: {0}")]
+    #[error("{}", driver_words(.0))]
     Driver(#[from] openremote_harness::DriverError),
+}
+
+/// An App that could not start says so in whole sentences already.
+fn driver_words(error: &openremote_harness::DriverError) -> String {
+    match error {
+        openremote_harness::DriverError::Start(why) => why.clone(),
+        other => format!("driver: {other}"),
+    }
 }
 
 pub enum DecisionReply {

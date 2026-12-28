@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use openremote_core::TurnOutcome;
+use openremote_harness::paths::app_command;
 use openremote_harness::{
     DriverError, DriverEvent, Image, Prompt, Resolution, SpawnOptions, kill_tree,
 };
@@ -197,7 +198,7 @@ fn prompt_command(
     opts: &SpawnOptions,
     conversation: Option<&str>,
 ) -> Result<Command, DriverError> {
-    let mut command = Command::new(program);
+    let mut command = app_command(program);
     command
         .args(opts.account.iter().flat_map(|account| &account.args))
         .args(build_args(opts, conversation)?)
@@ -463,7 +464,7 @@ pub async fn models(
         Resolution::Executable(path) => path.clone(),
         _ => return Err(DriverError::Spawn("agy CLI not found".to_string())),
     };
-    let mut command = Command::new(program);
+    let mut command = app_command(program);
     command
         .arg("models")
         .stdin(Stdio::null())
@@ -596,7 +597,7 @@ fn usage_command(
     program: &std::path::Path,
     account: Option<&openremote_harness::AccountLaunch>,
 ) -> Command {
-    let mut command = Command::new(program);
+    let mut command = app_command(program);
     if let Some(account) = account {
         command.args(&account.args);
     }

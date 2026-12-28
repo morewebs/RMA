@@ -6,10 +6,10 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use openremote_harness::paths::app_command;
 use openremote_harness::{AccountLaunch, LineReader, Resolution, kill_tree};
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 use crate::frames::{self, Frame};
 
@@ -28,9 +28,9 @@ pub async fn usage(
     cwd: &Path,
 ) -> Option<Value> {
     let mut command = match resolution {
-        Resolution::Executable(path) => Command::new(path),
+        Resolution::Executable(path) => app_command(path),
         Resolution::NodeScript { node, script } => {
-            let mut command = Command::new(node);
+            let mut command = app_command(node);
             command.arg(script);
             command
         }

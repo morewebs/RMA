@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
+use openremote_harness::paths::app_command;
 use openremote_harness::{AccountLaunch, Resolution, kill_tree};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::process::Command;
@@ -73,9 +74,9 @@ impl Program {
                 .map_err(|error| error.to_string())?,
             Self::Cli(resolution) | Self::Acp { resolution, .. } => {
                 let mut command = match resolution {
-                    Resolution::Executable(path) => Command::new(path),
+                    Resolution::Executable(path) => app_command(path),
                     Resolution::NodeScript { node, script } => {
-                        let mut command = Command::new(node);
+                        let mut command = app_command(node);
                         command.arg(script);
                         command
                     }
@@ -95,7 +96,7 @@ impl Program {
                 args: own,
                 dir,
             } => {
-                let mut command = Command::new(driver);
+                let mut command = app_command(driver);
                 command.args(own).args(&launch.args).args(args);
                 command.current_dir(dir);
                 launch.apply(&mut command);

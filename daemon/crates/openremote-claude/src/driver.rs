@@ -13,6 +13,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use openremote_core::{DecisionKind, DecisionOption, TurnOutcome};
+use openremote_harness::paths::app_command;
 use openremote_harness::{
     DriverError, DriverEvent, Prompt, Resolution, SessionSettings, SpawnOptions, kill_tree,
 };
@@ -79,7 +80,7 @@ impl Driver {
         }
         argv.extend(build_argv(&opts)?);
 
-        let mut command = Command::new(&program);
+        let mut command = app_command(&program);
         set_environment(&mut command, &opts)?;
         command
             .args(&argv)
@@ -794,7 +795,7 @@ async fn handshake(
             return Err(DriverError::Spawn("claude CLI not found".to_string()));
         }
     };
-    let mut command = Command::new(&program);
+    let mut command = app_command(&program);
     command
         .args(&argv)
         .args([

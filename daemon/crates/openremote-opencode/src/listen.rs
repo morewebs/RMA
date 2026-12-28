@@ -5,6 +5,19 @@
 //! The v1 prefix is tried first: a line that names the product is a v1
 //! server's.
 
+use std::time::Duration;
+
+use openremote_harness::startup::until_ready;
+use openremote_harness::{DriverError, LineReader};
+use tokio::io::BufReader;
+use tokio::process::{Child, ChildStderr, ChildStdout};
+
+/// How long OpenCode may print nothing before it listens.
+pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// The same for a server that only answers a question: shorter than the time
+/// its caller waits, so that the reason is still told.
+pub(crate) const ASK_TIMEOUT: Duration = Duration::from_secs(25);
+
 /// Which serve generation produced the listening line. The HTTP bodies
 /// diverged with it (v2 prompts are `{text}`, not `{prompt:{text}}`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +39,24 @@ impl Wire {
     pub(crate) fn path(self, suffix: &str) -> String {
         format!("{}{}", self.prefix(), suffix)
     }
+}
+
+/// Where the server listens, once it says so, and the rest of its stdout.
+pub(crate) async fn listening(
+    child: &mut Child,
+    stdout: ChildStdout,
+    stderr: &mut ChildStderr,
+    silence: Duration,
+) -> Result<((Wire, u16), LineReader<BufReader<ChildStdout>>), DriverError> {
+    until_ready(
+        "OpenCode",
+        child,
+        stdout,
+        stderr,
+        silence,
+        parse_listen_line,
+    )
+    .await
 }
 
 pub(crate) fn parse_listen_line(line: &str) -> Option<(Wire, u16)> {

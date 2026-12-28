@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use openremote_core::TurnOutcome;
 use openremote_harness::anthropic_wire as wire;
+use openremote_harness::paths::app_command;
 use openremote_harness::{
     DriverError, DriverEvent, Image, Prompt, Resolution, SpawnOptions, kill_tree,
 };
@@ -153,7 +154,7 @@ impl Driver {
                 args.extend(agent_args(&file, &self.opts.allowed_tools));
             }
         }
-        let mut command = Command::new(program);
+        let mut command = app_command(program);
         command
             .args(&prefix)
             .args(self.opts.account.iter().flat_map(|account| &account.args))

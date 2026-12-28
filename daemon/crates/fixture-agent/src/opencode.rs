@@ -17,7 +17,8 @@
 //! up and waits an hour, until it is told to continue (`limit-stays-v2` then
 //! says it again); `background-v2` starts a subagent
 //! that reports after the agent's own run is over; `gone` has
-//! none of the sessions it is asked about.
+//! none of the sessions it is asked about; `no-start` says on stdout why it
+//! cannot start, and ends.
 
 use std::io::{BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -36,6 +37,10 @@ pub fn main_opencode() {
                 .filter(|s| !s.is_empty())
         })
         .unwrap_or_else(|| "plain".to_string());
+    if scenario == "no-start" {
+        println!("Error: Unexpected error, the database is locked");
+        std::process::exit(1);
+    }
     let server = Arc::new(Server {
         scenario,
         subscribers: Mutex::new(Vec::new()),

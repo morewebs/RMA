@@ -23,12 +23,13 @@ use std::time::Duration;
 
 use openremote_core::{DecisionKind, DecisionOption, TurnOutcome};
 use openremote_harness::events::{ApprovalRequest, DecisionSpec};
+use openremote_harness::paths::app_command;
 use openremote_harness::{
     DriverError, DriverEvent, Prompt, Resolution, SessionSettings, SpawnOptions, kill_tree,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
 
 use crate::mcp;
@@ -150,7 +151,7 @@ impl Driver {
         let mcp = mcp::prepare(&opts)?;
         let extension = mcp.as_ref().map(|(path, _)| path.as_path());
         let args = build_args(&opts, &session_dir(&opts)?, extension)?;
-        let mut command = Command::new(program);
+        let mut command = app_command(program);
         command.envs(opts.extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         match &mcp {
             Some((_, servers)) => command.env(mcp::SERVERS_ENV, servers),

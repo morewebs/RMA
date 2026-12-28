@@ -7,21 +7,20 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use openremote_harness::paths::app_command;
 use openremote_harness::{
     AgentDescriptor, CommandCatalog, CommandDescriptor, DriverError, Resolution, kill_tree,
 };
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
 use uuid::Uuid;
 
-use crate::listen::{Wire, parse_listen_line};
+use crate::listen::{ASK_TIMEOUT, Wire, listening};
 
 pub async fn commands(resolution: &Resolution, cwd: &Path) -> Result<CommandCatalog, DriverError> {
     let mut command = match resolution {
-        Resolution::Executable(path) => Command::new(path),
+        Resolution::Executable(path) => app_command(path),
         Resolution::NodeScript { node, script } => {
-            let mut c = Command::new(node);
+            let mut c = app_command(node);
             c.arg(script);
             c
         }
@@ -47,25 +46,14 @@ pub async fn commands(resolution: &Resolution, cwd: &Path) -> Result<CommandCata
         .stdout
         .take()
         .ok_or_else(|| DriverError::Spawn("stdout not piped".into()))?;
-    let stderr = child
+    let mut stderr = child
         .stderr
         .take()
         .ok_or_else(|| DriverError::Spawn("stderr not piped".into()))?;
     let ask = async {
-        let mut lines = BufReader::new(stdout).lines();
-        let (wire, port) = loop {
-            let Some(line) = lines.next_line().await? else {
-                let detail = crate::driver::stderr_excerpt(stderr).await;
-                return Err(if detail.is_empty() {
-                    DriverError::Protocol("opencode exited before listening".into())
-                } else {
-                    DriverError::Protocol(format!("opencode exited before listening: {detail}"))
-                });
-            };
-            if let Some(heard) = parse_listen_line(&line) {
-                break heard;
-            }
-        };
+        // The rest of its output stays open until the answer is in.
+        let ((wire, port), _output) =
+            listening(&mut child, stdout, &mut stderr, ASK_TIMEOUT).await?;
         let client = crate::http::HttpClient::new(port, &password);
         let (commands_path, agents_path) = if wire == Wire::V2 {
             ("/api/command", "/api/agent")

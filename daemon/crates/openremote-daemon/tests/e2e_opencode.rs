@@ -93,6 +93,43 @@ async fn an_opencode_prompt_runs_a_real_turn_over_http() {
     );
 }
 
+/// A chat whose App ends while it starts says why, and once the cause is gone
+/// it starts again: no message went in, so there is nothing to lose.
+#[tokio::test]
+async fn a_chat_whose_app_could_not_start_says_why_and_can_be_started_again() {
+    let (daemon, ws) = opencode_daemon(Some("no-start")).await;
+    let id = create_opencode(&daemon, &ws).await;
+    let failed = until_status(&daemon, &id, &["failed"]).await;
+    let why = "OpenCode could not start: it stopped with exit code 1.\n\
+               Error: Unexpected error, the database is locked";
+    assert_eq!(failed["last_error"], why, "{failed}");
+    assert_eq!(failed["next_turn"], 0, "{failed}");
+
+    let resume = format!("/sessions/{id}/resume");
+    let again = call(&daemon, "POST", &resume, None).await;
+    assert_eq!(again.status, 409, "raw: {}", again.raw);
+    assert!(
+        again.raw.contains("the database is locked"),
+        "{}",
+        again.raw
+    );
+
+    std::fs::write(ws.path().join("fixture-scenario"), "plain").expect("scenario file");
+    let again = call(&daemon, "POST", &resume, None).await;
+    assert_eq!(again.status, 200, "raw: {}", again.raw);
+    let prompt = json!({"request_id": "oc-again", "text": "ship the notes"});
+    let path = format!("/sessions/{id}/prompts");
+    call(&daemon, "POST", &path, Some(prompt)).await;
+    let events = until_count(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        "turn.completed",
+        1,
+    )
+    .await;
+    assert!(dump(&events).contains("ship the notes"));
+}
+
 #[tokio::test]
 async fn opencode_permissions_flow_with_opencode_words() {
     let (daemon, ws) = opencode_daemon(Some("ask")).await;

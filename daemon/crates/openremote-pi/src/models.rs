@@ -4,13 +4,12 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
-use openremote_harness::paths::home_dir;
+use openremote_harness::paths::{app_command, home_dir};
 use openremote_harness::{
     AccountLaunch, DriverError, LineReader, ModelDescriptor, Resolution, kill_tree,
 };
 use serde_json::Value;
 use tokio::io::{AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 const MODELS_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -37,7 +36,7 @@ pub async fn models_on(
             return Err(DriverError::Spawn("pi CLI not found".to_string()));
         }
     };
-    let mut command = Command::new(program);
+    let mut command = app_command(program);
     command
         .args(&prefix)
         .args(account.iter().flat_map(|account| &account.args))

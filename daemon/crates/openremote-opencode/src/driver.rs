@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use openremote_core::{DecisionKind, DecisionOption, TurnOutcome};
 use openremote_harness::events::{ApprovalRequest, DecisionSpec};
+use openremote_harness::paths::app_command;
 use openremote_harness::{
     DriverError, DriverEvent, Prompt, Resolution, SessionSettings, SpawnOptions,
 };
@@ -29,11 +30,10 @@ use uuid::Uuid;
 
 use crate::account;
 use crate::background::Background;
-use crate::listen::{Wire, parse_listen_line};
+use crate::listen::{START_TIMEOUT, Wire, listening};
 use crate::reader::{EventReader, TurnUsage};
 use crate::shells::{self, Shells};
 
-const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a start waits for its event stream. A server that never greets a
 /// new connection is used all the same.
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -81,7 +81,7 @@ impl Driver {
             Resolution::NodeScript { node, script } => {
                 // opencode's npm layout is a native binary; the node form
                 // would need the script as argv - not seen in the wild.
-                let mut command = Command::new(node);
+                let mut command = app_command(node);
                 command.arg(script);
                 return spawn_serve(command, opts).await;
             }
@@ -89,7 +89,7 @@ impl Driver {
                 return Err(DriverError::Spawn("opencode CLI not found".to_string()));
             }
         };
-        let command = Command::new(program);
+        let command = app_command(program);
         spawn_serve(command, opts).await
     }
 
@@ -758,45 +758,17 @@ async fn spawn_serve(
         .stdout
         .take()
         .ok_or_else(|| DriverError::Spawn("stdout not piped".into()))?;
-    let stderr = child
+    let mut stderr = child
         .stderr
         .take()
         .ok_or_else(|| DriverError::Spawn("stderr not piped".into()))?;
 
     // v1: "opencode server listening on http://127.0.0.1:<port>".
     // v2: "server listening on http://127.0.0.1:<port>".
-    let mut lines = BufReader::new(stdout);
-    let mut buffer = String::new();
-    let (wire, port) = loop {
-        buffer.clear();
-        match tokio::time::timeout(START_TIMEOUT, lines.read_line(&mut buffer)).await {
-            Ok(Ok(0)) => {
-                return Err(exited_before_listening(stderr).await);
-            }
-            Ok(Ok(_)) => {
-                if let Some(heard) = parse_listen_line(&buffer) {
-                    break heard;
-                }
-            }
-            Ok(Err(e)) => return Err(e.into()),
-            Err(_) => {
-                return Err(DriverError::Protocol(
-                    "opencode serve did not listen in time".into(),
-                ));
-            }
-        }
-    };
+    let ((wire, port), mut lines) =
+        listening(&mut child, stdout, &mut stderr, START_TIMEOUT).await?;
     // Keep draining stdout so the pipe never fills.
-    tokio::spawn(async move {
-        let mut lines = lines;
-        loop {
-            let mut scratch = String::new();
-            match lines.read_line(&mut scratch).await {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
-            }
-        }
-    });
+    tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
     let (tx, rx) = mpsc::channel(256);
     let child = Arc::new(AsyncMutex::new(child));
     tokio::spawn(drain_stderr(BufReader::new(stderr), tx.clone()));
@@ -1765,38 +1737,6 @@ fn command_list(value: &Value) -> Option<&Vec<Value>> {
     value
         .as_array()
         .or_else(|| value.get("data").and_then(Value::as_array))
-}
-
-async fn exited_before_listening(stderr: tokio::process::ChildStderr) -> DriverError {
-    let detail = stderr_excerpt(stderr).await;
-    let message = if detail.is_empty() {
-        "opencode exited before listening".to_string()
-    } else {
-        format!("opencode exited before listening: {detail}")
-    };
-    DriverError::Protocol(message)
-}
-
-pub(crate) async fn stderr_excerpt(stderr: tokio::process::ChildStderr) -> String {
-    let mut lines = BufReader::new(stderr).lines();
-    let mut out = String::new();
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(800);
-    while tokio::time::Instant::now() < deadline && out.len() < 240 {
-        match tokio::time::timeout(Duration::from_millis(200), lines.next_line()).await {
-            Ok(Ok(Some(line))) => {
-                let line = line.trim();
-                if line.is_empty() {
-                    continue;
-                }
-                if !out.is_empty() {
-                    out.push_str("; ");
-                }
-                out.push_str(line);
-            }
-            _ => break,
-        }
-    }
-    out
 }
 
 async fn drain_stderr(

@@ -121,6 +121,7 @@ pub const SCENARIOS: &[&str] = &[
     "stats-v2",
     "retry-v2",
     "waits-v2",
+    "no-start",
     "limit",
     "limit-v2",
     "limit-stays-v2",

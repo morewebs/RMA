@@ -1507,7 +1507,7 @@ pub(crate) async fn probe_version_within(
         }
         Resolution::Unavailable => return Ok(None),
     };
-    let mut command = tokio::process::Command::new(&program);
+    let mut command = openremote_harness::paths::app_command(&program);
     command
         .args(&argv)
         .arg("--version")
@@ -1519,10 +1519,6 @@ pub(crate) async fn probe_version_within(
     // why lives on openremote_harness::creation_flags.
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
-    // One installed since RMA started may need a folder not on its PATH.
-    if let Some(path) = openremote_harness::paths::search_path() {
-        command.env("PATH", path);
-    }
     let probe = command.output();
     let output = tokio::time::timeout(limit, probe).await?;
     Ok(output
@@ -1609,7 +1605,7 @@ async fn probe_words(resolution: &Resolution, args: &[&str]) -> Option<String> {
         Resolution::Unavailable => return None,
     };
     argv.extend(args.iter().map(|arg| (*arg).into()));
-    let mut command = tokio::process::Command::new(&program);
+    let mut command = openremote_harness::paths::app_command(&program);
     command
         .args(&argv)
         .stdin(std::process::Stdio::null())
@@ -1620,10 +1616,6 @@ async fn probe_words(resolution: &Resolution, args: &[&str]) -> Option<String> {
     // why lives on openremote_harness::creation_flags.
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
-    // One installed since RMA started may need a folder not on its PATH.
-    if let Some(path) = openremote_harness::paths::search_path() {
-        command.env("PATH", path);
-    }
     let probe = command.output();
     let output = tokio::time::timeout(std::time::Duration::from_secs(8), probe)
         .await
