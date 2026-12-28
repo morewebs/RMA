@@ -37,6 +37,10 @@ struct MockState {
     team_waits: Mutex<Vec<(Value, Value)>>,
     /// How long starting a worker takes.
     spawn_takes: Mutex<Duration>,
+    /// What the user answered an app; allowed everything it asks for when unset.
+    app_answer: Mutex<Option<Value>>,
+    /// The body of each `POST /mcp-apps/ask`.
+    app_asks: Mutex<Vec<Value>>,
 }
 
 fn check_auth(headers: &HeaderMap) -> bool {
@@ -477,6 +481,22 @@ async fn start_mock_daemon() -> (u16, Arc<MockState>) {
                 )
             }),
         )
+        .route(
+            "/mcp-apps/ask",
+            post(
+                |State(state): State<Arc<MockState>>, Json(body): Json<Value>| async move {
+                    state.app_asks.lock().unwrap().push(body.clone());
+                    let answer = state.app_answer.lock().unwrap().clone();
+                    Json(answer.unwrap_or_else(|| {
+                        json!({
+                            "name": body["name"],
+                            "state": "allowed",
+                            "granted": body["permissions"],
+                        })
+                    }))
+                },
+            ),
+        )
         .with_state(Arc::clone(&state));
 
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
@@ -743,6 +763,223 @@ async fn mcp_stdio_end_to_end_and_security_guards() {
         .as_str()
         .unwrap();
     assert!(res_text.contains(CHAT_1));
+}
+
+/// Runs `calls` as one `rma-mcp` connection of an app called "claude-code"
+/// and returns what each said, with whether it was refused.
+async fn as_an_app(port: u16, args: McpArgs, calls: &[(&str, Value)]) -> Vec<(bool, String)> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(PORT_FILE), port.to_string()).unwrap();
+    std::fs::write(dir.path().join(TOKEN_FILE), TEST_TOKEN).unwrap();
+    let env = EnvLookup::from_pairs([(ENV_DATA_DIR, dir.path().to_str().unwrap())]);
+    let args = McpArgs {
+        data_dir: Some(dir.path().to_path_buf()),
+        no_autostart: true,
+        ..args
+    };
+    let policy = args.build_policy(&env).unwrap();
+    let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+        "params": {"clientInfo": {"name": "claude-code", "version": "2"}}});
+    let mut input = format!("{hello}\n");
+    for (id, (name, arguments)) in calls.iter().enumerate() {
+        let call = json!({"jsonrpc": "2.0", "id": id + 1, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}});
+        input.push_str(&format!("{call}\n"));
+    }
+    let mut output = Vec::new();
+    serve_streams(
+        BufReader::new(input.as_bytes()),
+        &mut output,
+        args,
+        policy,
+        &env,
+    )
+    .await
+    .unwrap();
+    String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|line| {
+            let reply: Value = serde_json::from_str(line).unwrap();
+            let result = &reply["result"];
+            let text = result["content"][0]["text"].as_str().unwrap().to_string();
+            (result["isError"] == true, text)
+        })
+        .collect()
+}
+
+fn exec(args: &[&str]) -> (&'static str, Value) {
+    ("rma_cli_exec", json!({ "args": args }))
+}
+
+/// Nothing is done for an app the user has not allowed, and it is told what
+/// to ask the user for.
+#[tokio::test]
+async fn mcp_does_nothing_for_an_app_until_the_user_allows_it() {
+    let (port, state) = start_mock_daemon().await;
+    let calls = [
+        ("rma_list_chats", json!({})),
+        exec(&["bot", "list"]),
+        ("rma_create_chat", json!({"harness": "codex"})),
+    ];
+    for (standing, words) in [
+        ("waiting", "has to be allowed"),
+        ("refused", "does not let"),
+    ] {
+        *state.app_answer.lock().unwrap() =
+            Some(json!({"name": "claude-code", "state": standing, "granted": []}));
+        for (refused, text) in as_an_app(port, McpArgs::default(), &calls).await {
+            assert!(refused && text.contains(words), "{standing}: {text}");
+            assert!(text.contains("Settings > Connected apps"), "{text}");
+        }
+    }
+    assert!(state.created.lock().unwrap().is_empty());
+    // It is asked about by name, before every call.
+    let asks = state.app_asks.lock().unwrap();
+    assert_eq!(asks.len(), 6);
+    assert_eq!(asks[0]["name"], "claude-code");
+    assert_eq!(asks[0]["permissions"].as_array().unwrap().len(), 10);
+}
+
+/// The gap this closes: an app that may start chats could also choose that
+/// they ask for nothing, by any of these ways.
+#[tokio::test]
+async fn mcp_sets_no_permission_mode_without_the_permission_for_it() {
+    let (port, state) = start_mock_daemon().await;
+    let everything_else = json!([
+        "machines:read",
+        "chats:read",
+        "chats:create",
+        "chats:prompt",
+        "chats:control",
+        "approvals:answer",
+        "cli:read",
+        "cli:write",
+        "cli:control"
+    ]);
+    let answer = |granted: &Value| Some(json!({"state": "allowed", "granted": granted}));
+    *state.app_answer.lock().unwrap() = answer(&everything_else);
+    let bypass = r#"{"harness":"codex","permission_mode":"bypass_permissions"}"#;
+    let calls = [
+        (
+            "rma_create_chat",
+            json!({"harness": "codex", "permission_mode": "bypass_permissions"}),
+        ),
+        (
+            "rma_control_chat",
+            json!({"chat_id": CHAT_2, "action": "update_settings", "permission_mode": "bypass_permissions"}),
+        ),
+        exec(&["chat", "new", "--app", "codex", "--permission-mode", "x"]),
+        exec(&["chat", "settings", CHAT_2, "--permission-mode", "x"]),
+        exec(&["bot", "create", "--json-body", bypass]),
+        exec(&["automation", "create", "--json-body", bypass]),
+        exec(&["api", "POST", "/sessions", "--body", bypass]),
+    ];
+    for (refused, text) in as_an_app(port, McpArgs::default(), &calls).await {
+        assert!(refused && text.contains("'chats:permissions'"), "{text}");
+    }
+    assert!(state.created.lock().unwrap().is_empty());
+
+    // Without a mode the chat starts, on the App's own default.
+    let plain = [("rma_create_chat", json!({"harness": "codex"}))];
+    let said = as_an_app(port, McpArgs::default(), &plain).await;
+    assert!(!said[0].0, "{}", said[0].1);
+    let created = state.created.lock().unwrap().clone();
+    assert_eq!(created.len(), 1);
+    assert!(created[0].get("permission_mode").is_none());
+
+    // The user gave the permission too, so the mode is the app's to choose.
+    let mut all = everything_else.clone();
+    all.as_array_mut().unwrap().push(json!("chats:permissions"));
+    *state.app_answer.lock().unwrap() = answer(&all);
+    let said = as_an_app(port, McpArgs::default(), &calls[..1]).await;
+    assert!(!said[0].0, "{}", said[0].1);
+    let created = state.created.lock().unwrap().clone();
+    assert_eq!(created[1]["permission_mode"], "bypass_permissions");
+}
+
+/// The setup's flags and the user's answer both hold, whichever is narrower,
+/// and no app changes the user's answer.
+#[tokio::test]
+async fn mcp_holds_an_app_to_its_flags_and_to_the_users_answer() {
+    let (port, state) = start_mock_daemon().await;
+    let start = ("rma_create_chat", json!({"harness": "codex"}));
+    *state.app_answer.lock().unwrap() =
+        Some(json!({"state": "allowed", "granted": ["chats:read", "chats:create"]}));
+    let said = as_an_app(
+        port,
+        McpArgs {
+            scopes: Some("chats:read".into()),
+            ..Default::default()
+        },
+        &[start.clone()],
+    )
+    .await;
+    assert!(said[0].0 && said[0].1.contains("scope enabled"), "{said:?}");
+
+    let first_words = json!({"harness": "codex", "prompt": "hi"});
+    let said = as_an_app(
+        port,
+        McpArgs::default(),
+        &[
+            start,
+            ("rma_create_chat", first_words),
+            exec(&["mcp-app", "allow", "claude-code"]),
+            exec(&["api", "PUT", "/mcp-apps/1", "--body", "{}"]),
+        ],
+    )
+    .await;
+    assert!(!said[0].0, "{said:?}");
+    assert!(
+        said[1].0 && said[1].1.contains("'chats:prompt'"),
+        "{said:?}"
+    );
+    for (refused, text) in &said[2..] {
+        assert!(*refused && text.contains("an app cannot"), "{text}");
+    }
+    assert_eq!(state.created.lock().unwrap().len(), 1);
+}
+
+/// A daemon from before connected apps could not have asked anyone.
+#[tokio::test]
+async fn mcp_does_nothing_through_a_daemon_that_cannot_ask_the_user() {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, Router::new()).await.unwrap() });
+    let said = as_an_app(port, McpArgs::default(), &[("rma_list_chats", json!({}))]).await;
+    assert!(said[0].0 && said[0].1.contains("too old"), "{said:?}");
+}
+
+/// Allowing an app takes a person who types yes.
+#[tokio::test]
+async fn nothing_allows_an_app_from_a_script() {
+    let router = Router::new().route(
+        "/mcp-apps",
+        get(|| async {
+            Json(json!({
+                "permissions": [{"id": "chats:read", "label": "Read your chats"}],
+                "apps": [{"id": "1", "name": "claude-code", "state": "waiting",
+                    "asked": ["chats:read"], "granted": []}],
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (code, out, _) = cli(port, &no_env(), &["mcp-app", "list"]).await;
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("claude-code") && out.contains("waiting"),
+        "{out}"
+    );
+    let (code, _, err) = cli(port, &no_env(), &["mcp-app", "allow", "claude-code"]).await;
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("type yes"), "{err}");
 }
 
 /// An App that gives up on a slow rma_create_chat or rma_send_prompt and
@@ -1418,6 +1655,11 @@ async fn serve_scripted(mut stream: tokio::net::TcpStream, state: Arc<ScriptedSt
     }
 
     let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
+    if path == "/mcp-apps/ask" {
+        let asked: Value = serde_json::from_slice(&buf[head_end..]).unwrap();
+        let answer = json!({"name": "", "state": "allowed", "granted": asked["permissions"]});
+        return write_json(&mut stream, "200 OK", &answer).await;
+    }
     let script = &state.script;
     match (method.as_str(), path) {
         ("GET", "/sessions") => {

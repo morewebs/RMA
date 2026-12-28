@@ -364,6 +364,11 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // Agent delegation and git place indicators
     ("GET", "/agents/settings", Tier::Machine),
     ("POST", "/agents/settings", Tier::Machine),
+    // The apps that use this computer through rma-mcp: the user may answer
+    // one from any signed-in device. Speaking for an app stays local.
+    ("GET", "/mcp-apps", Tier::Machine),
+    ("PUT", "/mcp-apps/{id}", Tier::Machine),
+    ("DELETE", "/mcp-apps/{id}", Tier::Machine),
     ("POST", "/git/places", Tier::Machine),
     ("GET", "/git/diff", Tier::Machine),
     // Bots

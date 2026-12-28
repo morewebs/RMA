@@ -21,6 +21,7 @@ const kind = (id, label, words, cue, more = {}) => Object.freeze({
 export const KINDS = Object.freeze([
   kind('approval', N_('Approvals'), N_('Needs your OK'), 'approval', { request: true, tone: 'attention', listed: true }),
   kind('question', N_('Questions'), N_('Has a question'), 'question', { request: true, tone: 'attention', listed: true }),
+  kind('app_access', N_('Apps that want to use RMA'), N_('Wants to use RMA'), 'approval', { request: true, tone: 'attention', listed: true }),
   kind('finished', N_('Finished turns'), N_('Finished'), 'finished', { seenQuiets: true, tone: 'green', listed: true }),
   kind('failed', N_('Failures'), N_('Stopped on an error'), 'failed', { seenQuiets: true, tone: 'red', listed: true }),
   kind('limited', N_('Rate limits'), N_('Rate limited'), 'limited', { tone: 'attention', listed: true }),

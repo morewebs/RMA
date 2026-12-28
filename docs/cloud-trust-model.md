@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-283 rows: 5 Sync, 229 Machine, 45 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+286 rows: 5 Sync, 232 Machine, 45 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier (5)
@@ -72,7 +72,7 @@ sessions.
 | `GET /sync/plugins/{id}/archive` | Sync | copy the files of a plugin installed here for every device, in slices, only while they are exactly the bytes the caller names. The receiver checks the whole archive against the record's sha256 before unpacking it, takes only a .tar.gz, and unpacks within a size cap | copy a plugin installed for this machine or a project (404), another version (409), its settings or secrets (kept outside the plugin's folder) |
 | `GET /notices` | Sync | read the static third-party license notices bundled into the daemon binary | read arbitrary files or mutate state |
 
-### Machine tier (222)
+### Machine tier (232)
 
 | route | tier | what a peer can do | what it cannot |
 |---|---|---|---|
@@ -160,6 +160,9 @@ sessions.
 | `POST /automations/{id}/run` | Machine | trigger an automation rule immediately on this machine. The chat it opens is private, so the answer is empty | start overlapping runs for the same rule, or learn the new chat's id or anything of its record |
 | `GET /agents/settings` | Machine | read agent delegation limits and settings on this machine | - |
 | `POST /agents/settings` | Machine | update agent delegation limits and settings on this machine | - |
+| `GET /mcp-apps` | Machine | list the apps that use this machine through `rma-mcp`, or wait to: the name each gives itself, what it asked for, what it was allowed, and when it was first and last seen | see what an app did |
+| `PUT /mcp-apps/{id}` | Machine | allow such an app some or all of what it asked for, or refuse it. It holds from the app's next call | allow what the app did not ask for, add an app, or ask in an app's name (`POST /mcp-apps/ask` is a console route). A phone paired by QR code reaches none of these rows |
+| `DELETE /mcp-apps/{id}` | Machine | forget an app, which then has to be allowed again | - |
 | `POST /git/places` | Machine | query git branch and worktree labels for chat folders on this machine | modify git state or read file contents |
 | `GET /git/diff` | Machine | read the diff of a project folder on this machine against `HEAD`, untracked files included, or with `stat` only how many files changed | modify git state or the staging area |
 | `GET /bots` | Machine | list bots on this machine (optionally with full config, soul, memory) | - |

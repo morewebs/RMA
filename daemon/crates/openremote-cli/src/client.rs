@@ -947,6 +947,32 @@ impl DaemonClient {
         self.delete(&path).await
     }
 
+    /// The apps that use RMA through `rma-mcp`, and what each may do.
+    pub async fn list_mcp_apps(&self) -> Result<Value, ClientError> {
+        self.get("/mcp-apps").await
+    }
+
+    /// Name the app `rma-mcp` works for, and read what it may do.
+    pub async fn ask_as_mcp_app(
+        &self,
+        name: &str,
+        permissions: &[&str],
+    ) -> Result<Value, ClientError> {
+        let body = json!({ "name": name, "permissions": permissions });
+        self.post("/mcp-apps/ask", body).await
+    }
+
+    pub async fn allow_mcp_app(&self, id: &str, granted: &[String]) -> Result<Value, ClientError> {
+        let body = json!({ "state": "allowed", "granted": granted });
+        self.put(&format!("/mcp-apps/{}", encode_segment(id)), body)
+            .await
+    }
+
+    pub async fn remove_mcp_app(&self, id: &str) -> Result<Value, ClientError> {
+        self.delete(&format!("/mcp-apps/{}", encode_segment(id)))
+            .await
+    }
+
     pub async fn list_machines(&self) -> Result<Value, ClientError> {
         self.get(&self.scoped_path("/machines")).await
     }

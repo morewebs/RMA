@@ -106,6 +106,7 @@ import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } f
 import { featureOn } from './features/built-in.js'
 import ChatWindowShell from './ChatWindowShell.jsx'
 import NotifyWatcher from './features/notify/NotifyWatcher.jsx'
+import ConnectedAppsWatcher from './features/connected-apps/Watcher.jsx'
 import IslandBridge from './features/island/Bridge.jsx'
 import {
   canPopOutChat,
@@ -2005,6 +2006,7 @@ function Shell() {
       <FeatureShortcuts onOpen={goView} enabled={activeKeys} />
       {/* A view over the app covers the chats, so none counts as looked at. */}
       <NotifyWatcher visible={popup ? '' : watchKey} marked={!botsOnPhone} onOpenChat={(id) => { setPopup(null); openInFocus(id) }} />
+      <ConnectedAppsWatcher />
       <IslandBridge onOpenSettings={() => showPopup('settings', { section: 'island' })} />
       {manualConnect ? (
         <div className="app-body">

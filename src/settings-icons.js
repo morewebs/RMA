@@ -2,7 +2,7 @@
 // directory and the web console's rail all draw from here.
 
 import {
-  AppWindow, Bell, Cube, Desktop, FolderSimple, Globe, Info, Keyboard, Palette, PictureInPicture, Plugs, PuzzlePiece, SidebarSimple, TerminalWindow, Timer, TreeStructure, UserCircle,
+  AppWindow, Bell, Cube, Desktop, FolderSimple, Globe, Info, Keyboard, Palette, PictureInPicture, Plugs, PlugsConnected, PuzzlePiece, SidebarSimple, TerminalWindow, Timer, TreeStructure, UserCircle,
 } from '@phosphor-icons/react'
 import { FEATURE_CATEGORY_ICONS } from './features/settings-sections.jsx'
 
@@ -23,6 +23,7 @@ export const CATEGORY_ICONS = {
   plugins: PuzzlePiece,
   browser: Globe,
   'machine-mcp': Desktop,
+  'connected-apps': PlugsConnected,
   support: Info,
   // A group a feature folder adds names its glyph in its settings.js.
   ...FEATURE_CATEGORY_ICONS,

@@ -13,6 +13,21 @@ pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 128 * 1024;
 pub const MIN_MAX_OUTPUT_BYTES: usize = 4 * 1024;
 pub const MAX_MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
 
+/// Every permission an app can be given, by the ids the daemon lists them
+/// under (`openremote-daemon/src/features/mcp_apps`).
+pub const PERMISSIONS: [&str; 10] = [
+    "machines:read",
+    "chats:read",
+    "chats:create",
+    "chats:prompt",
+    "chats:control",
+    "chats:permissions",
+    "approvals:answer",
+    "cli:read",
+    "cli:write",
+    "cli:control",
+];
+
 /// Optional MCP toolset groups promoted directly into `tools/list`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Toolset {
@@ -81,6 +96,8 @@ impl Toolset {
 pub struct McpPolicy {
     pub read_only: bool,
     pub scopes: Option<HashSet<String>>,
+    /// What the setup asked for and the user did not allow, once they answered.
+    pub withheld: HashSet<String>,
     pub allow_domains: Option<HashSet<Domain>>,
     pub deny_domains: HashSet<Domain>,
     pub allow_devices: Option<HashSet<String>>,
@@ -100,6 +117,7 @@ impl Default for McpPolicy {
         Self {
             read_only: false,
             scopes: None,
+            withheld: HashSet::new(),
             allow_domains: None,
             deny_domains: HashSet::new(),
             allow_devices: None,
@@ -124,6 +142,65 @@ impl McpPolicy {
             None => true,
             Some(set) => set.contains("all") || set.contains(scope),
         }
+    }
+
+    /// Whether the setup leaves room for `permission`: what the app asks the
+    /// user for. Flags from before `chats:permissions` existed carry it with
+    /// everything that could already set a mode.
+    fn asks_for(&self, permission: &str) -> bool {
+        if self.read_only && !permission.ends_with(":read") {
+            return false;
+        }
+        let named = self.has_scope(permission)
+            || (permission == "chats:permissions"
+                && ["chats:create", "chats:control", "cli:write"]
+                    .iter()
+                    .any(|scope| self.has_scope(scope)));
+        let any = |domains: &[Domain]| domains.iter().any(|d| self.allows_domain(*d));
+        named
+            && match permission {
+                "chats:read" | "chats:create" | "chats:prompt" | "chats:control" => {
+                    any(&[Domain::Chats, Domain::Teams, Domain::Api])
+                }
+                "approvals:answer" => any(&[Domain::Approvals, Domain::Api]),
+                _ => true,
+            }
+    }
+
+    pub fn asked(&self) -> Vec<&'static str> {
+        PERMISSIONS
+            .into_iter()
+            .filter(|permission| self.asks_for(permission))
+            .collect()
+    }
+
+    /// This policy with only what the user granted of what it asked for.
+    pub fn granted(&self, granted: &[&str]) -> Self {
+        let (kept, withheld): (Vec<_>, Vec<_>) = self
+            .asked()
+            .into_iter()
+            .partition(|permission| granted.contains(permission));
+        let owned = |list: Vec<&str>| list.into_iter().map(String::from).collect();
+        Self {
+            scopes: Some(owned(kept)),
+            withheld: owned(withheld),
+            ..self.clone()
+        }
+    }
+
+    /// Refuses, in words the agent can pass on, what `scope` is needed for.
+    pub fn needs(&self, scope: &str) -> Result<(), String> {
+        if self.has_scope(scope) {
+            return Ok(());
+        }
+        if self.withheld.contains(scope) {
+            return Err(format!(
+                "the user has not given this app the '{scope}' permission. They can turn it on in RMA under Settings > Connected apps"
+            ));
+        }
+        Err(format!(
+            "this rma-mcp instance does not have the '{scope}' scope enabled"
+        ))
     }
 
     pub fn allows_domain(&self, domain: Domain) -> bool {
@@ -158,14 +235,7 @@ impl McpPolicy {
             ));
         }
 
-        if self.scopes.is_some() {
-            let needed = required_scope_for(meta);
-            if !self.has_scope(needed) {
-                return Err(format!(
-                    "this rma-mcp instance does not have the '{needed}' scope enabled"
-                ));
-            }
-        }
+        self.needs(required_scope_for(meta))?;
 
         // Self-recursion guard: prevent a chat running inside RMA from approving
         // its own tool requests or mutating/controlling itself unless opted in.
@@ -190,9 +260,7 @@ impl McpPolicy {
         if self.read_only {
             return Err("rma-mcp is running in --read-only mode".into());
         }
-        if !self.has_scope("approvals:answer") {
-            return Err("this rma-mcp instance does not have the 'approvals:answer' scope".into());
-        }
+        self.needs("approvals:answer")?;
         if !self.allows_domain(Domain::Approvals) {
             return Err("domain 'approvals' is disallowed by this rma-mcp policy".into());
         }
@@ -241,6 +309,9 @@ fn access_label(access: AccessKind) -> &'static str {
 }
 
 fn required_scope_for(meta: &CommandMeta) -> &'static str {
+    if let Some(scope) = meta.scope {
+        return scope;
+    }
     match (meta.domain, meta.access) {
         (
             Domain::Devices | Domain::Machines | Domain::Apps | Domain::Projects | Domain::System,
@@ -271,6 +342,37 @@ fn same_chat_ref(caller: &str, target: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_user_and_the_setup_each_narrow_what_an_app_may_do() {
+        let flags = |list: &[&str]| McpPolicy {
+            scopes: Some(list.iter().map(ToString::to_string).collect()),
+            ..Default::default()
+        };
+        // Nothing narrowed: it asks for everything.
+        assert_eq!(McpPolicy::default().asked(), PERMISSIONS);
+        // Flags from before the permission for modes existed still offer it.
+        assert_eq!(
+            flags(&["chats:read", "chats:create"]).asked(),
+            ["chats:read", "chats:create", "chats:permissions"]
+        );
+        assert_eq!(
+            McpPolicy {
+                read_only: true,
+                ..Default::default()
+            }
+            .asked(),
+            ["machines:read", "chats:read", "cli:read"]
+        );
+
+        let policy = flags(&["chats:read", "chats:create"]).granted(&["chats:read", "cli:write"]);
+        assert!(policy.needs("chats:read").is_ok());
+        let held = policy.needs("chats:permissions").unwrap_err();
+        assert!(held.contains("Settings > Connected apps"), "{held}");
+        // Granted, but never asked for by this setup.
+        let never = policy.needs("cli:write").unwrap_err();
+        assert!(never.contains("scope enabled"), "{never}");
+    }
 
     #[test]
     fn read_only_blocks_writes_and_allows_reads() {

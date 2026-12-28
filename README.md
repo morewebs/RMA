@@ -78,7 +78,7 @@ Open RMA, pick a coding App you already use, open a project, and start a chat. N
 
 ### CLI and MCP binaries
 
-Standalone native binaries ship with every release. `rma-cli` scripts and controls your RMA daemon. `rma-mcp` is a local stdio MCP server, so an MCP client on the same computer can drive your chats and approvals.
+Standalone native binaries ship with every release. `rma-cli` scripts and controls your RMA daemon. `rma-mcp` is a local stdio MCP server, so an MCP client on the same computer can drive your chats and approvals. A new app can do nothing until you [allow it and pick what it may do](docs/mcp-apps.md).
 
 RMA is [listed on Glama](https://glama.ai/mcp/servers/morewebs/RMA), where you can browse the tools `rma-mcp` offers and check its quality score.
 

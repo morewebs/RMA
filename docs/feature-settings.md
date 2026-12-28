@@ -69,7 +69,7 @@ export const terms = {
 | group `icon` | a Phosphor icon name, as `@phosphor-icons/react` exports it; joins `CATEGORY_ICONS` |
 | section `id` | the folder's name, or starts with `<folder>-`; never one of Settings' own ids, never starting like a row Settings builds from data (`harness`, `mcp`, `archived`, `plugin`, `models`, `endpoint`, `keyboard`) |
 | section `label` | 1 to 32 characters |
-| section `group` | a Settings group (`account`, `preferences`, `sidebar`, `startup`, `notifications`, `island`, `focus`, `keyboard`, `projects`, `integrations`, `agents`, `models`, `mcp-servers`, `plugins`, `browser`, `machine-mcp`, `support`) or one a feature adds |
+| section `group` | a Settings group (`account`, `preferences`, `sidebar`, `startup`, `notifications`, `island`, `focus`, `keyboard`, `projects`, `integrations`, `agents`, `models`, `mcp-servers`, `plugins`, `browser`, `machine-mcp`, `connected-apps`, `support`) or one a feature adds |
 | section `phone` | `true` to show it on a phone |
 | section `web` | optional, default `true`; `false` keeps it off the web console |
 | section `machine` | optional, default `false`; `true` for settings a Machine keeps: the Machine picker (the web console's `machineControl`) is drawn once a page, under the header of its first such tab |

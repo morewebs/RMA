@@ -23,7 +23,7 @@ export const DYNAMIC_KEY_PREFIXES = ['harness', 'mcp', 'archived', 'plugin', 'mo
 
 // The groups that stay last: a feature's new groups are placed before them,
 // under the Extensions heading.
-export const LAST_GROUPS = ['browser', 'machine-mcp', 'support']
+export const LAST_GROUPS = ['browser', 'machine-mcp', 'connected-apps', 'support']
 
 const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const MAX_ID = 40

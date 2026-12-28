@@ -51,9 +51,11 @@ Connect any local MCP-compatible app (Claude Desktop, Cursor, Antigravity, Codex
 }
 ```
 
+The first time an app uses it, RMA asks you what the app may do. Until you answer, the app can do nothing. Answer in RMA, or in a terminal with `rma-cli mcp-app allow <name>`. See [Connected apps](https://github.com/morewebs/RMA/blob/main/docs/mcp-apps.md).
+
 Optional safety and toolset flags:
 - `--read-only`: allow inspection only across all tools and `rma_cli_exec`.
-- `--scopes machines:read,chats:read,chats:prompt,...`: restrict allowed capability scopes.
+- `--scopes machines:read,chats:read,chats:prompt,...`: the most an app can ask you for.
 - `--allow-domains chats,approvals,devices` / `--deny-domains api,plugins`.
 - `--toolsets core,bots,github` or `--toolsets all`.
 - `--no-autostart`: connect only to an already-running RMA daemon.

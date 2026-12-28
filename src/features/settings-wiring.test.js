@@ -70,7 +70,7 @@ test("Settings and both searches pick up a feature's groups, tabs and rows", () 
   assert.deepEqual(s.viewProblems, [])
   assert.deepEqual(s.views, ['sample-group'])
   // The new group sits before Browser, with its own words and no glyph.
-  assert.deepEqual(s.groups, ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'island', 'focus', 'keyboard', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'sample-group', 'browser', 'machine-mcp', 'support'])
+  assert.deepEqual(s.groups, ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'island', 'focus', 'keyboard', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'sample-group', 'browser', 'machine-mcp', 'connected-apps', 'support'])
   assert.deepEqual(s.group, { id: 'sample-group', label: 'Sample group', detail: 'A group a feature adds' })
   assert.deepEqual(s.icons, { 'sample-group': 'Bell' })
   // A tab in an existing group follows that group's own tabs.

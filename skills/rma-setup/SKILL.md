@@ -104,7 +104,11 @@ If linger is `no`: `sudo loginctl enable-linger $USER`.
 claude mcp add --scope user rma -- rma-mcp --scopes machines:read,chats:read,chats:create,chats:prompt,chats:control
 ```
 
-On Windows, put `cmd /c` before `rma-mcp`. These scopes leave out `approvals:answer`, so permission requests stay with the user. An agent with `chats:create` or `chats:control` can still choose a chat's permission mode, so a chat it starts may ask for less; tell the user. Add `approvals:answer` only if they ask for it. The user answers in the RMA app, or with `rma-cli approval list` and `rma-cli approval answer`.
+On Windows, put `cmd /c` before `rma-mcp`. These scopes leave out `approvals:answer`, so permission requests stay with the user. Add `approvals:answer` only if they ask for it. The user answers in the RMA app, or with `rma-cli approval list` and `rma-cli approval answer`.
+
+The agent can do nothing until the user allows it. Its first call is refused, and RMA then asks the user what the agent may do, one switch for each permission. **The user answers, not you**: in RMA on that computer, on another device signed in to their account, or with `rma-cli mcp-app allow <name>` in their own terminal. One switch lets the agent choose how much chats may do without asking. They can change it later in Settings > Connected apps.
+
+Tell the user what this covers: it is their say over the apps they connect. A program that runs as them can still go around it. In RMA 0.6.25 and older nothing is asked, and an agent that can start or change chats can also pick their permission mode.
 
 `claude mcp list` must show `rma` connected. A session that was already open does not see it, so the proof is a new one: "Use RMA to start a Codex chat that replies ready."
 

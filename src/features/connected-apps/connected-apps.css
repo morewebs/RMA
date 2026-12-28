@@ -1,0 +1,50 @@
+.cna-list, .cna-choices { margin: 0; padding: 0; list-style: none; }
+
+.cna-app {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  min-block-size: 56px;
+  padding-block: var(--space-2);
+}
+.cna-what { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+/* As wide as its longest word, so asking twice moves nothing. */
+.cna-remove { min-inline-size: 92px; }
+
+.cna-line {
+  margin: 0;
+  padding-block: var(--space-2);
+  color: var(--text-3);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+/* Always there, so an error appearing moves nothing. */
+.cna-note {
+  min-block-size: 18px;
+  margin: var(--space-2) 0 0;
+  color: var(--attention);
+  font: 400 var(--type-ui) var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.cna-dialog { inline-size: 460px; }
+.cna-title { min-inline-size: 0; overflow-wrap: anywhere; }
+.cna-lead {
+  margin: var(--space-2) 0 var(--space-3);
+  color: var(--text-2);
+  font: 400 var(--type-ui) var(--font-sans);
+  overflow-wrap: anywhere;
+}
+.cna-choices li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  min-block-size: 36px;
+  color: var(--text-1);
+  font: 400 var(--type-ui) var(--font-sans);
+}
+
+.cna-primary { border-color: transparent; background: var(--primary-button); color: var(--on-primary-button); }
+.cna-primary:hover:not(:disabled) { background: var(--primary-button-hover); color: var(--on-primary-button); }

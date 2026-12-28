@@ -4,13 +4,13 @@ import { cueByName } from '../sounds/cues.js'
 import { KINDS, cueFor, kindById } from './kinds.js'
 
 test('every kind a track names exists', () => {
-  for (const id of ['approval', 'question', 'finished', 'failed', 'limited', 'bot_done', 'service', 'update', 'whats-new', 'focus', 'recap']) {
+  for (const id of ['approval', 'question', 'app_access', 'finished', 'failed', 'limited', 'bot_done', 'service', 'update', 'whats-new', 'focus', 'recap']) {
     assert.ok(kindById(id), id)
   }
 })
 
-test('only approvals and questions are requests', () => {
-  assert.deepEqual(KINDS.filter((k) => k.request).map((k) => k.id), ['approval', 'question'])
+test('only what waits for an answer is a request', () => {
+  assert.deepEqual(KINDS.filter((k) => k.request).map((k) => k.id), ['approval', 'question', 'app_access'])
 })
 
 test('cues are real cues', () => {

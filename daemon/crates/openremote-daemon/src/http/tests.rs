@@ -95,6 +95,25 @@ fn only_the_gateways_three_machine_mcp_routes_are_peer_routes() {
     );
 }
 
+/// The user may allow an app from another device; no device may ask in an
+/// app's name, or it could read back what that app may do.
+#[test]
+fn another_device_answers_apps_but_never_speaks_for_one() {
+    let rows: Vec<_> = PEER_ROUTES
+        .iter()
+        .filter(|(_, path, _)| path.contains("mcp-apps"))
+        .map(|(method, path, tier)| (*method, *path, *tier == Tier::Machine))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("GET", "/mcp-apps", true),
+            ("PUT", "/mcp-apps/{id}", true),
+            ("DELETE", "/mcp-apps/{id}", true),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn console_mounts_bots_openapi_and_lifecycle_behind_bearer_auth_only() {
     use axum::body::to_bytes;

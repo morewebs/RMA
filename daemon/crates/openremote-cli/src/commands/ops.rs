@@ -548,21 +548,71 @@ pub struct ApiArgs {
     pub no_auth: bool,
 }
 
+/// Whether a call to `route` answers a permission request or a question.
+fn answers(route: &str) -> bool {
+    let parts: Vec<&str> = route.split('/').filter(|part| !part.is_empty()).collect();
+    matches!(
+        parts.as_slice(),
+        ["decisions", _, "answer"]
+            | ["approvals", _, "decide"]
+            | ["bots", _, "questions", _, "respond" | "dismiss"]
+    )
+}
+
 impl ApiArgs {
+    /// The route this calls, to judge it by: lowercase, with a leading slash,
+    /// and without escapes, a query or the device it goes to.
+    pub fn route(&self) -> String {
+        let mut path = self.path.clone();
+        // An escape can hide another. Each round is shorter than the last.
+        loop {
+            let plain = unescaped(&path);
+            if plain == path {
+                break;
+            }
+            path = plain;
+        }
+        let path = path.split(['?', '#']).next().unwrap_or_default();
+        let path = path.trim_start_matches('/').to_ascii_lowercase();
+        let local = path
+            .strip_prefix("devices/")
+            .and_then(|rest| rest.split_once('/'))
+            .map_or(path.as_str(), |(_, local)| local);
+        format!("/{local}")
+    }
+
     pub fn meta(&self) -> CommandMeta {
+        let route = self.route();
         let access = if self.method.eq_ignore_ascii_case("GET")
             || self.method.eq_ignore_ascii_case("HEAD")
         {
             AccessKind::Read
-        } else if self.path.contains("/decisions/") && self.path.ends_with("/answer") {
+        } else if answers(&route) {
             AccessKind::Approval
-        } else if self.method.eq_ignore_ascii_case("DELETE") || self.path.starts_with("/daemon/") {
+        } else if self.method.eq_ignore_ascii_case("DELETE") || route.starts_with("/daemon/") {
             AccessKind::Control
         } else {
             AccessKind::Write
         };
         CommandMeta::new(Domain::Api, access)
     }
+}
+
+fn unescaped(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = bytes
+            .get(at + 1..at + 3)
+            .filter(|_| bytes[at] == b'%')
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .filter(|pair| pair.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        out.push(hex.unwrap_or(bytes[at]));
+        at += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 pub async fn run_api(args: ApiArgs, ctx: &ExecContext) -> Result<CommandOutput, ExecError> {

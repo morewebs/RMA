@@ -5,6 +5,7 @@ import { createBotFromTemplate } from '../../src/bots.js'
 import { addDays, previousWeekStart } from '../../src/recap-summary.js'
 import { botsScenario, createMockBots, eventRoutines } from './bots.mjs'
 import { GITHUB_PROJECTS, gitAnswer, githubAnswer } from './github.mjs'
+import { createConnectedAppsMock } from './connected-apps.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 import { createMockLimits, createMockRules, limitsScenario, rulesScenario } from './rules.mjs'
 import { sampleCommands } from './commands.mjs'
@@ -121,6 +122,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   let usageAt = Date.now()
   const models = createMockModels(timing)
   const machineMcp = createMachineMcpMock()
+  const connectedApps = createConnectedAppsMock()
   // A routine that ran while nobody was there: its chat is there, finished.
   function startRun(botId, title) {
     const chat = { ...session(randomUUID(), title, 'claude', `/preview/bots/${botId}`), bot_id: botId, started_by: 'routine', brief_mode: 'interactive' }
@@ -203,6 +205,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     dictation = { enabled: true, values: {} }
     models.reset(next, options)
     machineMcp.reset(options.machineMcp)
+    connectedApps.reset(options.appWaiting)
     for (const timer of timers) clearTimeout(timer)
     timers.clear()
     for (const clients of streams.values()) for (const client of clients) client.end()
@@ -594,7 +597,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       if (path === '/__preview/reset' && method === 'POST') {
         if (!SCENARIOS.includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
         if (body.machine_mcp !== undefined && !MACHINE_MCP_STATES.includes(body.machine_mcp)) return reply(res, { error: 'Unknown Machine MCP state' }, 400)
-        reset(body.scenario, { chatgptSharing: body.chatgpt_sharing !== false, machineMcp: body.machine_mcp })
+        reset(body.scenario, { chatgptSharing: body.chatgpt_sharing !== false, machineMcp: body.machine_mcp, appWaiting: body.app_waiting === true })
         return reply(res, { ok: true, scenario })
       }
       if (path === '/__preview/cloud') {
@@ -850,6 +853,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       }
       const machineAnswer = machineMcp.handle(method, path, url.searchParams, body)
       if (machineAnswer) return reply(res, machineAnswer.body, machineAnswer.status)
+      const connectedAnswer = connectedApps.handle(method, path, body)
+      if (connectedAnswer) return reply(res, connectedAnswer.body, connectedAnswer.status)
       const github = await githubAnswer(method, path, url.searchParams, body)
       if (github) return reply(res, github.body, github.status)
       const git = gitAnswer(method, path, url.searchParams, body)

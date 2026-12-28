@@ -357,7 +357,11 @@ impl ChatCommand {
             },
             _ => None,
         };
-        CommandMeta::new(Domain::Chats, access).with_chat(target_chat)
+        let meta = CommandMeta::new(Domain::Chats, access).with_chat(target_chat);
+        match self {
+            Self::New { .. } => meta.needing("chats:create"),
+            _ => meta,
+        }
     }
 }
 

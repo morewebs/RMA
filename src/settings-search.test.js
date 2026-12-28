@@ -169,15 +169,15 @@ test('desktop-only settings are not listed on phone or web', () => {
 
 test('both layouts share the same destinations without exposing empty categories', () => {
   const desktop = visibleSettingGroups(false)
-  assert.deepEqual(desktop.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'island', 'focus', 'keyboard', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'browser', 'machine-mcp', 'support'])
-  assert.deepEqual(desktop.map(({ label }) => label), ['Account', 'Appearance', 'Sidebar', 'Startup & window', 'Notifications', 'Island', 'Focus timer', 'Keyboard shortcuts', 'Chats & projects', 'Apps', 'Worker chats', 'Models', 'MCP servers', 'Plugins', 'Browser', 'Other assistants', 'About'])
+  assert.deepEqual(desktop.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'island', 'focus', 'keyboard', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'browser', 'machine-mcp', 'connected-apps', 'support'])
+  assert.deepEqual(desktop.map(({ label }) => label), ['Account', 'Appearance', 'Sidebar', 'Startup & window', 'Notifications', 'Island', 'Focus timer', 'Keyboard shortcuts', 'Chats & projects', 'Apps', 'Worker chats', 'Models', 'MCP servers', 'Plugins', 'Browser', 'Other assistants', 'Connected apps', 'About'])
   assert.deepEqual([...new Set(desktop.map(({ rail }) => rail))], ['General', 'Chats and Apps', 'RMA'])
   assert.deepEqual(desktop.flatMap(({ sections }) => sections), SECTIONS)
   const phone = visibleSettingGroups(true)
-  assert.deepEqual(phone.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'support'])
+  assert.deepEqual(phone.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'connected-apps', 'support'])
   assert.deepEqual(phone.flatMap(({ sections }) => sections), visibleSections(true))
   const web = visibleSettingGroups(false, { web: true })
-  assert.deepEqual(web.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'keyboard', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'support'])
+  assert.deepEqual(web.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'keyboard', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'connected-apps', 'support'])
   // Window is the desktop's, so elsewhere the page is only about starting.
   for (const groups of [phone, web]) {
     assert.equal(groups.find(({ id }) => id === 'startup').label, 'Startup')

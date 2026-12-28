@@ -19,7 +19,7 @@ settle('ci:123') // answered or gone: take back the card and tell the channels
 It answers `{ delivered, reason, id, cue }`; `reason` is `unknown`,
 `duplicate` or `looking`.
 
-Kinds (`kinds.js`): `approval` and `question` (requests), `finished`,
+Kinds (`kinds.js`): `approval`, `question` and `app_access` (requests), `finished`,
 `failed`, `limited`, `bot_done`, `service`, `update`, `whats-new`, `focus`,
 `recap`. A feature that starts sending one sets `listed` on it, which adds its
 switches to Settings.

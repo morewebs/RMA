@@ -6,6 +6,7 @@
 
 pub mod compact;
 pub mod policy;
+pub mod reach;
 pub mod tools;
 
 use std::collections::HashSet;
@@ -15,7 +16,7 @@ use clap::{Args, Parser};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
-use crate::client::DaemonClient;
+use crate::client::{ClientError, DaemonClient};
 use crate::commands::Domain;
 use crate::config::{CliConfig, EnvLookup, ResolveOptions};
 
@@ -64,7 +65,7 @@ pub struct McpArgs {
     #[arg(long)]
     pub read_only: bool,
 
-    /// Comma-separated scope allowlist (e.g. machines:read,chats:read,chats:prompt,chats:create,chats:control,approvals:answer,cli:read,cli:write,cli:control,all).
+    /// Comma-separated scope allowlist (e.g. machines:read,chats:read,chats:prompt,chats:create,chats:control,chats:permissions,approvals:answer,cli:read,cli:write,cli:control,all).
     #[arg(long)]
     pub scopes: Option<String>,
 
@@ -128,6 +129,7 @@ impl McpArgs {
         Ok(McpPolicy {
             read_only: self.read_only,
             scopes,
+            withheld: HashSet::new(),
             allow_domains,
             deny_domains,
             allow_devices,
@@ -172,6 +174,14 @@ pub async fn run_stdio_server(args: McpArgs, env: &EnvLookup) -> u8 {
     }
 }
 
+/// What one connection has learned so far.
+#[derive(Default)]
+struct Session {
+    client: Option<DaemonClient>,
+    /// What the app that started `rma-mcp` calls itself.
+    app: String,
+}
+
 /// Stateful JSON-RPC session loop over arbitrary async streams (enabling full
 /// protocol integration tests without touching process stdio).
 pub async fn serve_streams<R, W>(
@@ -186,7 +196,7 @@ where
     W: AsyncWrite + Unpin,
 {
     let mut lines = reader.lines();
-    let mut cached_client: Option<DaemonClient> = None;
+    let mut session = Session::default();
 
     while let Some(line) = lines.next_line().await? {
         let trimmed = line.trim();
@@ -212,7 +222,7 @@ where
                     &args,
                     &policy,
                     env,
-                    &mut cached_client,
+                    &mut session,
                 ))
                 .await
                 {
@@ -230,14 +240,8 @@ where
                 }
                 let mut replies = Vec::new();
                 for item in items {
-                    if let Some(reply) = Box::pin(handle_message(
-                        item,
-                        &args,
-                        &policy,
-                        env,
-                        &mut cached_client,
-                    ))
-                    .await
+                    if let Some(reply) =
+                        Box::pin(handle_message(item, &args, &policy, env, &mut session)).await
                     {
                         replies.push(reply);
                     }
@@ -306,12 +310,62 @@ async fn ensure_client<'a>(
     Ok(slot.as_ref().expect("client initialized"))
 }
 
+/// What the app calls itself, in the words it shows people where it has them.
+fn app_name(initialize: &Value) -> String {
+    ["title", "name"]
+        .iter()
+        .filter_map(|key| initialize["clientInfo"][key].as_str())
+        .map(str::trim)
+        .find(|name| !name.is_empty())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The daemon, and what the user lets this app do there now. Asked before
+/// every call, so a change holds from the next one.
+async fn allowed<'a>(
+    session: &'a mut Session,
+    args: &McpArgs,
+    policy: &McpPolicy,
+    env: &EnvLookup,
+) -> Result<(&'a DaemonClient, McpPolicy), String> {
+    let client = ensure_client(&mut session.client, args, env).await?;
+    let said = client
+        .ask_as_mcp_app(&session.app, &policy.asked())
+        .await
+        .map_err(|err| match err {
+            // Without this route nobody was asked, so nothing is allowed.
+            ClientError::HttpStatus {
+                status: 404 | 405, ..
+            } => "the RMA on this computer is too old to ask the user about this app. Update RMA, then try again".to_string(),
+            err => err.to_string(),
+        })?;
+    let name = said["name"].as_str().unwrap_or("this app");
+    match said["state"].as_str() {
+        Some("allowed") => {
+            let granted: Vec<&str> = said["granted"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            Ok((client, policy.granted(&granted)))
+        }
+        Some("refused") => Err(format!(
+            "the user does not let {name} use RMA. They can change that in RMA under Settings > Connected apps"
+        )),
+        _ => Err(format!(
+            "{name} has to be allowed to use RMA first. Ask the user to allow it: RMA is showing the request, and it is also under Settings > Connected apps. In a terminal it is `rma-cli mcp-app allow \"{name}\"`. Then try again"
+        )),
+    }
+}
+
 async fn handle_message(
     msg: Value,
     args: &McpArgs,
     policy: &McpPolicy,
     env: &EnvLookup,
-    client_slot: &mut Option<DaemonClient>,
+    session: &mut Session,
 ) -> Option<Value> {
     let Some(obj) = msg.as_object() else {
         return Some(jsonrpc_error(Value::Null, -32600, "Invalid Request"));
@@ -332,6 +386,7 @@ async fn handle_message(
 
     match method {
         "initialize" => {
+            session.app = app_name(&params);
             let requested = params
                 .get("protocolVersion")
                 .and_then(Value::as_str)
@@ -372,12 +427,14 @@ async fn handle_message(
             if let Some(offline) = tools::call_offline_tool(tool_name, &tool_args, policy) {
                 return Some(jsonrpc_ok(id, offline));
             }
-            let client = match ensure_client(client_slot, args, env).await {
-                Ok(c) => c,
+            let (client, policy) = match allowed(session, args, policy, env).await {
+                Ok(allowed) => allowed,
                 Err(err) => return Some(jsonrpc_ok(id, tools::err_result(err))),
             };
-            let result =
-                Box::pin(tools::call_tool(client, env, policy, tool_name, &tool_args)).await;
+            let result = Box::pin(tools::call_tool(
+                client, env, &policy, tool_name, &tool_args,
+            ))
+            .await;
             Some(jsonrpc_ok(id, result))
         }
         "resources/list" => Some(jsonrpc_ok(
@@ -386,11 +443,11 @@ async fn handle_message(
         )),
         "resources/read" => {
             let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
-            let client = match ensure_client(client_slot, args, env).await {
-                Ok(c) => c,
+            let (client, policy) = match allowed(session, args, policy, env).await {
+                Ok(allowed) => allowed,
                 Err(err) => return Some(jsonrpc_error(id, -32000, &err)),
             };
-            match Box::pin(read_resource(client, policy, uri)).await {
+            match Box::pin(read_resource(client, &policy, uri)).await {
                 Ok(val) => Some(jsonrpc_ok(
                     id,
                     json!({

@@ -48,6 +48,7 @@ const OWN_GROUPS = [
   { id: 'plugins', rail: 'Chats and Apps', label: 'Plugins', detail: "Each plugin's own settings", previousLabels: ['Extensions'] },
   { id: 'browser', rail: 'RMA', label: 'Browser', detail: 'Search, ad blocking, privacy, data and downloads' },
   { id: 'machine-mcp', rail: 'RMA', label: 'Other assistants', detail: 'Let other assistants use this computer', previousLabels: ['Machine MCP'] },
+  { id: 'connected-apps', rail: 'RMA', label: 'Connected apps', detail: 'Apps that use RMA, and what each may do' },
   { id: 'support', rail: 'RMA', label: 'About', detail: 'Version, updates and diagnostics', previousLabels: ['About RMA'] },
 ]
 

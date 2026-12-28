@@ -25,6 +25,7 @@ use crate::resolve::{resolve_chat_id, resolve_device_id, resolve_project_id};
 
 use super::compact;
 use super::policy::{McpPolicy, Toolset};
+use super::reach::extra_permissions;
 
 /// The longest a chat or prompt tool waits for a reply, kept under the
 /// one-minute tool limit some Apps hold calls to: a call they give up on is
@@ -126,10 +127,7 @@ pub fn visible_tools(policy: &McpPolicy) -> Vec<Value> {
             ));
         }
 
-        if can_write
-            && policy.allows_domain(Domain::Chats)
-            && (policy.has_scope("chats:create") || policy.has_scope("chats:prompt"))
-        {
+        if can_write && policy.allows_domain(Domain::Chats) && policy.has_scope("chats:create") {
             tools.push(tool(
                 "rma_create_chat",
                 "Create a new RMA chat on this machine or a linked Cloud device, optionally sending an initial prompt and waiting for its reply.",
@@ -628,8 +626,14 @@ async fn tool_create_chat(
     policy: &McpPolicy,
     args: &Value,
 ) -> Result<Value, String> {
-    let meta = CommandMeta::new(Domain::Chats, AccessKind::Write);
+    let meta = CommandMeta::new(Domain::Chats, AccessKind::Write).needing("chats:create");
     policy.check_command(&meta, None)?;
+    if opt_str(args, "prompt").is_some() {
+        policy.needs("chats:prompt")?;
+    }
+    if opt_str(args, "permission_mode").is_some() {
+        policy.needs("chats:permissions")?;
+    }
     let scoped = scoped_client(client, policy, opt_str(args, "device")).await?;
     let harness = req_str(args, "harness")?;
     let mut body = json!({
@@ -838,6 +842,9 @@ async fn tool_control_chat(
                 .map_err(|e| e.to_string())
         }
         "update_settings" => {
+            if opt_str(args, "permission_mode").is_some() {
+                policy.needs("chats:permissions")?;
+            }
             let mut patch = serde_json::Map::new();
             for k in ["model", "effort", "permission_mode"] {
                 if let Some(v) = opt_str(args, k) {
@@ -1049,7 +1056,7 @@ async fn run_in_process_cli(
     device_override: Option<&str>,
 ) -> Result<Value, String> {
     let started = Instant::now();
-    let parsed = match parse_cli_args("rma-cli", argv) {
+    let mut parsed = match parse_cli_args("rma-cli", argv) {
         Ok(cli) => cli,
         Err(err) => {
             use clap::error::ErrorKind;
@@ -1077,6 +1084,7 @@ async fn run_in_process_cli(
         );
     }
 
+    let extra = extra_permissions(&mut parsed.command)?;
     let meta = parsed.command.meta();
 
     // Self-approval guard for `approval answer` or raw `api POST /decisions/.../answer`.
@@ -1113,6 +1121,9 @@ async fn run_in_process_cli(
     };
 
     policy.check_command(&meta, resolved_chat.as_deref())?;
+    for permission in extra {
+        policy.needs(permission)?;
+    }
 
     let dev_sel = device_override.or(parsed.globals.device.as_deref());
     let scoped = scoped_client(client, policy, dev_sel)

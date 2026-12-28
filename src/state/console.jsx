@@ -23,6 +23,7 @@ import { chatClient, runsElsewhere, stopTree as stopTreeOn } from '../stop-tree.
 import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
 import { firstMessageDelivery } from '../first-message.js'
 import { useConnections } from '../models/use-connections.js'
+import { connectedApps } from '../features/connected-apps/apps.js'
 
 export const ConsoleContext = createContext(null)
 
@@ -643,6 +644,7 @@ export function ConsoleProvider({ children }) {
       // "all" is what the daemon says after it lost count.
       onChanged: (kinds) => {
         if (kinds.includes('connections') || kinds.includes('all')) connectionsChanged()
+        if (kinds.includes('mcp_apps') || kinds.includes('all')) void connectedApps.refresh()
       },
     })
     return () => {

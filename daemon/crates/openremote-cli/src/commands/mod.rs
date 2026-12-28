@@ -7,6 +7,7 @@ pub mod chat;
 pub mod daemon;
 pub mod extend;
 pub mod infra;
+pub mod mcp_app;
 pub mod ops;
 pub mod team;
 
@@ -52,6 +53,7 @@ pub enum Domain {
     Pairing,
     Push,
     Api,
+    McpApps,
     Meta,
 }
 
@@ -81,6 +83,7 @@ impl Domain {
             Self::Pairing => "pairing",
             Self::Push => "push",
             Self::Api => "api",
+            Self::McpApps => "mcp-apps",
             Self::Meta => "meta",
         }
     }
@@ -110,6 +113,7 @@ impl Domain {
             "pair" | "pairing" => Some(Self::Pairing),
             "push" => Some(Self::Push),
             "api" => Some(Self::Api),
+            "mcp-app" | "mcp-apps" | "mcp_apps" => Some(Self::McpApps),
             "meta" => Some(Self::Meta),
             _ => None,
         }
@@ -137,6 +141,9 @@ pub struct CommandMeta {
     pub domain: Domain,
     pub access: AccessKind,
     pub target_chat: Option<String>,
+    /// The permission it needs, when that is not the one its domain and
+    /// access come down to.
+    pub scope: Option<&'static str>,
 }
 
 impl CommandMeta {
@@ -145,7 +152,13 @@ impl CommandMeta {
             domain,
             access,
             target_chat: None,
+            scope: None,
         }
+    }
+
+    pub fn needing(mut self, scope: &'static str) -> Self {
+        self.scope = Some(scope);
+        self
     }
 
     pub fn with_chat(mut self, chat: Option<String>) -> Self {
@@ -330,6 +343,12 @@ pub enum Command {
         #[command(subcommand)]
         cmd: extend::McpServerCommand,
     },
+    /// See and choose which apps may use RMA through `rma-mcp`.
+    #[command(visible_alias = "mcp-apps")]
+    McpApp {
+        #[command(subcommand)]
+        cmd: mcp_app::McpAppCommand,
+    },
     /// List and toggle discovered `SKILL.md` skills.
     #[command(visible_alias = "skills")]
     Skill {
@@ -393,6 +412,7 @@ impl Command {
             Self::Plugin { cmd } => cmd.meta(),
             Self::Marketplace { cmd } => cmd.meta(),
             Self::McpServer { cmd } => cmd.meta(),
+            Self::McpApp { cmd } => cmd.meta(),
             Self::Skill { cmd } => cmd.meta(),
             Self::Github { cmd } => cmd.meta(),
             Self::Browser { cmd } => cmd.meta(),
@@ -579,6 +599,7 @@ pub async fn execute_command(
             Ok(Some(Box::pin(extend::run_marketplace(cmd, ctx)).await?))
         }
         Command::McpServer { cmd } => Ok(Some(Box::pin(extend::run_mcp_server(cmd, ctx)).await?)),
+        Command::McpApp { cmd } => Ok(Some(Box::pin(mcp_app::run_mcp_app(cmd, ctx)).await?)),
         Command::Skill { cmd } => Ok(Some(Box::pin(extend::run_skill(cmd, ctx)).await?)),
         Command::Github { cmd } => Ok(Some(Box::pin(ops::run_github(cmd, ctx)).await?)),
         Command::Browser { cmd } => Ok(Some(Box::pin(ops::run_browser(cmd, ctx)).await?)),
