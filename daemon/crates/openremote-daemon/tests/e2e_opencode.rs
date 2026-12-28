@@ -139,7 +139,14 @@ async fn a_chat_whose_app_could_not_start_says_why_and_can_be_started_again() {
         1,
     )
     .await;
-    assert!(dump(&events).contains("ship the notes"));
+    let answered = events.iter().any(|(_, p)| {
+        kind(p) == "message.added"
+            && p["message"]["role"] == "assistant"
+            && p["message"]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("ship the notes"))
+    });
+    assert!(answered, "events:\n{}", dump(&events));
 }
 
 #[tokio::test]
