@@ -26,6 +26,18 @@ export function SplashMark({ className = 'splash-mark', animate = false, tile = 
   )
 }
 
+// The mark in lines alone, one pixel wide at any size, in the colour of the text.
+export function MarkOutline() {
+  return (
+    <svg viewBox="93 93 326 326" fill="none" stroke="currentColor" aria-hidden="true">
+      {[0, 90, 180, 270].map((turn) => (
+        <path key={turn} d={PIECE} transform={`rotate(${turn} 256 256)`} vectorEffect="non-scaling-stroke" />
+      ))}
+      <path d={CENTRE} vectorEffect="non-scaling-stroke" />
+    </svg>
+  )
+}
+
 export default function Splash() {
   const [leaving, setLeaving] = useState(false)
   const [gone, setGone] = useState(false)

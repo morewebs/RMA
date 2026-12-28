@@ -12,6 +12,7 @@ import { useHint, useModelSwitches, usePaletteSource, useShortcut } from './keyb
 import FolderPickerModal from './FolderPickerModal.jsx'
 import { defaultMachine, machinePickerItems, platformLabel, signedIn } from './cloud.js'
 import { HarnessMark } from './brand-marks.jsx'
+import { MarkOutline } from './Splash.jsx'
 import SignInModal from './SignInModal.jsx'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
@@ -2462,6 +2463,7 @@ function NewChatPage({
 
   return (
     <div ref={viewRef} className={`newchat${phone ? ' is-phone' : ''}`} data-home-state={mobileStatus?.kind}>
+      {!mobileStatus && <div className="nc-backdrop" aria-hidden="true"><MarkOutline /></div>}
       {/* The headline stands on the message box and shares its left edge, so the
           two read as one thing. It has the space over a resting box, whatever
           the box does, so nothing written or chosen there moves it. */}

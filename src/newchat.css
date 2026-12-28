@@ -17,6 +17,24 @@
 
 .newchat > .cv-composer { margin-top: auto; }
 
+/* RMA's mark in faint lines, in the space over the headline. It is measured from
+   the page and not from the message box, so a long draft covers it and moves
+   nothing. A pane with no room to spare goes without. */
+.nc-backdrop {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 256px;
+  container-type: size;
+  display: grid;
+  place-items: center;
+  color: rgb(var(--ink-rgb) / 9%);
+  pointer-events: none;
+}
+.nc-backdrop > svg { width: min(62cqmin, 380px); aspect-ratio: 1; }
+@container (max-height: 240px) {
+  .nc-backdrop > svg { display: none; }
+}
+
 /* It ends where the message box starts, so the headline stands on the box and
    rises with a long draft instead of being cut by it. */
 .nc-welcome {
@@ -376,8 +394,11 @@ html[data-reduce-motion] .nc-effort.is-above.is-out {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .nc-backdrop { animation: nc-backdrop-in 600ms var(--motion-out); }
   html:not([data-reduce-motion]) .nc-place-name { animation: ui-settle var(--motion-view) var(--motion-out); }
 }
+
+@keyframes nc-backdrop-in { from { opacity: 0; } }
 
 /* ---- phones ---- */
 
