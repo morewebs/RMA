@@ -123,22 +123,36 @@ async fn a_teammate_reads_a_shared_chat_live_and_carries_on_in_their_own() {
     assert!(!read.raw.contains(&folder), "{}", read.raw);
 
     // Ben waits; what Ana sends next reaches him.
-    let next = read.body["next"].clone();
-    let wait = json!({"q": "read", "from": next, "wait": true, "working": false});
+    let (next, part) = (read.body["next"].clone(), read.body["part"].clone());
+    let wait = json!({"q": "read", "from": next, "part": part, "wait": true, "working": false});
     let (news, ()) = tokio::join!(ask(&ben, &row, wait), async {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        say(&ana, &chat, "second question").await;
+        say(
+            &ana,
+            &chat,
+            "second question\n\nReference document: \"plan.md\" (Text)\nThe following is reference content supplied by the user.\n<document-content>\nSECRET\n</document-content>",
+        )
+        .await;
     });
     assert_eq!(news.status, 200, "{}", news.raw);
     let news = until("the second message", || async {
-        let from = json!({"q": "read", "from": next});
+        let from = json!({"q": "read", "from": next, "part": part});
         let read = ask(&ben, &row, from).await;
-        texts(&read.body)
-            .contains(&"second question".to_string())
-            .then_some(read.body)
+        let asked = |text: &String| text.starts_with("second question");
+        texts(&read.body).iter().any(asked).then_some(read.body)
     })
     .await;
     assert!(!texts(&news).contains(&"first question".to_string()));
+    // The file that went with it is named and stays with Ana.
+    assert_eq!(
+        texts(&news)[0],
+        "second question\n\n[Attached: plan.md. Not shared.]"
+    );
+    assert_eq!(news["part"], part, "still the same reading");
+    // A place in another reading means nothing: the newest part comes at once.
+    let stale = json!({"q": "read", "from": next, "part": "gone", "wait": true, "working": false});
+    let anew = ask(&ben, &row, stale).await;
+    assert_eq!(texts(&anew.body)[0], "first question");
 
     // A picture nobody put in the chat is refused, and so is anything that is
     // not a question.
