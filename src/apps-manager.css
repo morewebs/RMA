@@ -635,79 +635,8 @@
   align-items: center;
 }
 
-.dv-as-cards {
-  display: grid;
-  gap: 8px;
-}
-
-.dv-as-card + .dv-as-card,
 .dv-as-model-row + .dv-as-model-row {
-  border-top: 1px solid var(--line);
-}
-
-.dv-as-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-block: 8px;
-}
-
-.dv-as-card-toggle {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-1);
-  text-align: left;
-  cursor: pointer;
-}
-
-.dv-as-card-title {
-  font-size: 13px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dv-as-badge {
-  color: var(--text-2);
-  font-size: 11px;
-}
-
-.dv-as-meta {
-  color: var(--text-2);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dv-as-pill {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-2);
-}
-
-.dv-as-pill.active,
-.dv-as-pill.saved {
-  color: var(--green);
-}
-
-.dv-as-pill.env {
-  color: var(--accent);
-}
-
-.dv-as-card-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
+  margin-block-start: var(--space-2);
 }
 
 .dv-as-mini {
@@ -730,13 +659,6 @@
 
 .dv-as-mini.danger {
   color: var(--red);
-}
-
-.dv-as-card-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  padding-block: 12px 10px;
 }
 
 .dv-as-models-block {
@@ -854,37 +776,9 @@
 
   .dv-install-more > summary,
   .dv-apps-icon-button,
-  .dv-as-card-actions .dv-as-mini,
   .dv-apps .op-section :is(.op-btn, .op-icon-btn, summary, input) {
     min-height: var(--control-touch);
     min-width: var(--control-touch);
-  }
-
-  .dv-as-card-actions .dv-as-mini { justify-content: center; }
-
-  .dv-as-card-toggle {
-    flex-wrap: wrap;
-    gap: 4px 8px;
-    padding-left: 22px;
-  }
-
-  .dv-as-card-toggle > svg:first-child { margin-left: -22px; }
-
-  .dv-as-card-toggle .dv-as-card-title {
-    flex-basis: 100%;
-    font-size: 14px;
-  }
-
-  .dv-as-card-toggle :is(.dv-as-card-title, .dv-as-meta, .dv-as-badge, .dv-as-pill) {
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-
-  .dv-as-card-toggle :is(.dv-as-meta, .dv-as-badge, .dv-as-pill) {
-    padding: 0;
-    background: transparent;
-    font-size: 12px;
-    font-weight: 400;
   }
 
   .dv-apps .op-section .op-grid-2 { grid-template-columns: minmax(0, 1fr); }
@@ -1380,8 +1274,8 @@
   display: none;
 }
 
-/* An App's own settings: rows that say what is set, under a title for what
-   belongs together. A row that needs more room opens a page in place of the list. */
+/* An App's own settings: rows to set things in, under a title for what belongs
+   together. What is seldom needed is in a fold; only the config file is a page. */
 .as-root,
 .as-body {
   display: grid;
@@ -1420,7 +1314,8 @@
 }
 
 .as-page-head h4,
-.as-group > h4 {
+.as-group > h4,
+.as-group-head > h4 {
   margin: 0;
   color: var(--text-1);
   font: 500 var(--type-section) var(--font-sans);
@@ -1430,10 +1325,15 @@
   margin-inline-end: auto;
 }
 
-/* Under a page's own title, a group's is the quieter one. */
-.as-root[data-page] .as-group > h4 {
-  color: var(--text-2);
-  font: 500 var(--type-ui) var(--font-sans);
+.as-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: 32px;
+}
+
+.as-group > .as-note {
+  margin-block-start: -4px;
 }
 
 .as-group {
@@ -1447,8 +1347,8 @@
   align-items: center;
   gap: var(--space-3);
   inline-size: 100%;
-  min-block-size: 44px;
-  padding: 6px 0;
+  min-block-size: 40px;
+  padding: 3px 0;
   border: 0;
   background: none;
   color: var(--text-1);
@@ -1456,7 +1356,7 @@
   text-align: start;
 }
 
-.as-card > :is(.as-row-link, .as-add) {
+.as-card :is(.as-row-link, .as-add) {
   inline-size: calc(100% + 2 * var(--row-reach));
   margin-inline: calc(-1 * var(--row-reach));
   padding-inline: var(--row-reach);
@@ -1464,16 +1364,22 @@
   cursor: pointer;
 }
 
-.as-card > :is(.as-row-link, .as-add):hover {
+.as-card :is(.as-row-link, .as-add):hover {
   background: var(--surface-hover);
 }
 
-.dv-apps .as-card > button:focus-visible {
+.dv-apps .as-card :is(button.as-row, summary):focus-visible {
   outline-offset: -2px;
 }
 
 .as-row-link > svg {
+  margin-inline-start: -3px;
   color: var(--text-3);
+}
+
+.as-row > .dv-act {
+  flex: none;
+  white-space: nowrap;
 }
 
 .as-add {
@@ -1514,8 +1420,10 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A value reads as text until it is pointed at. */
+/* A value reads as text until it is pointed at, and ends where the other
+   values end. */
 .as-row .dv-as-select-btn {
+  inline-size: calc(100% + 9px);
   justify-content: flex-end;
   border-color: transparent;
   background: transparent;
@@ -1597,8 +1505,8 @@
   flex: 1 1 0;
 }
 
-.as-key-form > input:first-child {
-  flex: 0 1 34%;
+.as-key-form > :is(.as-label, input:first-child) {
+  flex: 0 1 30%;
 }
 
 .as-note {
@@ -1612,17 +1520,28 @@
   display: none;
 }
 
-.as-providers .dv-as-cards {
-  gap: 0;
+.as-empty {
+  padding-block: var(--space-2);
 }
 
-.as-providers .dv-as-card-head {
-  min-block-size: 48px;
-  padding: 5px var(--space-3) 5px 14px;
+.as-provider[data-off] > summary > .as-label {
+  color: var(--text-3);
 }
 
-.as-providers .dv-as-card-body {
-  padding: 0 14px 14px;
+.as-provider-fields {
+  display: grid;
+  gap: var(--space-4);
+  padding-block: var(--space-2) var(--space-4);
+}
+
+.as-provider-actions,
+.as-key-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.as-provider-actions {
+  justify-content: flex-end;
 }
 
 .as-save {
@@ -1654,6 +1573,8 @@
 .as-save [data-tone='error'] { color: var(--red); }
 
 .as-save-slot {
+  position: relative;
+  z-index: 2;
   flex: none;
 }
 
@@ -1675,6 +1596,33 @@
   border-radius: var(--radius-panel);
   background: var(--surface-raised);
   box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+}
+
+/* "Saved" comes after every press, so it is only as wide as its words and takes
+   no room: the rows under it stay in reach, at their own edge. */
+.as-save-slot > .as-save[data-brief] {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: var(--space-2);
+  inline-size: fit-content;
+  max-inline-size: calc(100% - 2 * var(--space-4));
+  min-block-size: 44px;
+  margin: 0 auto;
+  padding: 6px 6px 6px 14px;
+  gap: var(--space-3);
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+}
+
+.as-save-slot > .as-save[data-brief] > span:last-child {
+  padding-inline-end: 8px;
+}
+
+/* A control that is moved to with the keyboard comes to rest above the bar. */
+.as-root :is(button, summary, input, textarea) {
+  scroll-margin-block: 72px 104px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1706,6 +1654,35 @@
 }
 
 @container apps (max-width: 639px) {
+  .as-row,
+  .as-root button.as-row:not(.tg-switch) {
+    min-block-size: 48px;
+    padding-block: 2px;
+  }
+
+  .as-row:has(> .stg-seg) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding-block: 8px;
+  }
+
+  .as-row:has(> .stg-seg) > .as-label {
+    flex-basis: 100%;
+  }
+
+  .as-row > .stg-seg {
+    margin-inline-start: -11px;
+  }
+
+  .as-key-actions {
+    justify-content: flex-end;
+  }
+
+  .as-row.as-key-form {
+    gap: var(--space-2);
+    padding-block: var(--space-2);
+  }
+
   .as-row[data-stack],
   .as-key-form {
     flex-direction: column;
@@ -1719,8 +1696,7 @@
   }
 
   .as-row[data-stack] > .as-words,
-  .as-key-form > input,
-  .as-key-form > input:first-child {
+  .as-key-form > :is(input, .as-label, input:first-child) {
     flex: none;
   }
 

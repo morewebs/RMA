@@ -362,7 +362,24 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     acpApps = []
     cloudSigningIn = false
     appSettings = {
-      opencode: { primary_path: 'opencode.json', settings: { model: 'openai/gpt-5', default_agent: 'build' } },
+      opencode: {
+        primary_path: 'C:\\Users\\you\\.config\\opencode\\opencode.json',
+        settings: {
+          model: 'openai/gpt-5.5',
+          agent: { reviewer: { description: 'Reads a change before it goes in.' } },
+          provider: { lab: { name: 'Lab server', models: { 'qwen3-coder': {} } } },
+          providers: { openrouter: { settings: { apiKey: '__RMA_REDACTED__' } } },
+          permissions: { bash: 'ask' },
+        },
+        auth: {
+          accounts: [
+            { id: 'cred-1', provider: 'openai', label: 'you@example.com', active: true },
+            { id: 'cred-2', provider: 'openai', label: 'work@example.com', active: false },
+            { id: 'cred-3', provider: 'anthropic', label: 'API key', active: true },
+          ],
+          api_keys: [{ name: 'openrouter', provider: 'openrouter', source: 'opencode_json' }],
+        },
+      },
       pi: { primary_path: 'settings.json', secondary_path: 'models.json', settings: {}, models_config: { providers: {} } },
       freehand: { primary_path: 'config.toml', settings: { connections: {} } },
     }
@@ -701,6 +718,27 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           view.settings = body.settings
           if (settingsId === 'pi') view.models_config = body.models_config
         }
+        return reply(res, view)
+      }
+      const authId = path.match(/^\/harnesses\/(opencode|pi|freehand)\/provider-auth$/)?.[1]
+      if (authId && method === 'POST') {
+        const view = appSettings[authId]
+        const auth = { accounts: [], api_keys: [], ...view.auth }
+        const { action, provider, credential_id: credential } = body
+        const keys = auth.api_keys.filter((key) => key.provider !== provider)
+        if (action === 'set_api_key') auth.api_keys = [...keys, { name: provider, provider, source: 'saved' }]
+        else if (action === 'remove_api_key') auth.api_keys = keys
+        else if (action === 'switch_credential') auth.accounts = auth.accounts.map((each) => (each.provider === provider ? { ...each, active: each.id === credential } : each))
+        else auth.accounts = auth.accounts.filter((each) => each.id !== credential)
+        // OpenCode's keys are in its settings file, which the rest leave as it is.
+        if (authId === 'opencode' && action.endsWith('api_key')) {
+          const { [provider]: old, ...others } = view.settings.providers ?? {}
+          const settings = { ...old?.settings }
+          delete settings.apiKey
+          if (action === 'set_api_key') settings.apiKey = '__RMA_REDACTED__'
+          view.settings = { ...view.settings, providers: { ...others, [provider]: { ...old, settings } } }
+        }
+        view.auth = auth
         return reply(res, view)
       }
       // The page a sign-in button opens here, in place of the provider's own.

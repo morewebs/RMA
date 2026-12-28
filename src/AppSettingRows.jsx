@@ -4,14 +4,18 @@ import AppSelectField from './AppSelectField.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
 import { useAnchoredPicker } from './use-anchored-picker.js'
-import { getIn, setIn } from './app-settings.js'
-import { chosen, modelWord, setChoice, setModelWord, setToggle, toggleOn } from './app-settings-pages.js'
+import { Segmented } from './settings-controls.jsx'
+import { chosen, foldSummary, modelWord, setChoice, setModelWord, setToggle, setValue, toggleOn, settingOf } from './app-settings-pages.js'
+import {
+  PERMISSION_PRESETS, PERMISSION_TOOLS, PERMISSION_WORDS, applyPreset, laterRules, permissionFor, permissionPreset, setPermission,
+} from './app-permissions.js'
 
 /** Rows that belong together. The heading is left out where the page's own says it. */
-export function RowGroup({ title, children }) {
+export function RowGroup({ title, note, children }) {
   return (
     <section className="as-group" aria-label={title}>
       {title && <h4>{title}</h4>}
+      {note && <p className="as-note">{note}</p>}
       <div className="as-card">{children}</div>
     </section>
   )
@@ -22,15 +26,29 @@ export function LinkRow({ label, value, onOpen, rowRef }) {
     <button type="button" className="as-row as-row-link" onClick={onOpen} ref={rowRef}>
       <span className="as-label">{label}</span>
       {value && <span className="as-value">{value}</span>}
-      <CaretRight size={14} aria-hidden="true" />
+      <CaretRight size={13} aria-hidden="true" />
     </button>
   )
 }
 
-function Row({ label, hint, htmlFor, stack = false, children }) {
+/** Rows that are seldom needed, one press away and still on the page. */
+function FoldRow({ row, settings, children }) {
+  return (
+    <details className="stg-fold">
+      <summary className="stg-fold-head as-row as-row-link">
+        <span className="as-label">{row.label}</span>
+        <span className="as-value">{foldSummary(settings, row)}</span>
+        <CaretRight size={13} className="stg-fold-caret" aria-hidden="true" />
+      </summary>
+      <div className="stg-fold-body">{children}</div>
+    </details>
+  )
+}
+
+function Row({ app, label, hint, htmlFor, stack = false, children }) {
   const Label = htmlFor ? 'label' : 'span'
   return (
-    <div className="as-row" data-stack={stack || undefined}>
+    <div className="as-row" data-stack={stack || undefined} data-stg={app ? `harness-${app}/${label}` : undefined}>
       <span className="as-label">
         <Label htmlFor={htmlFor}>{label}</Label>
         {hint && <small>{hint}</small>}
@@ -41,46 +59,104 @@ function Row({ label, hint, htmlFor, stack = false, children }) {
 }
 
 /** One setting. `onChange` takes the App's whole settings with it changed. */
-export function SettingRow({ row, settings, onChange, models }) {
+export function SettingRow({ appId, row, settings, onChange, models }) {
   const id = useId()
-  if (row.kind === 'model') return <ModelRow row={row} settings={settings} onChange={onChange} models={models} />
+  const about = { label: row.label, hint: row.hint, app: appId }
+  if (row.kind === 'fold') {
+    return (
+      <FoldRow row={row} settings={settings}>
+        {row.rows.map((each) => <SettingRow key={each.label} appId={appId} row={each} settings={settings} onChange={onChange} models={models} />)}
+      </FoldRow>
+    )
+  }
+  if (row.kind === 'model') return <ModelRow about={about} row={row} settings={settings} onChange={onChange} models={models} />
+  if (row.kind === 'permissions') {
+    return (
+      <Row {...about} hint={permissionPreset(settings) ? undefined : 'Your own mix, set below.'}>
+        <Segmented label={row.label} value={permissionPreset(settings)} options={PERMISSION_PRESETS}
+          onChange={(preset) => onChange(applyPreset(settings, preset))} />
+      </Row>
+    )
+  }
+  if (row.kind === 'tools') return <ToolRows settings={settings} onChange={onChange} />
   if (row.kind === 'toggle') {
     const on = toggleOn(settings, row)
     return (
-      <Row label={row.label} hint={row.hint}>
+      <Row {...about}>
         <Toggle checked={on} label={row.label} onChange={() => onChange(setToggle(settings, row, !on))} />
       </Row>
     )
   }
   if (row.kind === 'choice') {
-    const now = chosen(settings, row)
+    const { id: now, options } = chosen(settings, row)
     return (
-      <Row label={row.label} hint={row.hint}>
+      <Row {...about}>
         <span className="as-control">
-          <AppSelectField label={row.label} value={now.id}
-            options={now.known ? row.options : [...row.options, { id: now.id, label: now.id }]}
-            onChange={(value) => onChange(setChoice(settings, row, value))} />
+          <AppSelectField label={row.label} value={now} options={options} onChange={(value) => onChange(setChoice(settings, row, value))} />
         </span>
       </Row>
     )
   }
+  const value = settingOf(settings, row)
+  // A form of the setting that a field cannot hold is left to the file.
+  if (value && typeof value === 'object' && !(row.kind === 'list' && Array.isArray(value) && value.every((word) => typeof word === 'string'))) {
+    return <Row {...about}><span className="as-value">Set in the config file</span></Row>
+  }
   if (row.kind === 'list') {
     return (
-      <Row label={row.label} hint={row.hint} htmlFor={id} stack>
-        <WordList id={id} label={row.label} placeholder={row.placeholder} lines={row.lines} words={getIn(settings, row.path)}
-          onChange={(words) => onChange(setIn(settings, row.path, words.length ? words : undefined))} />
+      <Row {...about} htmlFor={id} stack>
+        <WordList id={id} label={row.label} placeholder={row.placeholder} lines={row.lines} words={value}
+          onChange={(words) => onChange(setValue(settings, row, words.length ? words : undefined))} />
       </Row>
     )
   }
-  const isNumber = row.kind === 'number'
   return (
-    <Row label={row.label} hint={row.hint} htmlFor={id}>
-      <input id={id} type={isNumber ? 'number' : 'text'} min={isNumber ? 0 : undefined} spellCheck={false}
-        className={`dv-as-input as-control${isNumber ? ' as-number' : ' pv'}`}
-        value={getIn(settings, row.path, '')} placeholder={row.placeholder}
-        onChange={({ target }) => onChange(setIn(settings, row.path,
-          target.value === '' ? undefined : isNumber ? Number(target.value) : target.value))} />
+    <Row {...about} htmlFor={id}>
+      <TypedField id={id} number={row.kind === 'number'} value={value ?? ''} placeholder={row.placeholder}
+        onChange={(next) => onChange(setValue(settings, row, next))} />
     </Row>
+  )
+}
+
+/** Kept while it is typed, and handed on when the person is done with it. */
+function TypedField({ id, number, value, placeholder, onChange }) {
+  const [typed, setTyped] = useState(null)
+  const done = () => {
+    if (typed === null) return
+    setTyped(null)
+    const word = typed.trim()
+    if (word === String(value) || (number && word && !(Number(word) >= 0))) return
+    onChange(word === '' ? undefined : number ? Number(word) : word)
+  }
+  return (
+    <input id={id} type="text" inputMode={number ? 'decimal' : undefined} spellCheck={false} autoComplete="off"
+      className={`dv-as-input as-control${number ? ' as-number' : ' pv'}`}
+      value={typed ?? value} placeholder={placeholder}
+      onChange={({ target }) => setTyped(target.value)} onBlur={done}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') done()
+        else if (event.key === 'Escape' && typed !== null) {
+          event.stopPropagation()
+          setTyped(null)
+        }
+      }} />
+  )
+}
+
+function ToolRows({ settings, onChange }) {
+  const later = laterRules(settings)
+  return (
+    <>
+      {PERMISSION_TOOLS.map(([tool, label]) => {
+        const { word, patterns } = permissionFor(settings, tool)
+        return (
+          <Row key={tool} label={label} hint={patterns ? `${patterns} more ${patterns === 1 ? 'rule' : 'rules'} in the config file` : undefined}>
+            <Segmented label={label} value={word} options={PERMISSION_WORDS} onChange={(next) => onChange(setPermission(settings, tool, next))} />
+          </Row>
+        )
+      })}
+      {later > 0 && <p className="as-note">{later} more {later === 1 ? 'rule' : 'rules'} in the config file can overrule these.</p>}
+    </>
   )
 }
 
@@ -123,7 +199,8 @@ const AUTOMATIC = '\u0000automatic'
 const providerOf = (word) => (word.includes('/') ? word.slice(0, word.indexOf('/')) : null)
 
 /** A model out of the App's own list, or one typed by its ID. */
-function ModelRow({ row, settings, onChange, models }) {
+function ModelRow({ about, row, settings, onChange, models }) {
+  const none = row.none ?? 'Automatic'
   const picker = useAnchoredPicker('app-setting')
   const [typing, setTyping] = useState(null)
   const input = useRef(null)
@@ -145,14 +222,14 @@ function ModelRow({ row, settings, onChange, models }) {
     setTyping(null)
   }
   const items = [
-    { id: AUTOMATIC, name: 'Automatic', group: '' },
+    { id: AUTOMATIC, name: none, group: '' },
     ...(word && !found ? [{ id: word, name: word, group: '', veiled: true }] : []),
     ...list.map((model) => ({
       id: model.model, name: model.display_name || model.model, group: providerOf(model.model) ?? 'Models',
     })),
   ]
   return (
-    <Row label={row.label}>
+    <Row {...about}>
       {isTyping ? (
         <input ref={input} className="dv-as-input as-control pv" aria-label={`${row.label}, model ID`} spellCheck={false}
           value={typing} placeholder="provider/model"
@@ -167,9 +244,9 @@ function ModelRow({ row, settings, onChange, models }) {
           }} />
       ) : (
         <span className="as-control">
-          <button type="button" ref={button} className="dv-as-select-btn" aria-label={`${row.label}: ${found?.display_name ?? (word || 'Automatic')}`}
+          <button type="button" ref={button} className="dv-as-select-btn" aria-label={`${row.label}: ${found?.display_name ?? (word || none)}`}
             {...picker.trigger('model')}>
-            <span className={found || !word ? undefined : 'pv'}>{found?.display_name ?? (word || 'Automatic')}</span>
+            <span className={found || !word ? undefined : 'pv'}>{found?.display_name ?? (word || none)}</span>
             <CaretDown size={13} aria-hidden="true" />
           </button>
           {picker.isOpen('model') && (

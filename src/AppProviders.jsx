@@ -1,16 +1,16 @@
-import { useState } from 'react'
-import { CaretDown, CaretRight, Plus, Trash } from '@phosphor-icons/react'
+import { useEffect, useRef, useState } from 'react'
+import { CaretRight, Plus, Trash } from '@phosphor-icons/react'
 import AppSelectField from './AppSelectField.jsx'
 import PickerMenu from './PickerMenu.jsx'
+import Toggle from './Toggle.jsx'
+import { addChoices, providerName, providerRows, setProviderOn } from './app-providers.js'
 import { useAnchoredPicker } from './use-anchored-picker.js'
 import {
   OPENCODE_PACKAGES,
   PI_APIS,
-  PROVIDER_PRESETS,
   REDACTED_SECRET,
   apiKeyStatus,
   getIn,
-  olderProviders,
   presetProviderConfig,
   providersMap,
   setIn,
@@ -21,277 +21,207 @@ import {
 const FREEHAND_EFFORTS = ['', 'none', 'low', 'medium', 'high', 'xhigh', 'max']
 const FREEHAND_TIERS = ['', 'default', 'flex', 'priority']
 
-export default function AppProvidersEditor({ appId, settings, modelsConfig, onChange }) {
+const FIELDS = { opencode: OpenCodeProviderFields, pi: PiProviderFields, freehand: FreehandConnectionFields }
+const SHOWN = 6
+
+function withoutSavedKey(entry) {
+  if (entry?.apiKey === REDACTED_SECRET) return { ...entry, apiKey: '' }
+  if (entry?.settings?.apiKey === REDACTED_SECRET) return { ...entry, settings: { ...entry.settings, apiKey: '' } }
+  return entry
+}
+
+/** A server the person set up from nothing, in the shape the App keeps. */
+function blankEntry(appId, id) {
+  const { config } = presetProviderConfig(appId, 'openai-compatible')
+  if (appId === 'pi') return { ...config, apiKey: '' }
+  return appId === 'opencode' ? { ...config, name: id, settings: { ...config.settings, apiKey: '' } } : { ...config, name: id }
+}
+
+/**
+ * Every provider the App can use, one line each: who is signed in, whether it
+ * has a key, how many models. A line opens to what can be changed about it.
+ * `onChange` is one press and is saved at once, as `onAuth` is for sign-ins and
+ * keys. `onEdit` is a server's own form, which waits for Save.
+ */
+export default function AppProviders({ appId, appName, settings, modelsConfig, view, busy, notice, onDismiss, onChange, onEdit, onAuth, onSignIn, onFindServer, onOpenFile }) {
   const entries = providersMap(appId, settings, modelsConfig)
-  const existingIds = new Set(Object.keys(entries))
-  const [expanded, setExpanded] = useState(() => new Set())
+  const rows = providerRows(appId, { settings, modelsConfig, view })
+  const [open, setOpen] = useState(null)
+  const [all, setAll] = useState(false)
+  const [keyFor, setKeyFor] = useState(null)
   const picker = useAnchoredPicker('app-provider')
+  const addButton = useRef(null)
+  const title = appId === 'freehand' ? 'Connections' : 'Providers'
+  // One that was just added is last, and must be in view.
+  const shown = all || rows.length <= SHOWN + 1 ? rows : rows.filter((row, at) => at < SHOWN || row.id === open)
 
-  const updateMap = (nextMap) => {
-    onChange(setProvidersMap(appId, settings, modelsConfig, nextMap))
+  const updateMap = (next, base = settings) => onEdit(setProvidersMap(appId, base, modelsConfig, next))
+
+  const addEntry = (id, entry) => {
+    updateMap({ ...entries, [id]: entry })
+    setOpen(id)
   }
 
-  const toggleExpand = (id) => {
-    setExpanded((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }
-
-  const addPreset = (presetId) => {
-    const preset = presetProviderConfig(appId, presetId, existingIds)
-    updateMap({ ...entries, [preset.id]: preset.config })
-    setExpanded((prev) => new Set(prev).add(preset.id))
-  }
-
-  const addBlank = () => {
-    const id = uniqueId(existingIds, appId === 'freehand' ? 'connection' : 'custom')
-    let config
-    if (appId === 'pi') {
-      config = {
-        baseUrl: 'https://api.example.com/v1',
-        api: 'openai-completions',
-        apiKey: '',
-        models: [{ id: 'custom-model', name: 'Custom Model', reasoning: false, input: ['text'], contextWindow: 128000, maxTokens: 16384 }],
-      }
-    } else if (appId === 'opencode') {
-      config = {
-        name: id,
-        package: '@ai-sdk/openai-compatible',
-        settings: { baseURL: 'https://api.example.com/v1', apiKey: '' },
-        models: {
-          'custom-model': {
-            name: 'Custom Model',
-            limit: { context: 128000, output: 16384 },
-            capabilities: { reasoning: false, attachment: false, toolcall: true },
-          },
-        },
-      }
+  const add = (choice) => {
+    picker.close()
+    const [kind, name] = choice.split(':')
+    const taken = new Set(rows.map((row) => row.id))
+    if (kind === 'sign-in') onSignIn()
+    else if (kind === 'find') onFindServer()
+    else if (kind === 'key') setKeyFor({ id: name, fixed: Boolean(name) })
+    else if (kind === 'blank') {
+      const id = uniqueId(taken, appId === 'freehand' ? 'connection' : 'custom')
+      addEntry(id, blankEntry(appId, id))
     } else {
-      config = {
-        name: id,
-        config: {
-          provider: 'openai',
-          model: 'gpt-4o',
-          api_base: 'https://api.openai.com/v1',
-          api_key_env: 'OPENAI_API_KEY',
-          auth: 'api_key',
-        },
-      }
+      const preset = presetProviderConfig(appId, name, taken)
+      addEntry(preset.id, preset.config)
     }
-    updateMap({ ...entries, [id]: config })
-    setExpanded((prev) => new Set(prev).add(id))
   }
 
   const removeEntry = (id) => {
     const next = { ...entries }
     delete next[id]
-    let nextSettings = settings
-    if (appId === 'freehand' && settings?.active_connection === id) {
-      nextSettings = setIn(settings, ['active_connection'], '')
-    }
-    onChange(setProvidersMap(appId, nextSettings, modelsConfig, next))
+    setOpen(null)
+    updateMap(next, appId === 'freehand' && settings?.active_connection === id ? setIn(settings, ['active_connection'], '') : settings)
   }
 
-  const patchEntry = (id, nextEntry) => {
-    updateMap({ ...entries, [id]: nextEntry })
+  const renameEntry = (from, typed) => {
+    const id = typed.trim()
+    if (!id || id === from || Object.hasOwn(entries, id)) return
+    setOpen(id)
+    // A saved key is kept under the old ID and cannot be read here, so it is asked for again.
+    updateMap(Object.fromEntries(Object.entries(entries).map(([key, entry]) => (key === from ? [id, withoutSavedKey(entry)] : [key, entry]))),
+      appId === 'freehand' && settings?.active_connection === from ? setIn(settings, ['active_connection'], id) : settings)
   }
 
-  const renameEntry = (oldId, rawNext) => {
-    const clean = rawNext.trim()
-    if (!clean || clean === oldId || Object.hasOwn(entries, clean)) return
-    const next = {}
-    for (const [k, v] of Object.entries(entries)) {
-      next[k === oldId ? clean : k] = v
-    }
-    let nextSettings = settings
-    if (appId === 'freehand' && settings?.active_connection === oldId) {
-      nextSettings = setIn(settings, ['active_connection'], clean)
-    }
-    setExpanded((prev) => {
-      const updated = new Set(prev)
-      if (updated.delete(oldId)) updated.add(clean)
-      return updated
-    })
-    onChange(setProvidersMap(appId, nextSettings, modelsConfig, next))
-  }
-
-  const ids = Object.keys(entries)
-  const noun = appId === 'freehand' ? 'connection' : 'provider'
-
-  // An older OpenCode file keeps them in another place and another shape.
-  const older = appId === 'opencode' ? Object.keys(olderProviders(settings)) : []
-
+  const Fields = FIELDS[appId]
   return (
-    <section className="as-group as-providers" aria-label={appId === 'freehand' ? 'Connections' : 'Providers'}>
-      <div className="as-card">
-        {older.map((id) => (
-          <div className="as-row" key={`older:${id}`}>
-            <span className="as-label"><span className="pv">{id}</span><small>Set up in an older format. Change it in the config file.</small></span>
-          </div>
-        ))}
-        {ids.length > 0 && (
-        <div className="dv-as-cards">
-          {ids.map((id) => {
-            const entry = entries[id] ?? {}
-            const isOpen = expanded.has(id)
-            if (appId === 'freehand') {
-              const active = settings?.active_connection === id
-              const cfg = entry.config ?? {}
-              return (
-                <div className="dv-as-card" key={id}>
-                  <div className="dv-as-card-head">
-                    <button
-                      type="button"
-                      className="dv-as-card-toggle"
-                      aria-expanded={isOpen}
-                      onClick={() => toggleExpand(id)}
-                    >
-                      {isOpen ? <CaretDown size={14} /> : <CaretRight size={14} />}
-                      <span className="dv-as-card-title">{entry.name || id}</span>
-                      {entry.name && entry.name !== id && <code className="dv-as-badge pv">{id}</code>}
-                      {active && <span className="dv-as-pill active">Active</span>}
-                      {cfg.model && <span className="dv-as-meta pv">{cfg.model}</span>}
-                    </button>
-                    <div className="dv-as-card-actions">
-                      {!active && (
-                        <button
-                          type="button"
-                          className="dv-as-mini"
-                          onClick={() => onChange({ settings: setIn(settings, ['active_connection'], id), modelsConfig })}
-                        >
-                          Set active
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="dv-as-mini danger"
-                        title={`Remove ${id}`}
-                        aria-label={`Remove ${id}`}
-                        onClick={() => removeEntry(id)}
-                      >
-                        <Trash size={13} />
-                      </button>
-                    </div>
-                  </div>
-                  {isOpen && (
-                    <div className="dv-as-card-body">
-                      <FreehandConnectionFields
-                        id={id}
-                        entry={entry}
-                        onRename={(nextId) => renameEntry(id, nextId)}
-                        onPatch={(nextEntry) => patchEntry(id, nextEntry)}
-                      />
-                    </div>
-                  )}
-                </div>
-              )
-            }
-
-            if (appId === 'pi') {
-              const models = Array.isArray(entry.models) ? entry.models : []
-              const keyInfo = apiKeyStatus('pi', entry.apiKey)
-              return (
-                <div className="dv-as-card" key={id}>
-                  <div className="dv-as-card-head">
-                    <button
-                      type="button"
-                      className="dv-as-card-toggle"
-                      aria-expanded={isOpen}
-                      onClick={() => toggleExpand(id)}
-                    >
-                      {isOpen ? <CaretDown size={14} /> : <CaretRight size={14} />}
-                      <span className="dv-as-card-title pv">{id}</span>
-                      <span className="dv-as-meta">{models.length} {models.length === 1 ? 'model' : 'models'}</span>
-                      <span className={`dv-as-pill ${keyInfo.kind}`}>{keyInfo.label}</span>
-                    </button>
-                    <div className="dv-as-card-actions">
-                      <button
-                        type="button"
-                        className="dv-as-mini danger"
-                        title={`Remove ${id}`}
-                        aria-label={`Remove ${id}`}
-                        onClick={() => removeEntry(id)}
-                      >
-                        <Trash size={13} />
-                      </button>
-                    </div>
-                  </div>
-                  {isOpen && (
-                    <div className="dv-as-card-body">
-                      <PiProviderFields
-                        id={id}
-                        entry={entry}
-                        onRename={(nextId) => renameEntry(id, nextId)}
-                        onPatch={(nextEntry) => patchEntry(id, nextEntry)}
-                      />
-                    </div>
-                  )}
-                </div>
-              )
-            }
-
-            const ocModels = entry.models && typeof entry.models === 'object' ? Object.keys(entry.models) : []
-            const keyInfo = apiKeyStatus('opencode', getIn(entry, ['settings', 'apiKey'], ''))
-            return (
-              <div className="dv-as-card" key={id}>
-                <div className="dv-as-card-head">
-                  <button
-                    type="button"
-                    className="dv-as-card-toggle"
-                    aria-expanded={isOpen}
-                    onClick={() => toggleExpand(id)}
-                  >
-                    {isOpen ? <CaretDown size={14} /> : <CaretRight size={14} />}
-                    <span className="dv-as-card-title">{entry.name || id}</span>
-                    {entry.name && entry.name !== id && <code className="dv-as-badge pv">{id}</code>}
-                    <span className="dv-as-meta">{ocModels.length} {ocModels.length === 1 ? 'model' : 'models'}</span>
-                    <span className={`dv-as-pill ${keyInfo.kind}`}>{keyInfo.label}</span>
-                  </button>
-                  <div className="dv-as-card-actions">
-                    <button
-                      type="button"
-                      className="dv-as-mini danger"
-                      title={`Remove ${id}`}
-                      aria-label={`Remove ${id}`}
-                      onClick={() => removeEntry(id)}
-                    >
-                      <Trash size={13} />
-                    </button>
-                  </div>
-                </div>
-                {isOpen && (
-                  <div className="dv-as-card-body">
-                    <OpenCodeProviderFields
-                      id={id}
-                      entry={entry}
-                      onRename={(nextId) => renameEntry(id, nextId)}
-                      onPatch={(nextEntry) => patchEntry(id, nextEntry)}
-                    />
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
+    <section className="as-group as-providers" aria-label={title}>
+      <div className="as-group-head">
+        <h4>{title}</h4>
+        <button type="button" className="dv-act" ref={addButton} {...picker.trigger('add')}><Plus size={14} aria-hidden="true" />Add</button>
+        {picker.isOpen('add') && (
+          <PickerMenu label={`Add to ${appName}`} searchPlaceholder="Search providers" groups={[]}
+            items={addChoices(appId, { signIn: Boolean(onSignIn), find: Boolean(onFindServer) })} onChoose={add} {...picker.menu} />
         )}
-        <button type="button" className="as-row as-add" {...picker.trigger('add')}>
-          <Plus size={15} aria-hidden="true" />Add a {noun}
-        </button>
       </div>
-      {picker.isOpen('add') && (
-        <PickerMenu label={`Add a ${noun}`} hideSearch groups={null}
-          items={[...PROVIDER_PRESETS.map((preset) => ({ id: preset.id, name: preset.label })), { id: 'blank', name: 'Something else' }]}
-          onChoose={(id) => {
-            picker.close()
-            if (id === 'blank') addBlank()
-            else addPreset(id)
-          }}
-          {...picker.menu} align="left" />
+      <div className="as-card">
+        {keyFor && (
+          <KeyForm appId={appId} {...keyFor} busy={busy}
+            onCancel={() => { setKeyFor(null); onDismiss(); addButton.current?.focus() }}
+            onSave={async (id, secret) => {
+              const saved = await onAuth({ action: 'set_api_key', provider: id, api_key: secret }, `Saved the key for ${providerName(id)}`)
+              if (!saved) return
+              setKeyFor(null)
+              setOpen(id)
+            }} />
+        )}
+        {keyFor && notice && <p className="dv-as-error-line" role="alert">{notice}</p>}
+        {!rows.length && !keyFor && <p className="as-note as-empty">{appId === 'opencode' ? 'OpenCode uses its own free models until you add one.' : 'None yet.'}</p>}
+        {shown.map((row) => (
+          <details className="stg-fold as-provider" key={row.id} open={open === row.id} data-off={!row.on || undefined}
+            onToggle={({ currentTarget }) => {
+              if (currentTarget.open) setOpen(row.id)
+              else setOpen((now) => (now === row.id ? null : now))
+            }}>
+            <summary className="stg-fold-head as-row as-row-link">
+              <span className="as-label pv">{row.name}</span>
+              <span className="as-value"><span className="pv">{row.detail}</span>{row.active ? ' · In use' : ''}{row.on ? '' : ' · Off'}</span>
+              <CaretRight size={13} className="stg-fold-caret" aria-hidden="true" />
+            </summary>
+            <div className="stg-fold-body">
+              {appId === 'opencode' && (
+                <div className="as-row">
+                  <span className="as-label">Use this provider</span>
+                  <Toggle checked={row.on} label={`Use ${row.name}`} onChange={() => onChange({ settings: setProviderOn(settings, row.id, !row.on), modelsConfig })} />
+                </div>
+              )}
+              {row.accounts.map((account) => <AccountRow key={account.id ?? 'chatgpt'} account={account} canUse={appId !== 'pi'} busy={busy} onAuth={onAuth} />)}
+              {!row.entry && row.keys.map((key) => (
+                <div className="as-row" key={key.name}>
+                  <span className="as-label">API key</span>
+                  <button type="button" className="dv-act" disabled={busy} onClick={() => setKeyFor({ id: row.id, fixed: true })}>Replace</button>
+                  <button type="button" className="dv-act" disabled={busy}
+                    onClick={() => onAuth({ action: 'remove_api_key', provider: key.provider || key.name }, `Removed the key for ${row.name}`)}>Remove</button>
+                </div>
+              ))}
+              {row.older && (
+                <div className="as-row">
+                  <span className="as-label">Set up in the config file</span>
+                  <button type="button" className="dv-act" onClick={onOpenFile}>Open the file</button>
+                </div>
+              )}
+              {row.entry && open === row.id && (
+                <div className="as-provider-fields">
+                  <Fields id={row.id} entry={row.entry} onRename={(id) => renameEntry(row.id, id)}
+                    onPatch={(entry) => updateMap({ ...entries, [row.id]: entry })} />
+                  <div className="as-provider-actions">
+                    {appId === 'freehand' && !row.active && (
+                      <button type="button" className="dv-act" onClick={() => onChange({ settings: setIn(settings, ['active_connection'], row.id), modelsConfig })}>Use this connection</button>
+                    )}
+                    <button type="button" className="dv-act dv-apps-danger" onClick={() => removeEntry(row.id)}><Trash size={14} aria-hidden="true" />Remove</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </details>
+        ))}
+        {shown.length < rows.length && (
+          <button type="button" className="as-row as-add" onClick={() => setAll(true)}>Show all {rows.length}</button>
+        )}
+      </div>
+      {((!keyFor && notice) || view.auth?.probe_error) && (
+        <p className="dv-as-error-line" role="status">{(!keyFor && notice) || view.auth.probe_error}</p>
       )}
     </section>
+  )
+}
+
+function AccountRow({ account, canUse, busy, onAuth }) {
+  const name = account.label || account.id
+  return (
+    <div className="as-row">
+      <span className="as-label"><span className="pv">{name}</span>{account.active && account.id && <small>In use</small>}</span>
+      {!account.active && canUse && (
+        <button type="button" className="dv-act" disabled={busy} aria-label={`Use ${name}`}
+          onClick={() => onAuth({ action: 'switch_credential', provider: account.provider, credential_id: account.id }, `Now using ${name}`)}>Use</button>
+      )}
+      <button type="button" className="dv-act" disabled={busy} aria-label={`Sign out ${name}`}
+        onClick={() => onAuth({ action: 'sign_out_chatgpt', provider: account.provider, ...(account.id ? { credential_id: account.id } : {}) }, `Signed out ${name}`)}>Sign out</button>
+    </div>
+  )
+}
+
+/** A key, and the provider's name where it is not one from the list. */
+function KeyForm({ appId, id, fixed, busy, onSave, onCancel }) {
+  const [name, setName] = useState(id)
+  const [secret, setSecret] = useState('')
+  const provider = fixed ? id : name.trim()
+  const naming = appId === 'freehand' ? 'Variable, like OPENAI_API_KEY' : 'Provider ID, like cerebras'
+  const first = useRef(null)
+  useEffect(() => { first.current?.focus() }, [id, fixed])
+  return (
+    <form className="as-row as-key-form"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (provider && secret.trim()) onSave(provider, secret.trim())
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return
+        event.preventDefault()
+        event.stopPropagation()
+        onCancel()
+      }}>
+      {fixed ? <span className="as-label">{providerName(id)}</span>
+        : <input ref={first} type="text" className="dv-as-input pv" value={name} spellCheck={false} aria-label={naming} placeholder={naming}
+          onChange={({ target }) => setName(target.value)} />}
+      <input ref={fixed ? first : undefined} type="password" className="dv-as-input" value={secret} autoComplete="off"
+        aria-label={`API key for ${providerName(provider) || 'the provider'}`} placeholder="Paste its key" onChange={({ target }) => setSecret(target.value)} />
+      <span className="as-key-actions">
+        <button type="button" className="dv-act" onClick={onCancel}>Cancel</button>
+        <button type="submit" className="dv-act dv-apps-primary" disabled={busy || !provider || !secret.trim()}>Save key</button>
+      </span>
+    </form>
   )
 }
 

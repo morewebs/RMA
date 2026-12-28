@@ -4,6 +4,7 @@ import {
   REDACTED_SECRET,
   apiKeyStatus,
   buildSavePayload,
+  carryChanges,
   isDraftDirty,
   isEnvVarRef,
   presetProviderConfig,
@@ -66,6 +67,21 @@ test('providersMap, setProvidersMap, and setIn update cleanly without mutating i
   })
   assert.ok(updated.modelsConfig.providers.openrouter)
   assert.equal(originalModels.providers.openrouter, undefined)
+})
+
+test('a setting that is taken out leaves nothing behind', () => {
+  assert.deepEqual(setIn({ a: { b: { c: 1 } }, d: 2 }, ['a', 'b', 'c'], undefined), { d: 2 })
+  assert.deepEqual(setIn({ a: { b: 1, c: 2 } }, ['a', 'b'], undefined), { a: { c: 2 } })
+  assert.deepEqual(setIn({ a: {} }, ['a', 'b'], undefined), { a: {} })
+})
+
+test('a save keeps what was written to the file in the meantime', () => {
+  const from = { model: 'a', share: 'auto', providers: { x: { name: 'X' }, y: {} } }
+  const to = { share: 'auto', providers: { x: { name: 'New' } } }
+  const onto = { model: 'a', share: 'manual', theme: 'dark', providers: { x: { name: 'X', url: 'u' }, y: {}, z: {} } }
+  assert.deepEqual(carryChanges(from, to, onto), { share: 'manual', theme: 'dark', providers: { x: { name: 'New', url: 'u' }, z: {} } })
+  assert.equal(carryChanges(from, structuredClone(from), onto), onto)
+  assert.deepEqual(carryChanges({ list: [1] }, { list: [1, 2] }, { list: [3] }), { list: [1, 2] })
 })
 
 test('JSON validator, dirty check, and save payload builder enforce contract', () => {

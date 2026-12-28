@@ -21,14 +21,6 @@ export const OPENCODE_PACKAGES = [
   { id: '@openrouter/ai-sdk-provider', label: 'OpenRouter (@openrouter/ai-sdk-provider)' },
 ]
 
-export const PROVIDER_PRESETS = [
-  { id: 'ollama', label: 'Ollama (local)' },
-  { id: 'lmstudio', label: 'LM Studio (local)' },
-  { id: 'openrouter', label: 'OpenRouter' },
-  { id: 'openai-compatible', label: 'OpenAI compatible' },
-  { id: 'anthropic-compatible', label: 'Anthropic compatible' },
-]
-
 export function cloneJson(value) {
   return value == null ? null : structuredClone(value)
 }
@@ -62,23 +54,54 @@ export function getIn(obj, path, fallback = undefined) {
   return cur === undefined ? fallback : cur
 }
 
+const isMap = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+
+/** The same settings with one changed. `undefined` takes it out, and what held only it. */
 export function setIn(obj, path, value) {
-  const root = obj && typeof obj === 'object' && !Array.isArray(obj) ? structuredClone(obj) : {}
+  const root = isMap(obj) ? structuredClone(obj) : {}
+  if (value === undefined) return withoutIn(root, path)
   let cur = root
-  for (let i = 0; i < path.length - 1; i += 1) {
-    const key = path[i]
-    if (!cur[key] || typeof cur[key] !== 'object' || Array.isArray(cur[key])) {
-      cur[key] = {}
-    }
+  for (const key of path.slice(0, -1)) {
+    if (!isMap(cur[key])) cur[key] = {}
     cur = cur[key]
   }
-  const leaf = path[path.length - 1]
-  if (value === undefined) {
-    delete cur[leaf]
-  } else {
-    cur[leaf] = value
+  cur[path.at(-1)] = value
+  return root
+}
+
+function withoutIn(root, path) {
+  const holders = [root]
+  for (const key of path.slice(0, -1)) {
+    const next = holders.at(-1)[key]
+    if (!isMap(next)) return root
+    holders.push(next)
+  }
+  if (!Object.hasOwn(holders.at(-1), path.at(-1))) return root
+  for (let at = path.length - 1; at >= 0; at -= 1) {
+    delete holders[at][path[at]]
+    if (Object.keys(holders[at]).length) break
   }
   return root
+}
+
+const same = (a, b) => a === b || (JSON.stringify(a) ?? null) === (JSON.stringify(b) ?? null)
+
+/**
+ * What changed between `from` and `to`, put on top of `onto`: a file that was
+ * edited elsewhere in the meantime keeps those edits, and what was taken out
+ * stays out. A list counts as one value.
+ */
+export function carryChanges(from, to, onto) {
+  if (same(from, to)) return onto
+  if (!isMap(to) || !isMap(onto)) return to
+  const before = isMap(from) ? from : {}
+  const next = { ...onto }
+  for (const key of new Set([...Object.keys(before), ...Object.keys(to)])) {
+    if (same(before[key], to[key])) continue
+    if (!Object.hasOwn(to, key)) delete next[key]
+    else next[key] = carryChanges(before[key], to[key], onto[key])
+  }
+  return next
 }
 
 export function parseCsvWords(text) {

@@ -117,6 +117,7 @@ export function AppsManager({
     thisDevice,
     apiFor,
     modelsFor,
+    refreshModels,
     installHarness,
     updateHarness,
     checkAppUpdates,
@@ -429,7 +430,7 @@ export function AppsManager({
           keysHere={keysStayHere({ web, phone: isMobile, deviceId, thisDevice })}
           accountRevision={accountRevision}
           onOpenModels={openModels}
-          loadModels={() => modelsFor(app.id, deviceId)}
+          loadModels={({ fresh }) => (fresh ? refreshModels(app.id, deviceId) : modelsFor(app.id, deviceId))}
           saveSlot={saveSlot}
           onPageChange={paneToTop}
         />}

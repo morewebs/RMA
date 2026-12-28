@@ -16,6 +16,8 @@
 import { CATALOG, GROUPS } from './shortcuts.js'
 import { scoreRow, wanted } from './text-match.js'
 import { harnessName } from './harness-names.js'
+import { settingRows } from './app-settings-pages.js'
+import { PERMISSION_TOOLS } from './app-permissions.js'
 import { text } from './shape.js'
 import { chatLabel } from './bot-names.js'
 import { pluginSlug } from './plugin-runtime.js'
@@ -323,6 +325,16 @@ export function dynamicEntries({
       detail: h.available ? 'Installed on this machine.' : 'This app is not installed on this machine.',
       terms: ['harness', 'app', 'apps', 'cli', 'install', 'update', 'upgrade', 'configure', 'agent', h.id],
     })),
+    // What can be set on that App's page, by the words its rows have.
+    ...harnessList.filter((h) => h.available).flatMap((h) => settingRows(h.id)
+      .filter((row) => row.label && !['tools', 'file'].includes(row.kind))
+      .map((row) => ({
+        key: `harness-${h.id}/${row.label}`,
+        section: 'harnesses',
+        label: row.label,
+        detail: `${harnessName(h.id)} setting`,
+        terms: [h.id, ...(row.kind === 'permissions' ? ['permission', 'approval', ...PERMISSION_TOOLS.map(([, label]) => label)] : row.path ?? []).map(String)],
+      }))),
     ...servers.map((p) => ({
       key: `mcp-${p.id}`,
       section: 'mcp-servers',

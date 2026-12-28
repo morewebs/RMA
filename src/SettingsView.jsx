@@ -49,6 +49,8 @@ const COMPACT_WIDTH = 680
 // Inside the web console's own frame there is no rail to leave room for.
 const COMPACT_PAGE_WIDTH = 480
 const MAX_RESULTS = 24
+// `harness-<App>`, or `harness-<App>/<row>` for one of its own settings.
+const appOf = (key) => key.slice('harness-'.length).split('/')[0]
 
 // The window around the pages: the rail and the phone directory, the search,
 // and landing on a row. Each page is a file in settings-pages/ and keeps its
@@ -224,7 +226,7 @@ export default function SettingsView({
     setVisit((n) => n + 1)
     setFlash(key ?? landing(id))
     if (typeof key === 'string' && key.startsWith('harness-')) {
-      setSelectedAppTarget({ id: key.slice('harness-'.length), nonce: Date.now() })
+      setSelectedAppTarget({ id: appOf(key), nonce: Date.now() })
     }
   }
 
@@ -233,7 +235,7 @@ export default function SettingsView({
     if (embedded) {
       setFlash(target.key ?? landing(target.section))
       if (target.key?.startsWith('harness-')) {
-        setSelectedAppTarget({ id: target.key.slice('harness-'.length), nonce: Date.now() })
+        setSelectedAppTarget({ id: appOf(target.key), nonce: Date.now() })
       }
     } else {
       focusNext.current = 'panel'

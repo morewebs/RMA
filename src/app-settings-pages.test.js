@@ -1,20 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  APP_PAGES, chosen, modelWord, pageSummary, pageTitle, setChoice, setModelWord, setToggle, toggleOn,
+  APP_PAGES, chosen, foldSummary, modelWord, setChoice, setModelWord, setToggle, settingRows, toggleOn,
 } from './app-settings-pages.js'
 
-const rowsOf = (appId) => [...APP_PAGES[appId].home, ...Object.values(APP_PAGES[appId].pages).flat()].flatMap((group) => group.rows)
-const rowAt = (appId, path) => rowsOf(appId).find((row) => row.path?.join('.') === path)
+const rowAt = (appId, path) => settingRows(appId).find((row) => row.path?.join('.') === path)
+const pick = (settings, row) => chosen(settings, row).id
 
-test('every row is one setting, in one place, and every page can be reached', () => {
+test('every row is one setting, in one place, with a name of its own', () => {
   for (const appId of Object.keys(APP_PAGES)) {
-    const paths = rowsOf(appId).filter((row) => row.path).map((row) => row.path.join('.'))
+    const rows = settingRows(appId)
+    const paths = rows.filter((row) => row.path).map((row) => row.path.join('.'))
     assert.equal(new Set(paths).size, paths.length, appId)
-    const linked = APP_PAGES[appId].home.flatMap((group) => group.rows).filter((row) => row.kind === 'page').map((row) => row.id)
-    for (const id of Object.keys(APP_PAGES[appId].pages)) assert.ok(linked.includes(id), `${appId}: ${id}`)
-    for (const id of linked) assert.ok(pageTitle(appId, id))
+    // The search points at a row by its label.
+    assert.equal(new Set(rows.map((row) => row.label)).size, rows.length, appId)
+    assert.equal(APP_PAGES[appId].filter((group) => group.kind === 'providers').length, 1, appId)
+    assert.equal(rows.filter((row) => row.kind === 'file').length, 1, appId)
   }
+  assert.deepEqual(settingRows('claude'), [])
 })
 
 test('a switch that is on by default is off only when the file says so', () => {
@@ -24,6 +27,12 @@ test('a switch that is on by default is off only when the file says so', () => {
   assert.equal(toggleOn({}, rowAt('opencode', 'compaction.background')), false)
 })
 
+test('web search is taken out of the file when it is on, since OpenCode skips `true`', () => {
+  const row = rowAt('opencode', 'websearch')
+  assert.deepEqual(setToggle({}, row, false), { websearch: false })
+  assert.deepEqual(setToggle({ websearch: false }, row, true), {})
+})
+
 test('turning Freehand compaction off keeps the settings that go with it', () => {
   const row = rowAt('freehand', 'compaction')
   assert.deepEqual(setToggle({ compaction: { model: 'small' } }, row, false), { compaction: { model: 'small', enabled: false } })
@@ -31,11 +40,30 @@ test('turning Freehand compaction off keeps the settings that go with it', () =>
 })
 
 test('a choice writes what the App reads, and one it does not know is shown as it is', () => {
-  const row = rowAt('opencode', 'snapshot')
-  assert.deepEqual(setChoice({}, row, 'false'), { snapshot: false })
-  assert.deepEqual(chosen({ snapshot: false }, row), { id: 'false', known: true })
-  assert.deepEqual(setChoice({ snapshot: false }, row, ''), {})
-  assert.deepEqual(chosen({ snapshot: 'hourly' }, row), { id: 'hourly', known: false })
+  const row = rowAt('opencode', 'autoupdate')
+  assert.deepEqual(setChoice({}, row, 'disable'), { autoupdate: false })
+  assert.equal(pick({ autoupdate: false }, row), 'disable')
+  assert.equal(pick({ autoupdate: 'notify' }, row), 'notify')
+  assert.deepEqual(setChoice({ autoupdate: false }, row, ''), {})
+  const odd = chosen({ autoupdate: 'hourly' }, row)
+  assert.equal(odd.id, 'hourly')
+  assert.equal(odd.options.at(-1).label, 'hourly')
+})
+
+test('a setting the file has under its newer name is changed there', () => {
+  const updates = rowAt('opencode', 'autoupdate')
+  assert.equal(pick({ update: 'disable' }, updates), 'disable')
+  assert.deepEqual(setChoice({ update: 'notify' }, updates, 'disable'), { update: 'disable' })
+  assert.deepEqual(setToggle({ snapshots: true }, rowAt('opencode', 'snapshot'), false), { snapshots: false })
+  const planning = rowAt('opencode', 'agent.plan.model')
+  assert.deepEqual(setModelWord({}, planning, 'openai/a'), { agent: { plan: { model: 'openai/a' } } })
+  assert.deepEqual(setModelWord({ agents: { plan: { mode: 'primary' } } }, planning, 'openai/a'), { agents: { plan: { mode: 'primary', model: 'openai/a' } } })
+})
+
+test('a chat can start in an agent of the person’s own, not in a helper', () => {
+  const row = rowAt('opencode', 'default_agent')
+  const settings = { agent: { reviewer: {}, plan: {}, title: {}, digger: { mode: 'subagent' } } }
+  assert.deepEqual(chosen(settings, row).options.map(({ id }) => id), ['', 'build', 'plan', 'reviewer'])
 })
 
 test('a default model is one word, also for an App that keeps its provider apart', () => {
@@ -48,12 +76,10 @@ test('a default model is one word, also for an App that keeps its provider apart
   assert.deepEqual(setModelWord({}, opencode, 'openai/gpt-6'), { model: 'openai/gpt-6' })
 })
 
-test('a row says what its page has set, older OpenCode providers included', () => {
-  const says = (id, settings, view) => pageSummary('opencode', id, { settings, view })
-  assert.equal(says('providers', {}), 'None added')
-  assert.equal(says('providers', { provider: { a: {} }, providers: { b: {} } }), '2 added')
-  assert.equal(says('tools', { permissions: { bash: 'ask' } }), '1 permission set')
-  assert.equal(says('context', { compaction: { auto: false } }), 'Never compacted')
-  assert.equal(says('file', {}, { primary_path: 'C:\\Users\\me\\opencode.json' }), 'opencode.json')
-  assert.equal(says('keys', {}, { auth: { accounts: [{}], api_keys: [{}] } }), '2 saved')
+test('a fold says how much in it is set, or what it is for', () => {
+  const folds = APP_PAGES.opencode.flatMap((group) => group.rows ?? []).filter((row) => row.kind === 'fold')
+  const says = (label, settings) => foldSummary(settings, folds.find((row) => row.label === label))
+  assert.equal(says('Compaction', {}), 'Model, background and tokens')
+  assert.equal(says('Compaction', { compaction: { background: true, buffer: 4096 } }), '2 set')
+  assert.equal(says('Each tool', { permission: { bash: 'ask' } }), '1 set')
 })
