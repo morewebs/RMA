@@ -233,7 +233,6 @@ html[data-boot-mode='cloud'] .startup-here, html:not([data-boot-mode='cloud']) .
 .startup-composer-tools { display: flex; align-items: center; height: 28px; margin-top: 4px; color: var(--startup-quiet); }
 .startup-tool { display: grid; place-items: center; flex: none; width: 28px; height: 28px; font-size: 12px; font-weight: 500; }
 .startup-tool svg { width: 16px; height: 16px; }
-.startup-tool b { padding-top: 1.5px; font-size: 15px; }
 .startup-app { width: 94px; margin: 0 18px 0 10px; }
 .startup-model { width: 110px; }
 .startup-permission { width: 60px; margin-left: 16px; }

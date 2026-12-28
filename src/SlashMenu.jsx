@@ -7,6 +7,7 @@ import {
   ArrowUUpLeft, At, Copy, Export, Gauge, Lightning, NotePencil, Paperclip, Robot, ShieldCheck,
 } from '@phosphor-icons/react'
 import { EffortTrack } from './EffortPicker.jsx'
+import { SlashKey } from './SlashKey.jsx'
 import { useDialog } from './dialog-focus.js'
 import { effortLabel } from './effort-picker.js'
 import { usePhoneSheet } from './phone/sheet.js'
@@ -155,7 +156,7 @@ export function ComposerStart({ menus, disabled = false, children }) {
       <button type="button" className="nc-meta ca-attach ca-slash" data-picker="slash" disabled={disabled}
         aria-label="Commands" title="Commands" aria-haspopup="listbox" aria-expanded={menus.slashOpen}
         onMouseDown={(event) => event.preventDefault()} onClick={menus.toggleSlash}>
-        <span aria-hidden="true">/</span>
+        <SlashKey size={21} />
       </button>
     </div>
   )

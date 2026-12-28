@@ -146,7 +146,15 @@
 
 /* The + and the / of a message box. */
 .ca-start { display: flex; flex: none; align-items: center; }
-.ca-slash > span { font: 500 15px/1 var(--font-sans); }
+/* The + turns whole into a close mark. Here the slash opens into one. */
+.ca-attach.ca-slash[aria-expanded='true'] > svg { rotate: none; }
+.slash-key > path { transform-origin: 84px 128px; }
+.ca-slash[aria-expanded='true'] .slash-key-line { transform: translateX(44px) rotate(27.3deg); }
+.ca-slash[aria-expanded='true'] .slash-key-cross { transform: translateX(44px) rotate(-62.7deg); }
+.ca-slash[aria-expanded='true'] .slash-key-list { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .slash-key > path { transition: transform var(--motion-view) var(--motion-land), opacity var(--motion-feedback) ease; }
+}
 
 @container slash-menu (max-width: 420px) {
   .sm-row[data-kind='command'] { flex-wrap: wrap; gap: 0 8px; }

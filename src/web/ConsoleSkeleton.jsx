@@ -1,5 +1,6 @@
 import { ArrowUp, DotsThree, Plus } from '@phosphor-icons/react'
 import { usePhoneLayout } from '../phone-layout.js'
+import { SlashKey } from '../SlashKey.jsx'
 import './console-skeleton.css'
 
 // What the console already knows stands here as it will be, only quieter, in
@@ -17,7 +18,7 @@ function Start() {
   return (
     <div className="ca-start console-skeleton-known">
       <span className="nc-meta ca-attach"><Plus size={21} /></span>
-      <span className="nc-meta ca-attach ca-slash"><span>/</span></span>
+      <span className="nc-meta ca-attach ca-slash"><SlashKey size={21} /></span>
     </div>
   )
 }
