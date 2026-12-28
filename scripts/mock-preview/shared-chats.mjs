@@ -45,7 +45,10 @@ export function createSharedChats({ self }) {
     busy.add({ type: 'turn.started', turn: 13 })
     busy.step(13, 'Read')
     const done = story(now - 90 * 60_000)
-    done.turn(0, 'Write the release notes for 2.4.', ['Bash', 'Read', 'Write'], 'The notes are written, with the calendar fix first because most people asked for it.')
+    // A file somebody attached stays with them, and so does what another agent wrote.
+    done.turn(0, 'Write the release notes for 2.4.\n\n[Attached: Merged changes.md. Not shared.]', ['Bash', 'Read', 'Write'], 'The notes are written, with the calendar fix first because most people asked for it.')
+    done.add({ type: 'message.added', message: { id: 'm-agent', role: 'user', turn: 1, text: 'This message was written automatically. Its text is not shared.', origin: { kind: 'agent', title: 'another agent', chat: '', report: true } } })
+    done.said('assistant', 1, 'The other agent has checked the links. The notes are ready to publish.')
     rows = [
       { id: '7a4d1c02-1a57-4a0e-8d3e-6b7d2f4f9b11', team: 'product', app: 'claude', title: 'Fix calendar dates that are a day off', email: 'sam.rivera@example.test', online: true, events: busy.events, add: busy.add, reply: 0, created: now - 3_600_000, active: now },
       { id: '7a4d1c02-1a57-4a0e-8d3e-6b7d2f4f9b12', team: 'product', app: 'codex', title: 'Release notes for 2.4', email: 'noor.haddad@example.test', online: true, events: done.events, created: now - 7_200_000, active: now - 90 * 60_000 },

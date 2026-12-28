@@ -7,7 +7,7 @@ import { featureViews } from '../vite.features.js'
 
 const directory = {
   state: null, teams: [], invites: [], joinable: [], request: async () => ({}),
-  reload() {}, selected: null, selectTeam() {},
+  reload() {}, selected: null, selectTeam() {}, news: [], sawShared() {},
 }
 const invites = ['Design', 'Platform'].map((name, i) => ({ id: 'i' + i, team_id: 't' + i, team_name: name, role: 'member', member_count: 3 }))
 
