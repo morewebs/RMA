@@ -68,7 +68,7 @@ semver = "1"
 # the person's Codex config.toml, brought into added Codex accounts
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse", "display"] }
 # the diffs in Machine MCP's activity list
-similar = "2"
+similar = "3"
 # WASM plugins' agent tools run inside the daemon on a small pure-Rust
 # interpreter, with fuel and memory limits so a plugin can't hang it, and
 # no WASI: a module sees only the host functions its approved powers give.
