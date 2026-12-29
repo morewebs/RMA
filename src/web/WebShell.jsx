@@ -1610,6 +1610,8 @@ function Shell({
               workspaceActions={!paired}
               messagesFrom={paired ? 'open' : 'machines'}
               stopsEverywhere
+              everyProject={!paired}
+              web
               onOpenProject={openProject}
               onOpenMachine={
                 paired ? null : openMachine

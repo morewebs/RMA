@@ -69,6 +69,7 @@ import { openChanges } from './ChangesModal.jsx'
 import PresetNameModal from './PresetNameModal.jsx'
 import { presetFromChat, savePreset } from './presets.js'
 import {
+  chatPlaces,
   elsewhereAside,
   namedChats,
   namedFailures,
@@ -77,6 +78,7 @@ import {
   stopQuestion,
   stopSummary,
   stopTargets,
+  placesAside,
   stoppingLine,
   unreachableAside,
 } from './stop-everything.js'
@@ -95,7 +97,9 @@ import {
 } from './stop-harness.js'
 import { harnessName } from './harness-names.js'
 import { HarnessMark } from './brand-marks.jsx'
-import { chatAccess, isPhone, sessionsForMode, signedIn } from './cloud.js'
+import { chatAccess, deviceName, isPhone, otherMachines, sessionsForMode, signedIn } from './cloud.js'
+import { accountProjects } from './machine-projects.js'
+import { useMachineProjects } from './use-machine-projects.js'
 import { chatStatus } from './state/reducer.js'
 import { loadSeen, recordSeen, storeSeen } from './unread.js'
 import { markAllSeen, movedLine, sinceLastLook, whatHappened, whenLabel } from './since-last-look.js'
@@ -181,6 +185,8 @@ export default function CommandPalette({
   destinations = NO_ROWS, onOpenDestination, projectCatalog = null, workspaceActions = true,
   includeChats = true, cloudChatsOnly = false, nativeSessions = NO_ROWS, fromRail = false,
   stopsEverywhere = false,
+  // Lists the projects of every machine of the account; `web` is a browser, whose own are the machine it is on.
+  everyProject = false, web = false,
   // Where messages are searched: 'here' is this computer's daemon, which has a
   // copy of every synced chat; 'machines' asks each machine, from a browser
   // with no daemon; 'open' has only what this window shows.
@@ -189,15 +195,15 @@ export default function CommandPalette({
   // One line on purpose: the stop-everything wiring test reads this call to
   // prove the palette stops teams through the console's one team stop. New
   // names sit before `stopTree`, which stays last.
-  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, api, apiFor, sessionsAnswered, lastCapabilities, capabilitiesFor, stopTree } = useConsole()
+  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, api, apiFor, sessionsAnswered, lastCapabilities, capabilitiesFor, machineId = null, stopTree } = useConsole()
   const sessions = useMemo(() => {
     if (!includeChats) return NO_ROWS
     return cloudChatsOnly ? sessionsForMode(consoleSessions, 'cloud', thisDevice) : consoleSessions
   }, [cloudChatsOnly, consoleSessions, includeChats, thisDevice])
   // Which running work the stop commands reach. A computer that runs chats
-  // stops its own and names the rest; a console that runs none (the web
-  // console, a phone) stops them where they run and names only the ones on a
-  // computer it cannot reach (see stop-everything.js).
+  // stops its own and names the rest; where the whole account is on screen
+  // (Cloud, the web console, a phone) they stop where they run, and only the
+  // ones on a computer it cannot reach are named (see stop-everything.js).
   const stopScope = useMemo(
     () => ({
       thisDevice,
@@ -206,7 +212,20 @@ export default function CommandPalette({
     }),
     [thisDevice, stopsEverywhere, devices, cloud],
   )
-  const projects = projectCatalog ?? consoleProjects
+  const placesOf = (chats) => chatPlaces(chats, {
+    thisDevice, nameOf: (id) => (id === null ? 'this computer' : deviceName(devices, id)),
+  })
+  const namesOf = (chats) => placesOf(chats).map(({ name }) => name)
+  const placesLine = (plan) => placesAside(placesOf(plan.stoppable), plan.stoppable.length)
+  // In Cloud the projects are the whole account's, as in the sidebar.
+  const account = everyProject && signedIn(cloud) ? cloud.account?.id ?? null : null
+  const own = web ? machineId : thisDevice
+  const projectMachines = useMemo(() => (account ? otherMachines(devices, thisDevice, own) : NO_ROWS), [account, devices, thisDevice, own])
+  const catalogs = useMachineProjects({ api, machines: projectMachines, accountId: account, enabled: Boolean(account), remember: !web })
+  const projects = useMemo(
+    () => projectCatalog ?? (account ? accountProjects(consoleProjects, catalogs) : consoleProjects),
+    [projectCatalog, account, consoleProjects, catalogs],
+  )
   const canOpenProjects = Boolean(onOpenProject)
   const canOpenMachines = Boolean(onOpenMachine)
   const kb = useKeyboard()
@@ -1003,7 +1022,7 @@ export default function CommandPalette({
     if (!plan) return
     setStopPhase('stopping')
     const { stopped, gone, failed, failures } = await runStop(plan, stopTree)
-    setStopResult(stopSummary({ stopped, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length, gone, failed }))
+    setStopResult(stopSummary({ stopped, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length, unreachableOn: namesOf(plan.unreachable), gone, failed }))
     setStopFailures(failures)
     setStopPhase('done')
   }
@@ -1015,7 +1034,7 @@ export default function CommandPalette({
     if (!plan || !harnessStopId) return
     setHarnessPhase('stopping')
     const counts = await runStop(plan, stopTree)
-    setHarnessResult(harnessSummary({ name, ...counts, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length }))
+    setHarnessResult(harnessSummary({ name, ...counts, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length, unreachableOn: namesOf(plan.unreachable) }))
     setHarnessFailures(counts.failures)
     setHarnessPhase('done')
   }
@@ -1171,7 +1190,7 @@ export default function CommandPalette({
       setStopFailures([])
       setStopResult(
         targets.stoppable.length === 0
-          ? stopSummary({ stopped: 0, elsewhere: targets.elsewhere.length, unreachable: targets.unreachable.length })
+          ? stopSummary({ stopped: 0, elsewhere: targets.elsewhere.length, unreachable: targets.unreachable.length, unreachableOn: namesOf(targets.unreachable) })
           : null,
       )
       setStopPhase(targets.stoppable.length === 0 ? 'done' : 'asking')
@@ -1219,7 +1238,7 @@ export default function CommandPalette({
       setHarnessFailures([])
       setHarnessResult(
         plan.stoppable.length === 0
-          ? harnessSummary({ name, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length })
+          ? harnessSummary({ name, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length, unreachableOn: namesOf(plan.unreachable) })
           : null,
       )
       setHarnessPhase(plan.stoppable.length === 0 ? 'done' : 'asking')
@@ -1468,11 +1487,12 @@ export default function CommandPalette({
                     ))}
                     {stopNames.more > 0 && <div className="kb-stop-more">and {stopNames.more} more</div>}
                   </div>
+                  {placesLine(stopPlan) && <p className="kb-stop-aside">{placesLine(stopPlan)}</p>}
                   {stopPlan.elsewhere.length > 0 && (
                     <p className="kb-stop-aside">{elsewhereAside(stopPlan.elsewhere.length)}</p>
                   )}
                   {stopPlan.unreachable.length > 0 && (
-                    <p className="kb-stop-aside">{unreachableAside(stopPlan.unreachable.length)}</p>
+                    <p className="kb-stop-aside">{unreachableAside(stopPlan.unreachable.length, namesOf(stopPlan.unreachable))}</p>
                   )}
                 </>
               )}
@@ -1502,6 +1522,7 @@ export default function CommandPalette({
                     ))}
                     {harnessNames.more > 0 && <div className="kb-stop-more">and {harnessNames.more} more</div>}
                   </div>
+                  {placesLine(harnessPlan) && <p className="kb-stop-aside">{placesLine(harnessPlan)}</p>}
                   {harnessPlan.others.length > 0 && (
                     <p className="kb-stop-aside">{harnessOthersAside(harnessPlan.others, harnessPlan.stoppable.length)}</p>
                   )}
@@ -1509,7 +1530,7 @@ export default function CommandPalette({
                     <p className="kb-stop-aside">{elsewhereAside(harnessPlan.elsewhere.length)}</p>
                   )}
                   {harnessPlan.unreachable.length > 0 && (
-                    <p className="kb-stop-aside">{unreachableAside(harnessPlan.unreachable.length)}</p>
+                    <p className="kb-stop-aside">{unreachableAside(harnessPlan.unreachable.length, namesOf(harnessPlan.unreachable))}</p>
                   )}
                 </>
               )}

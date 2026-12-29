@@ -55,7 +55,7 @@ import { ownerBot, sessionsById } from './bot-chats.js'
 import { chatLabel } from './bot-names.js'
 import { duplicatedNames, folderless, followLeads, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
 import { activeSessions } from './archive.js'
-import { deviceName, machinePickerItems, sessionsForMode, signedIn } from './cloud.js'
+import { deviceName, otherMachines, sessionsForMode, signedIn } from './cloud.js'
 import { useMachineProjects } from './use-machine-projects.js'
 import { accountProjects, machineGroups, machineNote } from './machine-projects.js'
 import { hasTauri, isMobile } from './platform.js'
@@ -232,17 +232,11 @@ export default function Sidebar({
   const phoneCloud = isMobile && !web && everywhere
   const ownMachine = phoneCloud ? null : web ? machineId : thisDevice
   const account = everywhere && signedIn(cloud) ? cloud.account?.id ?? null : null
-  const otherMachines = useMemo(() => {
-    if (!account) return NO_MACHINES
-    // Keep group order stable when a computer reconnects.
-    const machines = new Map(machinePickerItems(devices, thisDevice, { phone: true })
-      .filter(machine => typeof machine.id === 'string' && machine.id && machine.id !== ownMachine)
-      .map(machine => [machine.id, machine]))
-    return [...machines.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-  }, [account, devices, thisDevice, ownMachine])
+  const others = useMemo(() => (account ? otherMachines(devices, thisDevice, ownMachine) : NO_MACHINES),
+    [account, devices, thisDevice, ownMachine])
   const catalogs = useMachineProjects({
     api,
-    machines: otherMachines,
+    machines: others,
     accountId: account,
     enabled: open && connection.state === 'connected',
     signedOut: Boolean(cloud?.state) && !signedIn(cloud),
@@ -258,7 +252,7 @@ export default function Sidebar({
   // A phone with no list to show says why, once, for all of its computers.
   const phoneProjectNotice = !phoneCloud ? null
     : !signedIn(cloud) ? cloud ? 'Sign in to see projects from your computer.' : 'Checking your Cloud connection…'
-      : !otherMachines.length ? devicesAnswered && cloud.state === 'online' ? 'No computers are available for projects.' : 'Connecting to your computers…'
+      : !others.length ? devicesAnswered && cloud.state === 'online' ? 'No computers are available for projects.' : 'Connecting to your computers…'
         : catalogs.some(catalog => catalog.projects) ? null
           : !catalogs.some(catalog => catalog.online) ? 'Your computers are offline.'
             : catalogs.some(catalog => catalog.failed) ? 'Could not load your projects. Retrying…' : null
@@ -500,12 +494,12 @@ export default function Sidebar({
     const ordered = orderProjects(projects, listRows, projectPreferences)
     // This computer comes first. A browser's own takes its place among the rest,
     // so looking at another one does not rearrange the list.
-    const names = [...otherMachines, ...(web && ownMachine ? [{ id: null, name: deviceName(devices, ownMachine) }] : [])]
+    const names = [...others, ...(web && ownMachine ? [{ id: null, name: deviceName(devices, ownMachine) }] : [])]
       .sort((a, b) => a.name.localeCompare(b.name))
     const rank = new Map(names.map((machine, i) => [machine.id, i]))
     const at = (project) => rank.get(project.projectMachine ?? null) ?? -1
     return ordered.sort((a, b) => at(a) - at(b))
-  }, [projects, listRows, projectPreferences, otherMachines, web, ownMachine, devices])
+  }, [projects, listRows, projectPreferences, others, web, ownMachine, devices])
   const searching = Boolean(query.trim() || projectFilter)
   const filtered = useMemo(() => {
     const everywhere = filterProjectRows(orderedProjects, rows, query, projectFilter)

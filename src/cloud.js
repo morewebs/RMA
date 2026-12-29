@@ -146,6 +146,17 @@ export function machinePickerItems(devices, thisDevice, { phone = false } = {}) 
   return phone ? machines : [{ id: null, name: 'This computer', online: true, here: true }, ...machines]
 }
 
+/**
+ * The account's machines but `own`, the one whose projects a console already
+ * has. By name, so the order holds when one reconnects.
+ */
+export function otherMachines(devices, thisDevice, own) {
+  const machines = new Map(machinePickerItems(devices, thisDevice, { phone: true })
+    .filter((machine) => typeof machine.id === 'string' && machine.id && machine.id !== own)
+    .map((machine) => [machine.id, machine]))
+  return [...machines.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+}
+
 export function defaultMachine(items) {
   return items.find((machine) => machine.online) ?? items[0] ?? null
 }

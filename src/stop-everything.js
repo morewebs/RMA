@@ -20,9 +20,9 @@
 // null for a private chat on this computer. On a computer that runs chats,
 // the command is about the work that computer runs (closing the laptop ends
 // nothing on the build box), so a team whose lead runs elsewhere is named
-// and skipped rather than failed. A console that runs no chats of its own,
-// the web console and the phone, stops them where they run instead, and
-// names only the ones on a computer it cannot reach.
+// and skipped rather than failed. Where the whole account is on screen (Cloud,
+// the web console and the phone) it stops them where they run instead, and
+// names the computers it cannot reach.
 //
 // Pure rules only. CommandPalette does the asking and the calling, so the
 // counting, the order, the cap and every sentence can be tested without a
@@ -33,6 +33,7 @@ import { chatLabel } from './bot-names.js'
 import { isActive, isRunning as runningStatus, isWaiting } from './status-words.js'
 import { FAILED, NOT_RUNNING, STOPPED, isLive, runsElsewhere } from './stop-tree.js'
 import { descendantsOf } from './team.js'
+import { formatList } from './i18n/index.js'
 
 // A handful of names under the question; the rest is "and N more".
 export const NAMED_CAP = 4
@@ -133,7 +134,7 @@ export function stopTeams(sessions, { picked = null } = {}) {
  * those stops end, roots first; `runningHere` is the running chats this
  * computer runs itself (what a restart stops). On a computer that runs
  * chats, the running chats of a team whose root runs on another device are
- * `elsewhere`; with `everywhere`, for a console that runs none, every team
+ * `elsewhere`; with `everywhere`, for a console that shows the whole account, every team
  * is stopped where it runs, except one the `reachable` rule says cannot be
  * reached, whose running chats are `unreachable`.
  *
@@ -262,12 +263,12 @@ export function stoppingLine(count) {
  * kept running, because that is the fact the person needs before closing
  * the laptop.
  */
-export function stopSummary({ stopped = 0, elsewhere = 0, unreachable = 0, gone = 0, failed = 0 } = {}) {
+export function stopSummary({ stopped = 0, elsewhere = 0, unreachable = 0, unreachableOn = [], gone = 0, failed = 0 } = {}) {
   const parts = [stopped > 0 ? `Stopped ${stopped}.` : 'Nothing was stopped.']
   if (elsewhere === 1) parts.push('One is on another computer, so it kept running.')
   else if (elsewhere > 1) parts.push(`${word(elsewhere)} are on other computers, so they kept running.`)
-  if (unreachable === 1) parts.push('One is on a computer that cannot be reached, so it was not stopped.')
-  else if (unreachable > 1) parts.push(`${word(unreachable)} are on computers that cannot be reached, so they were not stopped.`)
+  if (unreachable === 1) parts.push(`One is on ${cutOffPlace(1, unreachableOn)} so it was not stopped.`)
+  else if (unreachable > 1) parts.push(`${word(unreachable)} are on ${cutOffPlace(unreachable, unreachableOn)} so they were not stopped.`)
   if (gone === 1) parts.push('One was already gone.')
   else if (gone > 1) parts.push(`${word(gone)} were already gone.`)
   if (failed === 1) parts.push('One did not answer.')
@@ -287,9 +288,25 @@ export function elsewhereAside(count) {
   return ''
 }
 
+// The computers that cannot be reached, by name where the names are known.
+const cutOffPlace = (count, names) =>
+  names.length ? `${formatList(names)}, which cannot be reached,` : `${count === 1 ? 'a computer' : 'computers'} that cannot be reached,`
+
 /** The same, for chats on a computer this console cannot reach right now. */
-export function unreachableAside(count) {
-  if (count === 1) return 'One more is on a computer that cannot be reached and will not be stopped.'
-  if (count > 1) return `${word(count)} more are on computers that cannot be reached and will not be stopped.`
+export function unreachableAside(count, names = []) {
+  if (count === 1) return `One more is on ${cutOffPlace(1, names)} and will not be stopped.`
+  if (count > 1) return `${word(count)} more are on ${cutOffPlace(count, names)} and will not be stopped.`
   return ''
+}
+
+/** The computers these chats run on, each once: `nameOf` says one's name, null being this one. */
+export function chatPlaces(chats, { thisDevice = null, nameOf }) {
+  const ids = new Set((chats ?? []).map((chat) => (runsElsewhere(chat.executor, thisDevice) ? chat.executor : null)))
+  return [...ids].map((id) => ({ id, name: nameOf(id) }))
+}
+
+/** Said under the question when a stop reaches past this computer. */
+export function placesAside(places, count) {
+  if (!places.some(({ id }) => id !== null)) return ''
+  return `${count === 1 ? 'It runs' : 'They run'} on ${formatList(places.map(({ name }) => name))}.`
 }

@@ -1960,7 +1960,8 @@ function Shell() {
       workspaceActions
       includeChats
       cloudChatsOnly={isMobile}
-      stopsEverywhere={isMobile}
+      stopsEverywhere={isMobile || mode === 'cloud'}
+      everyProject={!isMobile && mode === 'cloud'}
       onOpenMachine={openMachine}
       destinations={[
         ...searchViewRows(
