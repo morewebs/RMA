@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { ArrowClockwise, CaretRight, FolderSimple, GithubLogo, GitBranch, Link } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
+import FolderPickerModal from './FolderPickerModal.jsx'
 import { canPickFolder, pickFolder } from './pick-folder.js'
 import { fetchedLabel, marketplaceName } from './plugins.js'
 import { errorCopy } from './error-copy.js'
@@ -20,7 +21,8 @@ function sourceText(source) {
 }
 
 function MarketplaceDialog({ remove, value, setValue, onClose }) {
-  const { addMarketplace, removeMarketplace } = useConsole()
+  const { addMarketplace, removeMarketplace, apiFor, scopedMachine = null } = useConsole()
+  const [pickingFolder, setPickingFolder] = useState(false)
   const panelRef = useRef(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
@@ -48,6 +50,8 @@ function MarketplaceDialog({ remove, value, setValue, onClose }) {
   }
 
   async function browse() {
+    // This computer's own dialog cannot show another machine's folders.
+    if (scopedMachine) return setPickingFolder(true)
     const path = await pickFolder('Choose the marketplace folder')
     if (path) setValue(path)
   }
@@ -67,7 +71,7 @@ function MarketplaceDialog({ remove, value, setValue, onClose }) {
               <input id="pg-market-source" className="pg-add-input" data-dialog-initial
                 value={value} disabled={busy} onChange={e => setValue(e.target.value)}
                 placeholder="owner/repo" spellCheck={false} autoComplete="off" />
-              {canPickFolder && <button type="button" className="pn-btn" disabled={busy} onClick={browse}>Browse</button>}
+              {(canPickFolder || scopedMachine) && <button type="button" className="pn-btn" disabled={busy} onClick={browse}>Browse</button>}
             </div>
           </>
         )}
@@ -80,6 +84,10 @@ function MarketplaceDialog({ remove, value, setValue, onClose }) {
           </button>
         </footer>
       </form>
+      {pickingFolder && (
+        <FolderPickerModal api={apiFor(null)} where="this machine" start={null}
+          onChoose={(folder) => { setValue(folder); setPickingFolder(false) }} onClose={() => setPickingFolder(false)} />
+      )}
     </div>
   )
 }

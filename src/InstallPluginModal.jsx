@@ -17,6 +17,7 @@ import FolderPickerModal from './FolderPickerModal.jsx'
 import PluginIcon from './PluginIcon.jsx'
 import PluginInstallReview from './PluginInstallReview.jsx'
 import { useConsole } from './state/console.jsx'
+import { useHereWords } from './here-words.js'
 import { canPickFolder, pickFile, pickFolder } from './pick-folder.js'
 import {
   defaultScope,
@@ -41,7 +42,10 @@ const KINDS = [
 ]
 
 export default function InstallPluginModal({ onClose, entry = null, source = null }) {
-  const { stagePlugin, installStagedPlugin, cancelStagedPlugin, projects, apiFor } = useConsole()
+  const { stagePlugin, installStagedPlugin, cancelStagedPlugin, projects, apiFor, scopedMachine = null } = useConsole()
+  const here = useHereWords()
+  // This computer's own dialog cannot show another machine's folders.
+  const nativeDialog = canPickFolder && !scopedMachine
   const [kind, setKind] = useState('folder')
   const [value, setValue] = useState('')
   const [pickingFolder, setPickingFolder] = useState(false)
@@ -157,7 +161,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
   }
 
   const browse = async () => {
-    if (canPickFolder) {
+    if (nativeDialog) {
       const path = kind === 'folder' ? await pickFolder('Choose the plugin folder') : await pickFile('Choose the plugin archive')
       if (path) setValue(path)
       return
@@ -270,7 +274,7 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
         ) : needsCommand ? (
           <>
             <p className="dv-modal-hint">
-              {name} is made by running this command on this computer. It runs as you, not
+              {name} {here('is made by running this command on this computer.')} It runs as you, not
               sandboxed, and once installed it runs again each time a Claude chat starts.
             </p>
             <code className="pg-command pg-command--block pv">{needsCommand.command}</code>
@@ -335,13 +339,13 @@ export default function InstallPluginModal({ onClose, entry = null, source = nul
                     // shape check, or the sentence under the field is a lie.
                     if (e.key === 'Enter' && !sourceProblem) read(sourceRequest(kind, value))
                   }}
-                  placeholder={KINDS.find((k) => k.id === kind).placeholder}
+                  placeholder={here(KINDS.find((k) => k.id === kind).placeholder)}
                   spellCheck={false}
                   autoComplete="off"
                   aria-invalid={sourceTouched && sourceProblem ? 'true' : undefined}
                   aria-describedby={sourceTouched && sourceProblem ? 'pg-source-problem' : undefined}
                 />
-                {(canPickFolder ? kind !== 'git' : kind === 'folder') && (
+                {(nativeDialog ? kind !== 'git' : kind === 'folder') && (
                   <button type="button" className="pn-btn" onClick={browse}>
                     Browse
                   </button>

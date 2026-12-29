@@ -8,6 +8,8 @@ import BotRoutines from './BotRoutines.jsx'
 import LimitRules from './LimitRules.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import { useConsole } from './state/console.jsx'
+import { PageMachinePicker } from './PageMachine.jsx'
+import { usePageMachine } from './page-machine.js'
 import { RULE_EMPTY_NONE, machineNotice, ruleCountLine, ruleEmptyLine, searchRules } from './automation.js'
 import { waitingRows } from './automation-review.js'
 import { onJobRequest, takeJobRequest } from './chat-to-job.js'
@@ -35,6 +37,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
     stopChat, chats, sessions,
   } = useConsole()
   const kb = useKeyboard()
+  const elsewhere = usePageMachine()
   const [view, setView] = useState('rules')
   const [showAllRuns, setShowAllRuns] = useState(false)
   const [selected, setSelected] = useState(null)
@@ -62,7 +65,10 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
   }, [searchTarget])
 
   // The chat of a run asks for its rule, before this page opens or while it is.
+  // A rule or a draft asked for is this computer's: the page of another machine
+  // leaves it for the one that opens in its place.
   useEffect(() => {
+    if (elsewhere) return undefined
     const show = (id) => {
       setView('rules')
       setQuery('')
@@ -72,7 +78,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
     const asked = ruleRequest.take()
     if (asked) show(asked)
     return ruleRequest.follow(show)
-  }, [])
+  }, [elsewhere])
 
   // A bot's panel asks for the routines of every bot.
   useEffect(() => {
@@ -83,6 +89,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
 
   // A chat can stage a draft before navigation or send one to this open view.
   useEffect(() => {
+    if (elsewhere) return undefined
     const open = (draft) => {
       setStarting(false)
       setEditing(draft)
@@ -90,7 +97,7 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
     const waiting = takeJobRequest()
     if (waiting) open(waiting)
     return onJobRequest(open)
-  }, [])
+  }, [elsewhere])
 
   const rules = automations ?? []
   const harnesses = capabilities?.harnesses ?? null
@@ -178,9 +185,12 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
             <h1>Automations</h1>
             <p>{view === 'routines' ? 'What your bots do without being asked.' : 'Start chats on a schedule or from a webhook, and let them go on after a limit.'}</p>
           </div>
-          <button type="button" className="am-button am-button--primary" onClick={() => (view === 'routines' ? setAddingRoutine(true) : setStarting(true))}>
-            <Plus size={16} aria-hidden="true" /> {view === 'routines' ? 'New routine' : 'New rule'}
-          </button>
+          <div className="am-head-side">
+            <PageMachinePicker />
+            <button type="button" className="am-button am-button--primary" onClick={() => (view === 'routines' ? setAddingRoutine(true) : setStarting(true))}>
+              <Plus size={16} aria-hidden="true" /> {view === 'routines' ? 'New routine' : 'New rule'}
+            </button>
+          </div>
         </header>
 
         <div className="am-tabs" role="tablist" aria-label="Automations">

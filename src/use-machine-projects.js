@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createMachineProjects } from './machine-projects.js'
+import { lastMachine } from './last-machine.js'
 
 const kept = createMachineProjects(() => globalThis.localStorage)
 
@@ -24,7 +25,11 @@ export function useMachineProjects({ api, machines, accountId, enabled, signedOu
   const present = useRef([])
   present.current = machines.map((machine) => machine.id)
 
-  useEffect(() => { if (signedOut) kept.forget() }, [signedOut])
+  useEffect(() => {
+    if (!signedOut) return
+    kept.forget()
+    lastMachine.remember(null)
+  }, [signedOut])
 
   useEffect(() => {
     const running = watchers.current

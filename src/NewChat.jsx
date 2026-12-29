@@ -86,6 +86,7 @@ import { draftApp, draftChoices } from './draft-choices.js'
 import { keptPlaces } from './kept-place.js'
 import { answerRequest, chatOrigin, openRequest, openingChoices } from './new-chat-opening.js'
 import { lastProject } from './last-project.js'
+import { lastMachine, openOnLast } from './last-machine.js'
 import { startupShown } from './startup-workspace.js'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { chatMade, tellDaemon } from './browser-share.js'
@@ -194,11 +195,13 @@ function NewChatPage({
     const shortcut = openRequest(offeredProject, { once: true })
     const cloudHere = mode === 'cloud'
     const home = web ? defaultTarget : null
+    const last = cloudHere && !web && !lockedTarget ? openOnLast(lastMachine.read(), { answered: devicesAnswered, machines: devices ?? [] }) : null
     return {
+      last,
       passed: [offeredSeed, offeredProject].filter((request) => request && request !== seed && request !== shortcut)
         .map((request) => request.nonce),
       ...openingChoices({
-        cloud: cloudHere, home, seed, shortcut,
+        cloud: cloudHere, home, last: last?.id ?? null, seed, shortcut,
         draft: drafted ? draftChoices.read(composerKey) : null,
         // The chat on screen still holds the inserter while this page replaces it.
         origin: reopenedAt ?? keptPlaces.read(composerKey) ?? chatOrigin({
@@ -264,6 +267,8 @@ function NewChatPage({
   const machineOptions = lockedTarget ? unscopedMachineOptions.filter((device) => device.id === lockedTarget) : unscopedMachineOptions
   const targetItem = machineOptions.find((m) => m.id === target) ?? null
   const targetOffline = Boolean(target && targetItem && !targetItem.online)
+  // Its name from last time, until the account's machines are known.
+  const expected = target && !targetItem && !devicesAnswered && opening.last?.id === target ? opening.last.name || null : null
   const needsMachine = cloudMode && (phone || machinesOnly)
   const missingMachine = cloudMode && !targetItem && (needsMachine || Boolean(target))
   const machineStatus = targetOffline ? 'offline'
@@ -584,6 +589,18 @@ function NewChatPage({
     // choice the person has since made.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode])
+
+  // The remembered machine was taken on trust before the account's machines were
+  // known. One that turns out to be away is no place to start.
+  const trusted = useRef(devicesAnswered ? null : opening.last)
+  useEffect(() => {
+    const last = trusted.current
+    if (!last || !devicesAnswered) return
+    trusted.current = null
+    if (target !== last.id || projectId || openOnLast(last, { answered: true, machines: devices ?? [] })) return
+    setTarget(phone ? firstMachine : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [devicesAnswered, devices])
 
   // Run after the mode's selection carry. On a home reopened with devices
   // already loaded, that carry must settle before the phone chooses a machine.
@@ -1953,6 +1970,7 @@ function NewChatPage({
     })
     const id = typeof created === 'string' ? created : created.id
     if (used) rememberLast(used)
+    if (cloudMode && !web && !lockedTarget) lastMachine.remember(target ? { id: target, name: targetItem?.name } : null)
     if (providerAccounts && chosenAccount.selected) {
       rememberAppAccount(accountKey, chosenAccount.selected.id)
     }
@@ -2541,8 +2559,8 @@ function NewChatPage({
               title={targetOffline ? 'Offline' : missingMachine ? 'Choose a computer to run this chat' : 'Where the chat runs'}
             >
               <ComputerMark status={machineStatus} />
-              <span className={targetItem && !targetItem.here ? 'nc-context-label pv' : 'nc-context-label'}>
-                {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
+              <span className={(targetItem ? !targetItem.here : expected) ? 'nc-context-label pv' : 'nc-context-label'}>
+                {targetItem?.name ?? expected ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
               </span>
               {!lockedTarget && <CaretDown className="nc-context-caret" size={11} aria-hidden="true" />}
             </button>

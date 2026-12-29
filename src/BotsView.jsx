@@ -6,7 +6,7 @@
 // Saving happens through `workspaceRef`, outside React state updaters.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CaretDown, CaretLeft, Desktop } from '@phosphor-icons/react'
+import { CaretLeft } from '@phosphor-icons/react'
 import BotConversation from './BotConversation.jsx'
 import BotCreate from './BotCreate.jsx'
 import BotDetails, { GroupDetails } from './BotDetails.jsx'
@@ -16,7 +16,7 @@ import BotImport from './BotImport.jsx'
 import BotList, { GroupFace } from './BotList.jsx'
 import BotQuestions, { FolderLimitNotice } from './BotQuestions.jsx'
 import BotTemplateGallery from './BotTemplateGallery.jsx'
-import PickerMenu from './PickerMenu.jsx'
+import MachinePicker from './MachinePicker.jsx'
 import {
   OWN_MACHINE, botScreen, botStatus, botsView, conversationKey, conversationsOf, currentConversation, groupIdOf, groupKey, isBackgroundRun,
   isGroupKey, landingBot, movedOrder, neighbourBot, onMachine, orderBots, parseBotsView, placesOf, runTitle, runWord, screenView, sessionsById,
@@ -49,26 +49,6 @@ const NO_ROWS = []
 // A machine's bots as last read, so coming back shows them at once.
 const lastRead = new Map()
 const REREAD_AFTER = 500
-
-function MachinePicker({ machines, machine, onMachine: choose }) {
-  const [opener, setOpener] = useState(null)
-  const current = machines.find((each) => each.id === machine) ?? machines[0]
-  return (
-    <div className="bp-machine">
-      <button type="button" data-picker="bots-machine" aria-haspopup="listbox" aria-expanded={Boolean(opener)} title="Machine"
-        onClick={(event) => setOpener(opener ? null : event.currentTarget)}>
-        <Desktop size={14} aria-hidden="true" /><span className="pv">{current?.name}</span>
-        {current && !current.online && <small>Offline</small>}
-        <CaretDown size={11} aria-hidden="true" />
-      </button>
-      {opener && (
-        <PickerMenu label="Machine" portal opener={opener} hideSearch={machines.length < 8} selectedId={current?.id ?? ''}
-          items={machines.map(({ id, name, online }) => ({ id: id ?? '', name: online ? name : `${name} (offline)` }))}
-          onChoose={(id) => { setOpener(null); choose(id || null) }} onClose={() => setOpener(null)} />
-      )}
-    </div>
-  )
-}
 
 /// How long an address may name a chat no list carries before the bot's own
 /// conversation takes its place.
@@ -490,7 +470,7 @@ export default function BotsView({
       pending={!known && !botRows.length} hiddenCount={hiddenCount} showHidden={showHidden} onShowHidden={setShowHidden}
       onOpen={open} onScreen={(next) => onNavigate(screenView(next))} onImport={openImport} onBack={onLeave}
       onReorder={reorder} onPin={togglePin} onPause={togglePause} onHide={toggleHide}
-      machinePicker={machines.length > 1 && chooseMachine ? <MachinePicker machines={machines} machine={machine} onMachine={chooseMachine} /> : null} />
+      machinePicker={machines.length > 1 && chooseMachine ? <MachinePicker className="bp-machine" picker="bots-machine" machines={machines} machine={machine} onMachine={chooseMachine} /> : null} />
   )
   const page = (title, body) => (
     <div className="bp-page">

@@ -23,6 +23,7 @@ import PickerMenu from './PickerMenu.jsx'
 import { createBotsClient } from './bots.js'
 import { errorCopy } from './error-copy.js'
 import { useConsole } from './state/console.jsx'
+import { PageMachinePicker } from './PageMachine.jsx'
 import './BotSurfaces.css'
 
 // ---- Pure helpers (tested directly in src/bot-surfaces.test.js) ----
@@ -386,6 +387,7 @@ export default function MemoryView({
               Personal facts shared across Bots, Bot-scoped notes, and a review gate before unverified claims enter recall.
             </p>
           </div>
+          <PageMachinePicker />
         </header>
 
         <div className="bs-tabs" role="tablist" aria-label="Memory sections">

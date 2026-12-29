@@ -97,6 +97,7 @@ import WebMachinesView from './WebMachinesView.jsx'
 import { workspaceMachine } from './workspace-route.js'
 import DeviceScopePicker from './DeviceScopePicker.jsx'
 import { defaultMachine, machinePickerItems } from '../cloud.js'
+import { PageMachine } from '../PageMachine.jsx'
 import WebAccountView from './WebAccountView.jsx'
 import TeamsView, { useTeams } from '../TeamsView.jsx'
 import { webTeamsRequest } from './teams-api.js'
@@ -111,6 +112,7 @@ import 'katex/dist/katex.min.css'
 import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } from '../features/index.jsx'
 import './web-shell.css'
 
+const NO_MACHINES = []
 const STATIC_VIEWS = [
   'new',
   'board',
@@ -1097,21 +1099,30 @@ function Shell({
       onClose={inPopup ? () => setPopup(null) : null} />
   )
 
+  // The pages about one machine follow the computer this page is connected to,
+  // and choosing another there connects to it, as in Bots.
+  const aboutMachine = (page) => (
+    <PageMachine machines={paired || deviceScope ? NO_MACHINES : computers} machine={machineId} onMachine={setMachineId} scoped={false}>
+      {page}
+    </PageMachine>
+  )
+
   const primaryStaticView = () => {
     if (view === 'skills' || view === 'plugins') {
-      return (
+      return aboutMachine(
         <SkillsPluginsPage view={view} onSelect={goView}>
-          {view === 'plugins' ? <PluginsView /> :
-            <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />}
-        </SkillsPluginsPage>
+          {view === 'plugins' ? <PluginsView key={machineId} /> :
+            <SkillsView key={machineId} searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />}
+        </SkillsPluginsPage>,
       )
     }
     if (view === 'automations') {
-      return (
+      return aboutMachine(
         <AutomationsView
+          key={machineId}
           onOpenChat={openInFocus}
           searchTarget={searchTarget?.view === 'automations' ? searchTarget : null}
-        />
+        />,
       )
     }
     if (view === 'board') {

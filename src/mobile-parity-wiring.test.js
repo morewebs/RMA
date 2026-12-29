@@ -21,7 +21,7 @@ test('App.jsx unlocks Cloud workspace views, App accounts, PhoneLayoutContext, a
   assert.match(app, /<MobileMachineScope[\s\S]*?\{botsView\}/)
   assert.match(app, /<MobileMachineScope[\s\S]*?\{issuesView\}/)
   assert.match(app, /<MobilePluginSettings/)
-  assert.match(app, /capabilitiesFor\(record\.executor\)/)
+  assert.match(app, /capabilitiesFor\(machine\)/)
 })
 
 test('keyboard.jsx registers palette sources and hardware shortcuts on mobile', () => {

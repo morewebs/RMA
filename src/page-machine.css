@@ -1,0 +1,38 @@
+.pm-pick { flex: none; max-width: 100%; }
+.pm-pick button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 280px;
+  height: 32px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text-2);
+  font: 500 var(--type-ui) var(--font-sans);
+  cursor: pointer;
+}
+.pm-pick button:hover, .pm-pick button[aria-expanded='true'] { background: var(--surface-hover); color: var(--text-1); }
+.pm-pick button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.pm-pick svg { flex: none; }
+.pm-pick span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pm-pick small { color: var(--text-3); font-size: 12px; }
+
+/* At the end of a heading, the name's arrow lines up with the page's edge. */
+:is(.skills-plugins-title, .bs-page-head) > .pm-pick { margin-inline-end: -8px; }
+
+.pm-pick--start { margin: 0 0 6px -8px; }
+
+/* The heading's words give way before the machine's name drops to a new line. */
+.bs-page-head:has(> .pm-pick) > div:first-child { flex: 1 1 200px; min-width: 0; }
+
+.pm-away { width: 100%; padding: 24px 0; color: var(--text-2); font: 400 var(--type-ui) var(--font-sans); }
+.pm-away p { margin: 0 0 4px; }
+.pm-away p:first-child { color: var(--text-1); font-weight: 500; }
+.skills-plugins > .pm-away {
+  width: calc(100% - 2 * clamp(16px, 3vw, 32px) - 16px);
+  max-width: var(--workspace-reading-width);
+  margin: 0 auto;
+}

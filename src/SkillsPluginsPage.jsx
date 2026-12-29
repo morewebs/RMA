@@ -1,12 +1,16 @@
 import { BookOpen, PuzzlePiece } from '@phosphor-icons/react'
 import './skills-plugins.css'
 import { UpdateBadge } from './PluginUpdates.jsx'
+import { PageMachinePicker } from './PageMachine.jsx'
 
 export default function SkillsPluginsPage({ view, onSelect, children }) {
   return (
     <section className="skills-plugins" aria-label="Skills & Plugins">
       <header className="skills-plugins-head">
-        <h1 data-page-head="">Skills &amp; Plugins</h1>
+        <div className="skills-plugins-title" data-page-head="">
+          <h1 data-page-head="">Skills &amp; Plugins</h1>
+          <PageMachinePicker />
+        </div>
         <nav aria-label="Skills & Plugins">
           {['skills', 'plugins'].map(id => (
             <button type="button" key={id} aria-current={view === id ? 'page' : undefined}

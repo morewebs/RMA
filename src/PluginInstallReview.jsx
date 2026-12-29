@@ -2,8 +2,10 @@ import { useId } from 'react'
 import { CaretDown, Desktop, Devices, FolderSimple, GitBranch, Shield, Warning } from '@phosphor-icons/react'
 import { CLAUDE_PART_LABEL, HOOK_LABEL, POWER_LABEL, RUNTIME_LABEL, SCOPE_HINT, SCOPE_LABEL, contributionLines } from './plugins.js'
 import { duplicatedNames, projectName } from './projects.js'
+import { useHereWords } from './here-words.js'
 
 function InstallPermissions({ manifest, newPowers, newHooks }) {
+  const here = useHereWords()
   const hooks = manifest.contributes?.hooks ?? []
   const AccessIcon = manifest.not_sandboxed ? Warning : Shield
   return (
@@ -19,7 +21,7 @@ function InstallPermissions({ manifest, newPowers, newHooks }) {
           <ul className="pg-powers">
             {manifest.powers.map((power) => (
               <li key={power}>
-                {POWER_LABEL[power] ?? power}
+                {here(POWER_LABEL[power] ?? power)}
                 {newPowers.includes(power) && <span className="pg-new">new</span>}
               </li>
             ))}
@@ -39,6 +41,7 @@ function InstallPermissions({ manifest, newPowers, newHooks }) {
 const scopeIcons = { global: Devices, machine: Desktop, project_local: FolderSimple, project: GitBranch }
 
 function InstallScope({ scopes, scope, onScope, busy }) {
+  const here = useHereWords()
   const id = useId()
   return (
     <div className="pg-install-scope">
@@ -51,8 +54,8 @@ function InstallScope({ scopes, scope, onScope, busy }) {
               <label className="pg-scope-choice" key={s}>
                 <Icon size={19} aria-hidden="true" />
                 <span>
-                  <strong id={`${id}-${s}`}>{SCOPE_LABEL[s] ?? s}</strong>
-                  <span id={`${id}-${s}-hint`}>{SCOPE_HINT[s]}</span>
+                  <strong id={`${id}-${s}`}>{here(SCOPE_LABEL[s] ?? s)}</strong>
+                  <span id={`${id}-${s}-hint`}>{here(SCOPE_HINT[s])}</span>
                 </span>
                 <input type="radio" name={id + '-scope'} value={s} checked={s === scope} disabled={busy} onChange={() => onScope(s)}
                   aria-labelledby={`${id}-${s}`} aria-describedby={`${id}-${s}-hint`} />

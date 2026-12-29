@@ -4,6 +4,7 @@ import AutomationRunHistory from './AutomationRunHistory.jsx'
 import MotionFold from './MotionFold.jsx'
 import { PRIORITY_LABELS, whenSentence } from './automation.js'
 import { harnessLabel } from './harness-names.js'
+import { useHereWords } from './here-words.js'
 import { pickable } from './harness-manager.js'
 import { nextRunLabel } from './next-run.js'
 import { projectName } from './projects.js'
@@ -18,6 +19,7 @@ export default function AutomationRule({
   expanded, disclosureRef, onToggle, onEdit, onRun, onStop, onEnable, onRemove, onOpenChat,
 }) {
   const detailId = useId()
+  const here = useHereWords()
   const [armed, setArmed] = useState(null)
   const [showHook, setShowHook] = useState(false)
   const armWatch = useArmedRow(armed, setArmed)
@@ -99,7 +101,7 @@ export default function AutomationRule({
       {rule.enabled && (missingApp || blockedReason) && (
         <p className="am-rule-note">
           <WarningCircle size={14} aria-hidden="true" />
-          {blockedReason ? ruleCannotRunTitle(blocked) + '.' : `${appName} is not installed on this computer.`}
+          {blockedReason ? ruleCannotRunTitle(blocked) + '.' : here(`${appName} is not installed on this computer.`)}
         </p>
       )}
       {!rule.enabled && rule.pause_on_failures && rule.consecutive_failures >= 3 && (
@@ -128,7 +130,7 @@ export default function AutomationRule({
                 </button>
                 {showHook && (
                   <>
-                    <p>Works only on this computer. The key acts as a password.</p>
+                    <p>{here('Works only on this computer.')} The key acts as a password.</p>
                     <input className="am-hook pv" aria-label="Webhook URL" readOnly value={hookUrl} onFocus={(e) => e.currentTarget.select()} />
                   </>
                 )}

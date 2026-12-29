@@ -10,6 +10,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { CaretRight, MagnifyingGlass, Plus, PuzzlePiece } from '@phosphor-icons/react'
 import { PhoneAction } from './phone/PhoneHeader.jsx'
 import { useConsole } from './state/console.jsx'
+import { useHereWords } from './here-words.js'
 import { HarnessMark } from './brand-marks.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import InstallPluginModal from './InstallPluginModal.jsx'
@@ -272,6 +273,7 @@ function InstalledJumps({ reviewCount, installedCount, builtinCount }) {
 
 function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
   const { plugins, catalog, marketplaces, projects, removePlugin, capabilities } = useConsole()
+  const here = useHereWords()
   // Which plugins have settings of their own, and where a JavaScript
   // plugin shows up in the app - both read from the install record.
   const pluginHost = usePlugins()
@@ -334,7 +336,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
       {(found.length > 0 || pending.length > 0) && (
         <>
           <h2 className="pn-section" data-installed-section="review" tabIndex={-1}>Waiting for your review</h2>
-          <p className="pn-lead">Nothing here runs on this computer until you have seen what it asks for.</p>
+          <p className="pn-lead">{here('Nothing here runs on this computer until you have seen what it asks for.')}</p>
           <div className="pn-list pg-list-full pn-list--tight">
             {found.map((f) => (
               <div className="pn-row pg-found" key={`${f.project}/${f.name}`}>
@@ -456,7 +458,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
           const author = p.author ?? entry?.author
           const open = expanded === p.id
           const shownName = pluginTitle(p.name)
-          const scope = scopeLabel(p, nameOf(p.project))
+          const scope = here(scopeLabel(p, nameOf(p.project)))
           const appProblem = appNote(p, capabilities?.harnesses)
           return (
             <div className="pg-installed-item" key={p.id}>
@@ -566,7 +568,7 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
                   </div>
                   {confirmRemove === p.id && (
                     <div className="pg-sub" role="alert">
-                      Its folder on this computer is deleted.{' '}
+                      {here('Its folder on this computer is deleted.')}{' '}
                       {p.marketplace === 'local' || orphaned
                         ? 'Install it again from its folder, repo or archive to get it back.'
                         : 'Its marketplace still lists it, so it can be installed again from there.'}

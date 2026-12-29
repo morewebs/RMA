@@ -45,11 +45,12 @@ const NO_SETUP = { model: null, source: null, effort: null, permission: null, fa
 /**
  * Everything the page starts with. `start` is resolveStart's answer. `pending`
  * is the setup that still has to be checked against its App's lists, `heldFor`
- * the App whose values are already in place, and `dropped` what a draft lost to
+ * the App whose values are already in place, `last` the machine a chat was last
+ * started on, for a page nothing else points anywhere, and `dropped` what a draft lost to
  * the switch to Local.
  */
 export function openingChoices({
-  cloud = false, home = null, seed = null, shortcut = null, draft = null, origin = null, start = null,
+  cloud = false, home = null, last = null, seed = null, shortcut = null, draft = null, origin = null, start = null,
 } = {}) {
   // A draft for another computer cannot run in Local, and its project is there.
   const stranded = Boolean(draft?.target && !cloud)
@@ -61,7 +62,8 @@ export function openingChoices({
     target = seed && Object.hasOwn(seed, 'target') ? seed.target
       : shortcut ? shortcut.target ?? home
         : held ? held.target
-          : !seed && origin ? origin.target : home
+          : seed ? home
+            : origin ? origin.target : last ?? home
   }
   const place = seed ?? shortcut ? held : held ?? origin
   // A project belongs to one computer.

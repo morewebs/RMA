@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import { CalendarDots, CaretDown, Desktop, HourglassMedium, LinkSimple, NotePencil, ShieldCheck, WarningCircle, X } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import { useConsole } from './state/console.jsx'
+import { useHereWords } from './here-words.js'
 import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { movedPermission, rememberPermission } from './last-permission.js'
@@ -87,6 +88,7 @@ export default function AutomationForm({ rule, limits = null, limitRule = null, 
     apiFor,
     capabilitiesFor,
   } = useConsole()
+  const here = useHereWords()
   // A saved rule carries its id (an edit); a prefilled draft from the
   // starter, the pill or a chat carries only fields.
   const editing = (limitRule ?? rule)?.id != null
@@ -640,7 +642,7 @@ export default function AutomationForm({ rule, limits = null, limitRule = null, 
                 {cadence === null
                   ? 'Choose how often the rule runs.'
                   : runsByClock(cadence)
-                  ? "Uses this computer's clock. If RMA is closed or the computer is asleep at that time, that day's run is skipped."
+                  ? here("Uses this computer's clock. If RMA is closed or the computer is asleep at that time, that day's run is skipped.")
                   : cadence === 'once'
                     ? 'Runs once, then switches off. Run now uses up the scheduled run.'
                     : 'Counts from the start of the last run. If a run is still active, the rule waits.'}
@@ -649,7 +651,7 @@ export default function AutomationForm({ rule, limits = null, limitRule = null, 
             {kind === 'webhook' && (
               <p className="af-when-note">
                 {hasHook
-                  ? 'Reveal the current address in the rule details. It only works on this computer and changes when RMA restarts.'
+                  ? here('Reveal the current address in the rule details. It only works on this computer and changes when RMA restarts.')
                   : 'Save the rule to get a local webhook URL.'}
               </p>
             )}
