@@ -12,6 +12,22 @@ export function signedIn(cloud) {
 }
 
 /**
+ * Whether the person signed out. A sign-in that has to be renewed is not that:
+ * what this device keeps for the account waits for it.
+ */
+export function signedOut(cloud) {
+  return cloud?.state === 'signed_out'
+}
+
+/**
+ * Whether the account's machines are known. The list is empty, and then every
+ * machine offline, while the link to Cloud is still coming up.
+ */
+export function machinesKnown(cloud, devices, answered = true) {
+  return Boolean(answered) && (!signedIn(cloud) || (cloud.state !== 'connecting' && (devices ?? []).length > 0))
+}
+
+/**
  * Whether the account sign-in ended while this device stays in Cloud on its
  * own credential. Teams and changes to the account need the sign-in back.
  */

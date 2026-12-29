@@ -72,20 +72,22 @@ function HeldStrip({ message, open, sendingWords, waitingWords, canRetry, canEdi
     const timer = setTimeout(() => setReady(true), SLOW_MS)
     return () => clearTimeout(timer)
   }, [failed, waits])
+  // One that may be in the chat already would arrive twice if it were changed.
+  const fixed = message.tried === true
   const words = message.text.trim() || (message.pictures > 1 ? `${message.pictures} attachments` : 'Attachment')
   return (
     <Strip open={open && ready} kind={failed ? 'problem' : 'note'} role={failed ? 'alert' : 'status'}>
       <span className="cv-notice-text cv-held">
         <span className="cv-held-words pv" dir="auto" title={words}>{words}</span>
-        <span className={waits ? 'pv' : undefined}>{failed ? message.why : waits ? waitingWords : sendingWords}</span>
+        <span className={waits ? 'pv' : undefined}>{failed ? message.why : waits ? message.waitingWords ?? waitingWords : sendingWords}</span>
       </span>
       {(failed || waits) && (
         <span className="cv-notice-actions">
           {failed && message.again && <button type="button" className="cv-notice-act" disabled={!canRetry} onClick={() => onRetry(message)}>Try again</button>}
-          <button type="button" className="cv-notice-act" aria-label="Edit this message" disabled={!canEdit} onClick={() => onEdit(message)}
+          {!fixed && <button type="button" className="cv-notice-act" aria-label="Edit this message" disabled={!canEdit} onClick={() => onEdit(message)}
             title={canEdit ? 'Edit this message' : 'Send or clear what is in the box to edit this message'}>
             <PencilSimple size={14} aria-hidden="true" />
-          </button>
+          </button>}
           <button type="button" className="cv-notice-act" aria-label={waits ? 'Do not send this message' : 'Remove this message'} title={waits ? 'Do not send' : 'Remove'} onClick={() => onRemove(message)}>
             <X size={14} aria-hidden="true" />
           </button>

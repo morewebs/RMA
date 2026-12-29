@@ -13,7 +13,8 @@ const store = (storage = disk()) => {
 }
 const hold = (waiting, chat, text, account = 'me') => waiting.hold({ chat, account, words: text, text })
 const calm = () => new Promise((done) => setImmediate(done))
-const unanswered = () => Object.assign(new Error('failed to fetch'), { status: 0 })
+const unanswered = () => Object.assign(new Error('failed to fetch'), { status: 0, requestId: 'asked' })
+const answered = (status, words) => Object.assign(new Error(words), { status })
 
 test('a held message lasts through closing RMA and is the same list until it changes', () => {
   const storage = disk()
@@ -68,10 +69,11 @@ test('a machine that leaves again keeps its message waiting, and one that is slo
   let online = true
   let answer = () => { online = false; throw unanswered() }
   const ids = []
-  const shell = { reach: () => online, deliver: async (row) => { ids.push(row.id); return answer() } }
+  const shell = { reach: () => online, deliver: async (row) => { ids.push(row.request); return answer() } }
   sender.run(shell)
   await calm()
   assert.equal(waiting.all()[0].why, null, 'not a failure')
+  assert.equal(waiting.all()[0].tried, true, 'it may have arrived')
   assert.equal(timers.length, 0, 'nothing to ask while it is away')
   online = true
   answer = () => { throw unanswered() }
@@ -109,6 +111,59 @@ test('a refusal is said, and holds back what was written after it', async () => 
   assert.equal(waiting.all()[0].again, false)
   assert.deepEqual(told, [['tax', 'This App has no /nope.']], 'said once')
   waiting.dropChats(new Set(['tax']))
+  assert.deepEqual(waiting.all(), [])
+})
+
+test('a message the machine refused goes out under a new id, once for all windows', async () => {
+  const waiting = store()
+  const sender = createWaitingSender({ waiting, later: () => 1, stop: () => {} })
+  hold(waiting, 'tax', 'one')
+  const ids = []
+  let answer = () => { throw answered(503, 'gpu-box is offline') }
+  const shell = { reach: () => true, deliver: async (row) => { ids.push(row.request); return answer() } }
+  const again = async () => {
+    const next = createWaitingSender({ waiting, later: () => 1, stop: () => {} })
+    next.run(shell)
+    await calm()
+  }
+  sender.run(shell)
+  await calm()
+  assert.equal(waiting.all()[0].tried, false, 'it never left')
+  answer = () => { throw unanswered() }
+  await again()
+  answer = () => { throw answered(503, 'gpu-box is offline') }
+  await again()
+  assert.equal(waiting.all()[0].tried, true, 'the try before may have arrived')
+  answer = () => { throw answered(409, 'The chat is stopping.') }
+  await again()
+  assert.equal(waiting.all()[0].tried, false)
+  answer = () => null
+  await again()
+  assert.deepEqual(ids, ['r1', 'r1', 'r1', 'r1', 'r2'])
+
+  const row = hold(waiting, 'tax', 'two')
+  waiting.refused(row.id, row.request)
+  const { request } = waiting.all()[0]
+  waiting.refused(row.id, row.request)
+  assert.equal(waiting.all()[0].request, request, 'the second window hears the same refusal')
+})
+
+test('the chat is made ready first, and a message taken back meanwhile does not go', async () => {
+  const waiting = store()
+  const sender = createWaitingSender({ waiting })
+  const [one] = [hold(waiting, 'tax', 'one'), hold(waiting, 'tax', 'two')]
+  const seen = []
+  let open
+  const shell = {
+    reach: () => true,
+    ready: ({ text }) => { seen.push(`ready ${text}`); return text === 'one' ? new Promise((done) => { open = done }) : null },
+    deliver: async ({ text }) => { seen.push(text) },
+  }
+  sender.run(shell)
+  waiting.drop(one.id)
+  open()
+  await calm()
+  assert.deepEqual(seen, ['ready one', 'ready two', 'two'])
   assert.deepEqual(waiting.all(), [])
 })
 

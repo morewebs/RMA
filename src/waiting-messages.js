@@ -1,9 +1,9 @@
 // Messages written to a chat whose machine is away. Each waits here until the
 // machine is back, then goes out once, in the order it was written. They last
 // through closing RMA (in a browser, as long as the tab), and leave on
-// sign-out. A message that goes out carries
-// the same request id every time it is tried, so the chat gets it once however
-// often the answer is lost and however many windows send it.
+// sign-out. A message carries the same request id until its machine refuses it,
+// so the chat gets it once however often the answer is lost and however many
+// windows send it.
 
 import { newRequestId } from './api/daemon.js'
 import { canTryAgain, sendProblem } from './send-problem.js'
@@ -11,6 +11,10 @@ import { canTryAgain, sendProblem } from './send-problem.js'
 const KEY = 'openremote-waiting-messages'
 const NONE = Object.freeze([])
 const word = (value) => typeof value === 'string' && value !== ''
+
+// The machine itself said no. It keeps that answer under the request's id, so
+// another try needs a new one. 404 and 503 never reached it.
+const refused = (err) => !err?.requestId && err?.status !== 404 && err?.status !== 503
 
 /** How long to leave a machine that just came back before asking again. */
 export const RETRY_MS = [2000, 5000, 15_000, 30_000]
@@ -60,14 +64,22 @@ export function createWaitingMessages({ storage, newId = newRequestId, now = Dat
       }
       return by.get(key)
     },
-    /** `words` is what was typed, `text` what goes out. */
+    /**
+     * `words` is what was typed, `text` what goes out. `tried` says it may be in
+     * the chat already: it went out and no answer came.
+     */
     hold({ chat, account, words, text, pointed = [] }) {
-      const row = { id: newId(), chat, account, words, text, pointed, at: now(), why: null, again: false }
+      const id = newId()
+      const row = { id, request: id, chat, account, words, text, pointed, at: now(), tried: false, why: null, again: false }
       save([...view().rows, row])
       return row
     },
     note(id, change) {
       if (view().rows.some((row) => row.id === id)) save(view().rows.map((row) => (row.id === id ? { ...row, ...change } : row)))
+    },
+    /** Its machine refused it as `request`. Another window may have heard so first. */
+    refused(id, request) {
+      if (view().rows.some((row) => row.id === id && row.request === request)) this.note(id, { request: newId(), tried: false })
     },
     drop: (id) => save(view().rows.filter((row) => row.id !== id)),
     /** `chats` is a set of chat ids that were deleted. */
@@ -84,8 +96,8 @@ export function createWaitingMessages({ storage, newId = newRequestId, now = Dat
 
 /**
  * Sends what waits, one message of a chat at a time. `reach(row)` says whether
- * the chat's machine can take it now, `deliver(row)` sends it, and
- * `failed(row, why)` hears of one that will not go. Call `run` whenever any of
+ * the chat's machine can take it now, `ready(row)` gets the chat ready for it,
+ * `deliver(row)` sends it, and `failed(row, why)` hears of one that will not go. Call `run` whenever any of
  * them may have changed.
  */
 export function createWaitingSender({ waiting, later = setTimeout, stop = clearTimeout }) {
@@ -96,11 +108,20 @@ export function createWaitingSender({ waiting, later = setTimeout, stop = clearT
 
   const go = async (row) => {
     busy.add(row.chat)
+    let went = false
     try {
-      await latest.deliver(row)
+      await latest.ready?.(row)
+      // The page left, or the person took the message back.
+      if (latest && waiting.all().some(({ id }) => id === row.id)) {
+        went = true
+        waiting.note(row.id, { tried: true })
+        await latest.deliver(row)
+        waiting.drop(row.id)
+      }
       tries.delete(row.id)
-      waiting.drop(row.id)
     } catch (err) {
+      if (went && refused(err)) waiting.refused(row.id, row.request)
+      else if (went && !err?.requestId) waiting.note(row.id, { tried: row.tried })
       // The page left: the message waits for the next one.
       if (!latest) return
       const tried = tries.get(row.id) ?? 0

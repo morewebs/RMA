@@ -6,7 +6,7 @@ import { attachments, removeAttachment } from '../../../attachments.js'
 import { HarnessMark } from '../../../brand-marks.jsx'
 import { takesPictures } from '../../../composer-attachments.js'
 import { takeFiles } from '../../../document-input.js'
-import { machinePickerItems } from '../../../cloud.js'
+import { machinePickerItems, machinesKnown } from '../../../cloud.js'
 import { errorCopy } from '../../../error-copy.js'
 import { pickable } from '../../../harness-manager.js'
 import { appTag, harnessLabel } from '../../../harness-names.js'
@@ -29,8 +29,12 @@ import { dropError } from '../upload.js'
 
 const LAST = 'openremote-island-folder'
 const CHOOSE = 'choose'
-// The other Machines as they were last seen, so the card opens with them.
-let seenMachines = []
+// The other Machines as they were last seen, so the card opens with them. Null
+// until they are known.
+let seenMachines = null
+// How soon to ask again, before and after they are known.
+const ASK_MS = 1500
+const LOOK_MS = 10_000
 // The two that have a terminal of their own to run in; Windows alone for now.
 const TERMINAL_APPS = ['claude', 'codex']
 const HAS_TERMINAL = hasTauri && typeof navigator !== 'undefined' && /Win/i.test(navigator.platform)
@@ -85,14 +89,27 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
   useDroppedFile(file, onDraft)
 
   useEffect(() => {
+    if (!api) return undefined
     let gone = false
-    api?.projects().then((list) => { if (!gone) setProjects(list) }, () => {})
+    let timer
+    api.projects().then((list) => { if (!gone) setProjects(list) }, () => {})
     // The other Machines a chat can start on. Signed out, there are none.
-    Promise.all([api?.cloud(), api?.cloudDevices()]).then(([cloud, answer]) => {
-      seenMachines = machinePickerItems(answer?.devices, cloud?.device?.id).filter(({ id, online }) => id && online)
-      if (!gone) setMachines(seenMachines)
-    }, () => {})
-    return () => { gone = true }
+    const ask = async () => {
+      let known = false
+      try {
+        const [cloud, answer] = await Promise.all([api.cloud(), api.cloudDevices()])
+        known = machinesKnown(cloud, answer?.devices)
+        if (known) seenMachines = machinePickerItems(answer?.devices, cloud?.device?.id).filter(({ id }) => id)
+      } catch { /* Asked again. */ }
+      if (gone) return
+      if (known) setMachines(seenMachines)
+      timer = setTimeout(ask, known ? LOOK_MS : ASK_MS)
+    }
+    void ask()
+    return () => {
+      gone = true
+      clearTimeout(timer)
+    }
   }, [api])
 
   const menuOpen = menus.isOpen('app') || menus.isOpen('folder')
@@ -105,15 +122,19 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
   })
   const folder = draft.folder ?? folders[0] ?? null
   const machine = folder?.machine ?? null
-  const machineName = machine && (machines.find(({ id }) => id === machine)?.name ?? null)
+  const there = machine ? machines?.find(({ id }) => id === machine) ?? null : null
+  const machineName = there?.name ?? null
+  // Whether the folder's Machine can start a chat now.
+  const canStart = !machine || Boolean(there?.online)
   const apps = appsOf[machine ?? ''] ?? null
   useEffect(() => {
+    if (!canStart) return undefined
     let gone = false
     api?.device(machine).capabilities().then((res) => {
       if (!gone) setAppsOf((all) => ({ ...all, [machine ?? '']: (res?.harnesses ?? []).filter(pickable) }))
     }, (err) => { if (!gone) setError(errorCopy(err)) })
     return () => { gone = true }
-  }, [api, machine])
+  }, [api, machine, canStart])
 
   const row = apps?.find((h) => h.id === draft.harness)
     ?? apps?.find((h) => h.id === resolveStart({ ...newChats, apps }).harness) ?? apps?.[0]
@@ -162,7 +183,7 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
 
   const submit = async (event) => {
     event?.preventDefault()
-    if (sending.current || busy || !row || !api) return
+    if (sending.current || busy || !row || !api || !canStart) return
     sending.current = true
     setError(null)
     try {
@@ -193,7 +214,7 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
   const terminal = HAS_TERMINAL && TERMINAL_APPS.includes(row?.id) && !file && !draft.chatId && !machine
 
   const rows = [
-    ...folderItems(folders, machines),
+    ...folderItems(folders, machines ?? []),
     ...(canPickFolder ? [{ id: CHOOSE, name: t('Choose a folder') }] : []),
   ]
 
@@ -203,7 +224,7 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
         <button type="button" className="isl-text-button" disabled={!row || Boolean(draft.chatId)}
           aria-label={t('App')} {...menus.trigger('app')}>
           {row && <HarnessMark harness={row.id} size={12} />}
-          <span>{row ? harnessLabel(row) : apps ? t('No App is ready') : t('Loading')}</span>
+          <span>{row ? harnessLabel(row) : apps ? t('No App is ready') : there && !canStart ? t('App') : t('Loading')}</span>
           <CaretDown aria-hidden="true" />
         </button>
         <button type="button" className="isl-text-button isl-folder" disabled={Boolean(draft.chatId)}
@@ -236,12 +257,12 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
             {t('Run in my terminal')}
           </button>
         )}
-        <button type="submit" className="isl-text-button isl-primary" disabled={busy || !row || !draft.text.trim()}>
+        <button type="submit" className="isl-text-button isl-primary" disabled={busy || !row || !canStart || !draft.text.trim()}>
           {busy ? t('Starting') : t('Start')}
         </button>
       </div>
       <div className={`isl-hint${error ? ' is-error' : ''}`} role={error ? 'alert' : undefined}>
-        {error ?? (mode
+        {error ?? (there && !canStart ? t('{machine} is offline. Choose another folder, or wait for it.', { machine: machineName }) : mode
           ? <>{machine ? t('Permission:') : t('Starts the chat on this Machine. Permission:')} <span className={canonicalPermissionId(mode) === 'bypass_permissions' ? 'isl-full' : undefined}>
               {permissionModeLabel(row.permission_modes, mode)}</span></>
           : machine ? t('Starts with your new chat settings.') : t('Starts the chat on this Machine with your new chat settings.'))}

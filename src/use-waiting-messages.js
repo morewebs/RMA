@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
-import { chatAccess, signedIn } from './cloud.js'
+import { chatAccess, signedIn, signedOut } from './cloud.js'
 import { isHosted } from './composer-cursor.js'
 import { useConsole } from './state/console.jsx'
 import { tellUnsent } from './unsent-notice.js'
@@ -13,11 +13,11 @@ export function useWaitingFor(chat, account) {
 
 /** Sends what waits as machines come back. For the shell, which is always there. */
 export function useWaitingMessages() {
-  const { cloud, devices, thisDevice, sessions, chats, queueMessage } = useConsole()
+  const { cloud, devices, thisDevice, sessions, chats, queueMessage, resumeChat } = useConsole()
   const waiting = useSyncExternalStore(waitingMessages.subscribe, waitingMessages.all, waitingMessages.all)
   const sender = useRef(null)
-  const signedOut = Boolean(cloud?.state) && !signedIn(cloud)
-  useEffect(() => { if (signedOut) waitingMessages.forget() }, [signedOut])
+  const left = signedOut(cloud)
+  useEffect(() => { if (left) waitingMessages.forget() }, [left])
   useEffect(() => {
     sender.current = createWaitingSender({ waiting: waitingMessages })
     return () => sender.current.end()
@@ -29,9 +29,14 @@ export function useWaitingMessages() {
         const chat = (sessions ?? []).find(({ id }) => id === row.chat) ?? chats?.[row.chat]
         return Boolean(chat) && row.account === cloud.account?.id && ['remote', 'here'].includes(chatAccess(chat, devices, thisDevice, cloud))
       },
-      // The chat's own queue wakes its App, and runs the message at once when nothing else does.
-      deliver: (row) => queueMessage(row.chat, row.text, row.pointed, [], { requestId: row.id }),
+      // Its App stops when the machine restarts, and what is known of the chat
+      // here can be from before that: the machine is asked either way.
+      ready: (row) => resumeChat(row.chat).catch((err) => {
+        if (!/already running/i.test(err?.message ?? '')) throw err
+      }),
+      // The chat's own queue runs the message at once when nothing else does.
+      deliver: (row) => queueMessage(row.chat, row.text, row.pointed, [], { requestId: row.request }),
       failed: (row, why) => { if (!isHosted(row.chat)) tellUnsent(row.chat, why) },
     })
-  }, [waiting, cloud, devices, thisDevice, sessions, chats, queueMessage])
+  }, [waiting, cloud, devices, thisDevice, sessions, chats, queueMessage, resumeChat])
 }

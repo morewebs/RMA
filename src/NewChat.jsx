@@ -10,7 +10,7 @@ import { rememberComposer } from './workspace-motion.js'
 import { usePrivacyMode } from './privacy.js'
 import { useHint, useModelSwitches, usePaletteSource, useShortcut } from './keyboard.jsx'
 import FolderPickerModal from './FolderPickerModal.jsx'
-import { defaultMachine, machinePickerItems, platformLabel, signedIn } from './cloud.js'
+import { defaultMachine, machinePickerItems, machinesKnown, platformLabel, signedIn } from './cloud.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { MarkOutline } from './Splash.jsx'
 import SignInModal from './SignInModal.jsx'
@@ -187,6 +187,7 @@ function NewChatPage({
   } = useConsole()
   // Plugins of one name both on: said here too, where chats start.
   const clashing = !paired ? clashes(plugins?.installed) : []
+  const known = machinesKnown(cloud, devices, devicesAnswered)
   // What new chats start with, as it was when this page opened.
   const [newChats] = useState(() => ({ start: loadStart(), setups: loadPresets(), permissions: loadPermission() }))
   const [opening] = useState(() => {
@@ -195,7 +196,7 @@ function NewChatPage({
     const shortcut = openRequest(offeredProject, { once: true })
     const cloudHere = mode === 'cloud'
     const home = web ? defaultTarget : null
-    const last = cloudHere && !web && !lockedTarget ? openOnLast(lastMachine.read(), { answered: devicesAnswered, machines: devices ?? [] }) : null
+    const last = cloudHere && !web && !lockedTarget ? openOnLast(lastMachine.read(), { answered: known, machines: devices ?? [] }) : null
     return {
       last,
       passed: [offeredSeed, offeredProject].filter((request) => request && request !== seed && request !== shortcut)
@@ -268,7 +269,7 @@ function NewChatPage({
   const targetItem = machineOptions.find((m) => m.id === target) ?? null
   const targetOffline = Boolean(target && targetItem && !targetItem.online)
   // Its name from last time, until the account's machines are known.
-  const expected = target && !targetItem && !devicesAnswered && opening.last?.id === target ? opening.last.name || null : null
+  const expected = target && !targetItem && !known && opening.last?.id === target ? opening.last.name || null : null
   const needsMachine = cloudMode && (phone || machinesOnly)
   const missingMachine = cloudMode && !targetItem && (needsMachine || Boolean(target))
   const machineStatus = targetOffline ? 'offline'
@@ -592,15 +593,15 @@ function NewChatPage({
 
   // The remembered machine was taken on trust before the account's machines were
   // known. One that turns out to be away is no place to start.
-  const trusted = useRef(devicesAnswered ? null : opening.last)
+  const trusted = useRef(known ? null : opening.last)
   useEffect(() => {
     const last = trusted.current
-    if (!last || !devicesAnswered) return
+    if (!last || !known) return
     trusted.current = null
     if (target !== last.id || projectId || openOnLast(last, { answered: true, machines: devices ?? [] })) return
     setTarget(phone ? firstMachine : null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [devicesAnswered, devices])
+  }, [known, devices])
 
   // Run after the mode's selection carry. On a home reopened with devices
   // already loaded, that carry must settle before the phone chooses a machine.

@@ -55,7 +55,7 @@ import { ownerBot, sessionsById } from './bot-chats.js'
 import { chatLabel } from './bot-names.js'
 import { duplicatedNames, folderless, followLeads, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
 import { activeSessions } from './archive.js'
-import { deviceName, otherMachines, sessionsForMode, signedIn } from './cloud.js'
+import { deviceName, otherMachines, sessionsForMode, signedIn, signedOut } from './cloud.js'
 import { useMachineProjects } from './use-machine-projects.js'
 import { accountProjects, machineGroups, machineNote } from './machine-projects.js'
 import { hasTauri, isMobile } from './platform.js'
@@ -239,7 +239,7 @@ export default function Sidebar({
     machines: others,
     accountId: account,
     enabled: open && connection.state === 'connected',
-    signedOut: Boolean(cloud?.state) && !signedIn(cloud),
+    signedOut: signedOut(cloud),
     // A browser can be anyone's.
     remember: !web,
   })
@@ -1629,7 +1629,7 @@ export default function Sidebar({
     const menuOpen = menu?.machineHead === (machine ?? HERE)
     const open = (at) => setMenu({ ...at, machineHead: machine ?? HERE, label: name, items: machineMenuItems(machine) })
     return (
-      <div className="sb-machine" data-project-machine={machine ?? HERE} data-menu-open={menuOpen ? 'true' : undefined}>
+      <div className="sb-machine" data-machine-head={machine ?? HERE} data-menu-open={menuOpen ? 'true' : undefined}>
         <button type="button" className="sb-machine-head" aria-expanded={!isFolded} title={heldWords || undefined}
           onClick={() => foldMachine(machine, !isFolded)}
           onContextMenu={(e) => { e.preventDefault(); if (onNewChatOn) open({ x: e.clientX, y: e.clientY }) }}>

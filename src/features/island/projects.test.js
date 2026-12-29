@@ -42,7 +42,15 @@ test("another Machine's folder is offered while that Machine can start a chat, a
   const places = recentPlaces({ sessions, machines })
   assert.deepEqual(places, [{ path: '/srv/shop', machine: 'server' }, { path: '/srv/shop', machine: null }])
   assert.deepEqual(folderItems(places, machines).map((item) => item.path), ['hetzner-1  /srv/shop', '/srv/shop'])
-  assert.deepEqual(recentPlaces({ last: places[0], machines: [] }), [], 'not one that is out of reach')
+  assert.deepEqual(recentPlaces({ last: places[0], machines: [] }), [], 'not one that left the account')
+})
+
+test('the last folder stays the last one while its Machine is unknown or offline', () => {
+  const last = { path: '/srv/shop', machine: 'server' }
+  const sessions = [chat('/srv/other', 9, { executor: 'server' }), chat('/work/here', 5)]
+  const here = { path: '/work/here', machine: null }
+  assert.deepEqual(recentPlaces({ last, sessions, machines: null }), [last, here])
+  assert.deepEqual(recentPlaces({ last, sessions, machines: [{ id: 'server', name: 'hetzner-1', online: false }] }), [last, here])
 })
 
 test('the last choice is read back as it was kept', () => {

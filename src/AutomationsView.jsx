@@ -155,7 +155,8 @@ export default function AutomationsView({ onOpenChat, searchTarget = null }) {
     const session = await runNow(rule)
     return session ? { ok: true } : { ok: false, error: lastFailure.current ?? null }
   }
-  useEffect(() => registerRuleRun((id) => paletteRun.current(id)), [])
+  // The palette lists this computer's rules.
+  useEffect(() => (elsewhere ? undefined : registerRuleRun((id) => paletteRun.current(id))), [elsewhere])
 
   const revealNext = (id) => {
     setSelected(id)

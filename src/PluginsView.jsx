@@ -11,6 +11,7 @@ import { CaretRight, MagnifyingGlass, Plus, PuzzlePiece } from '@phosphor-icons/
 import { PhoneAction } from './phone/PhoneHeader.jsx'
 import { useConsole } from './state/console.jsx'
 import { useHereWords } from './here-words.js'
+import { usePageMachine } from './page-machine.js'
 import { HarnessMark } from './brand-marks.jsx'
 import LoadingIndicator from './LoadingIndicator.jsx'
 import InstallPluginModal from './InstallPluginModal.jsx'
@@ -294,7 +295,9 @@ function InstalledPlugins({ onDiscover, onUpdate, onReview, enablement }) {
   const [expanded, setExpanded] = useState(null)
   const builtin = plugins?.builtin ?? []
   const added = plugins?.installed ?? []
-  const installed = [...(pluginHost?.builtIns ?? []), ...added]
+  // The built-in ones switch parts of this console, whichever machine the page is about.
+  const elsewhere = usePageMachine()
+  const installed = [...(elsewhere ? [] : pluginHost?.builtIns ?? []), ...added]
   const shown = searchInstalled(installed, query)
   const filtering = query.trim().length > 0
   const entries = new Map((catalog?.entries ?? []).map((e) => [e.id, e]))

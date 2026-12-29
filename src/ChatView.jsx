@@ -1125,7 +1125,10 @@ export default function ChatView({
   // An answer is words. RMA's own commands run whatever the App waits for.
   const canSend = canDeliver && (delivery.send === 'answer' ? !attached.length
     : delivery.send != null || (!shared && onlyCommands(text.trim(), ownCommands({ inChat: true, cloud: cloudReady }))))
-  const canWait = canHold && hasDraft && !bound
+  // Behind the ones that wait already, once their machine is back.
+  const joins = canSend && delivery.send !== 'answer' && waiting.some((row) => !row.why)
+    && !onlyCommands(text.trim(), ownCommands({ inChat: true, cloud: cloudReady }))
+  const canWait = (canHold && hasDraft && !bound) || joins
   const { runAction, showSend } = chatSendActions(chat, { reachable, hasDraft })
   // A harness that takes a setting while a turn works: the built-ins whose
   // drivers do, and any installed plugin whose own row says its settings are
@@ -1858,8 +1861,8 @@ export default function ChatView({
   const holdMessage = () => {
     try {
       const { run, ...message } = readMessage(text, attached)
-      if (run.length) throw new Error(`${blockedDevice} has to be online for a command.`)
-      if (message.attachments.length) throw new Error(`Attachments can be sent once ${blockedDevice} is online.`)
+      if (run.length) throw new Error(joins ? 'This command can go once the messages above have gone.' : `${blockedDevice} has to be online for a command.`)
+      if (message.attachments.length) throw new Error(joins ? 'Attachments can go once the messages above have gone.' : `Attachments can be sent once ${blockedDevice} is online.`)
       waitingMessages.hold({ chat: chat.id, account: cloud.account.id, words: text, text: message.message, pointed: message.pointed })
     } catch (err) {
       return setError({ text: sendProblem(err) })
@@ -1870,7 +1873,7 @@ export default function ChatView({
     setText('')
   }
   const send = async (chosen = null) => {
-    if (canWait) return holdMessage()
+    if (canWait && !chosen) return holdMessage()
     if (!(chosen === 'dismiss' ? canDeliver : canSend)) return
     try {
       readMessage(text, attached)
@@ -2565,7 +2568,8 @@ export default function ChatView({
           <ProblemNotice text={problem} />
           <HeldMessages messages={held} canRetry={canDispatch && delivery.send != null} canEdit={!hasDraft && canCompose}
             onRetry={sendAgain} onEdit={editHeld} onRemove={({ id }) => outbox.drop(composerKey, id)} />
-          <HeldMessages messages={waiting.map((row) => ({ ...row, text: row.words, state: row.why ? 'failed' : reachable ? 'sending' : 'waiting' }))}
+          <HeldMessages messages={waiting.map((row) => ({ ...row, text: row.words, state: row.why ? 'failed' : reachable ? 'sending' : 'waiting',
+            waitingWords: row.tried && away ? `This may have arrived already. RMA checks when ${access === 'offline' ? blockedDevice : 'this device'} is back.` : null }))}
             sendingWords="Sending"
             waitingWords={access === 'gone' ? `${blockedDevice} left your Cloud, so this cannot be sent.`
               : access === 'offline' ? `Will be sent when ${blockedDevice} is back and RMA is open.`

@@ -1331,7 +1331,8 @@ function Shell() {
         thisDevice,
       })
       // A machine that did not answer still opens, where the page says so.
-      if (canSeedChat(setup) || !caps) openSeed(setup)
+      // A chat of this computer says so, or a page already open on a server stays there.
+      if (canSeedChat(setup) || !caps) openSeed(isMobile ? setup : { target: null, ...setup })
     }
     // The Apps are the chat's own machine's.
     const machine = record?.executor && record.executor !== thisDevice ? record.executor : null
