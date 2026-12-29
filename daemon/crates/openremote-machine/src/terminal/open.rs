@@ -100,9 +100,14 @@ pub(super) fn open(
     let reads = Arc::clone(&terminal);
     thread("terminal-out", move || {
         let mut buffer = [0u8; 16 * 1024];
+        let mut start = cfg!(windows);
         loop {
             match output.read(&mut buffer) {
                 Ok(0) => break,
+                Ok(count) if start => {
+                    start = false;
+                    begin(&reads, &buffer[..count]);
+                }
                 Ok(count) => reads.wrote(&buffer[..count]),
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => break,
@@ -124,6 +129,20 @@ pub(super) fn open(
         waits.is_over(code);
     })?;
     Ok(terminal)
+}
+
+/// Windows asks where the cursor is before it draws anything, and holds the
+/// shell until it hears. Nobody may be looking yet, and it is a new screen.
+fn begin(terminal: &Terminal, bytes: &[u8]) {
+    const WHERE: &[u8] = b"\x1b[6n";
+    let Some(at) = bytes.windows(WHERE.len()).position(|part| part == WHERE) else {
+        return terminal.wrote(bytes);
+    };
+    if let Some(typed) = lock(&terminal.typed).as_ref() {
+        let _ = typed.send(b"\x1b[1;1R".to_vec());
+    }
+    terminal.wrote(&bytes[..at]);
+    terminal.wrote(&bytes[at + WHERE.len()..]);
 }
 
 fn thread(name: &str, work: impl FnOnce() + Send + 'static) -> Result<(), TerminalError> {
