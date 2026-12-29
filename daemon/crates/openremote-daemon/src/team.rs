@@ -190,7 +190,7 @@ pub const TOOLS: &[Tool] = &[
 ];
 
 /// Where a worker starts.
-const MACHINE: &str = "Default \"local\". Another machine's name or id (see machines): the worker gets your committed files in a worktree there, and its work comes back to your repository as a branch.";
+const MACHINE: &str = "Default \"local\", or another machine's name or id (see machines): it gets your committed files, and its work comes back as a branch.";
 
 /// How a message reaches a worker: behind its turn, into its turn, or
 /// behind its turn with what its held queue keeps sent on too.

@@ -462,23 +462,23 @@ cd daemon && cargo test -p openremote-daemon --lib what_a_chat_pays -- --nocaptu
 
 | Chat | Before (`cad3ff6`) | Classic staged | Compact staged (Claude Code) | Compact unstaged (Codex / OpenCode / ACP / plugin Apps) |
 |---|---|---|---|---|
-| Plain chat (never browses, no workers) | 3,725 (30 tools) | 682 | 633 | 1,502 (22 tools with `rma_tool_schema`) |
-| Chat that browses | 3,725 | 2,199 | 2,149 | 1,502 |
-| Chat that browses, every tool sent | 3,725 | - | 1,487 | 1,502 |
-| Team lead (has workers, no browser) | 3,725 | 1,250 | 633 | 1,502 |
+| Plain chat (never browses, no workers) | 3,725 (30 tools) | 682 | 640 | 1,509 (22 tools with `rma_tool_schema`) |
+| Chat that browses | 3,725 | 2,199 | 2,156 | 1,509 |
+| Chat that browses, every tool sent | 3,725 | - | 1,494 | 1,509 |
+| Team lead (has workers, no browser) | 3,725 | 1,250 | 640 | 1,509 |
 | Worker (reports up, no browser) | - | 431 | 372 | - |
-| Worker with sibling messaging | - | 621 | 699 | - |
-| Bot session (interactive, may hand work to another bot) | - | - | 1,630 | 2,434 |
+| Worker with sibling messaging | - | 621 | 706 | - |
+| Bot session (interactive, may hand work to another bot) | - | - | 1,637 | 2,441 |
 | 32 compact plugin tools (+ `plugin_tool_info`) | - | 1,853 (additive) | 1,853 (additive) | 1,853 (additive) |
 
-The compact columns are what the test printed on GitHub on 2026-12-27. The
+The compact columns are what the test printed on GitHub on 2026-12-29. The
 classic column and the last bot figure were computed
-from the source, counted as the test counts. The bot row is every tool such a chat lists: the 633 of a plain chat
+from the source, counted as the test counts. The bot row is every tool such a chat lists: the 640 of a plain chat
 and 997 for the bot's own 15 and `rma_tool_schema`. Before its
 long tools were listed in short and the wording was tightened, it was 2,246.
 
-On Pi 1.0.0 and later a plain chat that can start workers is shown 1,337
-tokens (its six entry tools, in full) out of the 2,853 its RMA server lists;
+On Pi 1.0.0 and later a plain chat that can start workers is shown 1,382
+tokens (its six entry tools, in full) out of the 2,898 its RMA server lists;
 Pi's own tool search comes on top and is not counted.
 
 These are what the server sends. Claude Code's own default deferral on

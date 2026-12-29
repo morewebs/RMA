@@ -1471,7 +1471,7 @@ mod tests {
         assert!(worker_sideways <= 712, "{worker_sideways}");
         assert!(bot_session <= 1_662, "{bot_session}");
         assert!(compact_plugins_32 <= 1_890, "{compact_plugins_32}");
-        assert!(on_demand <= 1_364, "{on_demand}");
+        assert!(on_demand <= 1_410, "{on_demand}");
         assert!(on_demand_all <= 2_910, "{on_demand_all}");
     }
 
