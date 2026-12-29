@@ -65,11 +65,11 @@ async fn a_chat_moves_with_its_project_and_goes_on_there() {
     .await;
 
     // The project here, and a clone of it on the machine that is a commit behind.
-    let here = workspace(Some("plain"));
+    let here = workspace(None);
     let here = here.path();
     git(here, &["init", "-q", "-b", "main"]);
     git(here, &["config", "core.autocrlf", "false"]);
-    std::fs::write(here.join(".gitignore"), "fixture-*-argv\n.env\n").unwrap();
+    std::fs::write(here.join(".gitignore"), "fixture-*\n.env\n").unwrap();
     std::fs::write(here.join("tax.txt"), "7%\n").unwrap();
     commit(here, "first");
     let other = workspace(None);

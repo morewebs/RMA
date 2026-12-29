@@ -323,7 +323,9 @@ impl Two {
             git(top, &["status", "--porcelain", "-uall"]),
             git(&self.here, &["status", "--porcelain", "-uall"])
         );
-        assert_eq!(std::fs::read_to_string(top.join("a.txt")).unwrap(), "two\n");
+        // Git may end lines the way this system does.
+        let text = std::fs::read_to_string(top.join("a.txt")).unwrap();
+        assert_eq!(text.replace("\r\n", "\n"), "two\n");
         assert!(!top.join("gone.txt").exists());
         assert!(!top.join(".env").exists());
     }
