@@ -201,6 +201,10 @@ impl Driver {
             self.session_tx.clone(),
             Arc::clone(&self.shared),
             prompt_file,
+            self.opts
+                .account_home()
+                .map(std::path::Path::to_path_buf)
+                .or_else(config::home),
         ));
         tokio::spawn(drain_stderr(
             openremote_harness::LineReader::new(BufReader::new(stderr)),
@@ -570,11 +574,25 @@ impl Drop for PromptFile {
     }
 }
 
+/// The title Grok gave a conversation, from its own history: a folder for each
+/// place it worked in, and in that one for each conversation.
+fn saved_title(home: &std::path::Path, conversation: &str) -> Option<String> {
+    let one_name = !conversation.starts_with('.') && !conversation.contains(['/', '\\', ':']);
+    let places = std::fs::read_dir(home.join("sessions")).ok()?;
+    let summary = places
+        .filter_map(|place| Some(place.ok()?.path().join(conversation).join("summary.json")))
+        .find(|file| one_name && file.is_file())?;
+    let summary: serde_json::Value = serde_json::from_slice(&std::fs::read(summary).ok()?).ok()?;
+    let title = summary.get("generated_title")?.as_str()?.trim();
+    (!title.is_empty()).then(|| title.to_string())
+}
+
 async fn read_prompt(
     mut reader: openremote_harness::LineReader<BufReader<tokio::process::ChildStdout>>,
     tx: mpsc::Sender<DriverEvent>,
     shared: Arc<Shared>,
     prompt_file: std::path::PathBuf,
+    home: Option<PathBuf>,
 ) {
     let _prompt_file = PromptFile(Some(prompt_file));
     let mut saw_result = false;
@@ -774,6 +792,15 @@ async fn read_prompt(
             _ => {}
         }
     }
+    // Grok writes the title while it works on the first message, and has it
+    // saved when it exits.
+    let conversation = shared.session_ref.lock().unwrap().clone();
+    if let (true, Some(home), Some(conversation)) = (saw_result, home, conversation) {
+        let saved = tokio::task::spawn_blocking(move || saved_title(&home, &conversation));
+        if let Ok(Some(title)) = saved.await {
+            let _ = tx.send(DriverEvent::TitleReported { title }).await;
+        }
+    }
     // EOF semantics: the reason decides what the silence meant.
     if !saw_result {
         let reason = *shared.reason.lock().unwrap();
@@ -855,6 +882,25 @@ mod tests {
             permission_mode: mode.map(str::to_string),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_title_is_read_from_groks_own_history_of_that_conversation() {
+        let home = std::env::temp_dir().join(format!("rma-grok-titles-{}", std::process::id()));
+        let place = home.join("sessions").join("C%3A%5Cwork");
+        for (id, summary) in [
+            ("named", r#"{"generated_title":" Fix login "}"#),
+            ("unnamed", r#"{"generated_title":""}"#),
+            ("older", "{}"),
+        ] {
+            std::fs::create_dir_all(place.join(id)).unwrap();
+            std::fs::write(place.join(id).join("summary.json"), summary).unwrap();
+        }
+        assert_eq!(saved_title(&home, "named").as_deref(), Some("Fix login"));
+        for id in ["unnamed", "older", "missing", "../C%3A%5Cwork/named"] {
+            assert_eq!(saved_title(&home, id), None, "{id}");
+        }
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

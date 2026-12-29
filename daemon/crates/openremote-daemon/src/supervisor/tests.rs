@@ -2424,3 +2424,37 @@ async fn a_chat_takes_the_title_its_app_saved_and_keeps_its_place() {
     let now = supervisor.session(&renamed).unwrap();
     assert_eq!(now.title.as_deref(), Some("Mine"));
 }
+
+#[tokio::test]
+async fn an_apps_title_replaces_the_first_message_and_never_a_chosen_name() {
+    let (supervisor, _) = lifecycle_supervisor().await;
+    let id = asked(&supervisor, "thread-1");
+    let titled = |title: &str| DriverEvent::TitleReported {
+        title: title.into(),
+    };
+    let name = || supervisor.session(&id).unwrap().title.unwrap();
+    assert_eq!(name(), "build a page");
+    supervisor
+        .pump_one(&id, titled("Build page."))
+        .await
+        .unwrap();
+    assert_eq!(name(), "Build page");
+    supervisor
+        .pump_one(&id, titled("Build landing page"))
+        .await
+        .unwrap();
+    assert_eq!(name(), "Build landing page");
+    let events = supervisor.turn_events(&id).len();
+    supervisor
+        .pump_one(&id, titled("Build landing page"))
+        .await
+        .unwrap();
+    supervisor.pump_one(&id, titled("  ")).await.unwrap();
+    assert_eq!(supervisor.turn_events(&id).len(), events, "nothing new");
+    supervisor.rename(&id, "Mine").unwrap();
+    supervisor
+        .pump_one(&id, titled("Its own again"))
+        .await
+        .unwrap();
+    assert_eq!(name(), "Mine");
+}

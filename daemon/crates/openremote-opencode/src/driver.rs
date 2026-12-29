@@ -1090,6 +1090,17 @@ pub(crate) fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
             )]
         }
         "session.compaction.ended" => vec![DriverEvent::Compacted],
+        "session.renamed" => properties
+            .get("title")
+            .and_then(Value::as_str)
+            // What it calls a session until it has written a title.
+            .filter(|title| !title.starts_with("New session"))
+            .map(|title| {
+                vec![DriverEvent::TitleReported {
+                    title: title.to_string(),
+                }]
+            })
+            .unwrap_or_default(),
         "message.updated" => usage_events(properties),
         "message.part.updated" => {
             if properties.pointer("/part/type").and_then(Value::as_str) == Some("step-finish") {
@@ -2004,6 +2015,21 @@ mod tests {
             assert!(refused.is_err(), "{word} must not start");
             assert_eq!(permission_env(&command), None, "{word}");
         }
+    }
+
+    #[test]
+    fn a_session_opencode_named_reports_its_title() {
+        let renamed = |session: &str, title: &str| {
+            let event = json!({"type": "session.renamed",
+                "data": {"sessionID": session, "title": title}});
+            map_events(&event, "ses_1")
+        };
+        assert!(matches!(
+            &renamed("ses_1", "Fix login")[..],
+            [DriverEvent::TitleReported { title }] if title == "Fix login"
+        ));
+        assert!(renamed("ses_1", "New session - 2026-01-01T00:00:00.000Z").is_empty());
+        assert!(renamed("ses_2", "A subagent's").is_empty());
     }
 
     fn event(kind: &str, data: Value) -> Value {

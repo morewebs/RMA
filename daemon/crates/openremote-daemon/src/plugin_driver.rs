@@ -836,6 +836,10 @@ fn event_from(value: &Value) -> Result<DriverEvent, String> {
         "model_reported" => DriverEvent::ModelReported {
             model: text("model"),
         },
+        // What the harness itself calls the conversation.
+        "title" => DriverEvent::TitleReported {
+            title: text("title"),
+        },
         "settings_refused" => DriverEvent::SettingsRefused {
             message: text("message"),
         },
@@ -1011,6 +1015,10 @@ mod tests {
         assert!(matches!(
             parse_event(r#"{"type":"model_reported","model":"m"}"#),
             Ok(DriverEvent::ModelReported { model }) if model == "m"
+        ));
+        assert!(matches!(
+            parse_event(r#"{"type":"title","title":"Fix login"}"#),
+            Ok(DriverEvent::TitleReported { title }) if title == "Fix login"
         ));
         assert!(matches!(
             parse_event(r#"{"type":"settings_refused","message":"no"}"#),

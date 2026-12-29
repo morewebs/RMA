@@ -60,6 +60,11 @@ impl Supervisor {
         Some(session)
     }
 
+    /// A running chat's App named it.
+    pub(super) fn title_reported(&self, id: &SessionId, title: &str) {
+        self.name_from_app(id, title, TitleSource::App);
+    }
+
     /// Chats still called by their first message take the titles their Apps
     /// have saved, now and whenever those change.
     pub(crate) fn follow_saved_titles(self: &Arc<Self>, chats: &Arc<NativeChats>) {

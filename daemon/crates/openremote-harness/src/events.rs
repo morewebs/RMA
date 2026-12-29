@@ -59,6 +59,12 @@ pub enum DriverEvent {
     ModelReported {
         model: String,
     },
+    /// What the App itself calls this conversation, as it names or renames
+    /// it. It replaces the start of the first message, and never a name the
+    /// user chose.
+    TitleReported {
+        title: String,
+    },
     /// The harness refused a live settings change, in one sentence. A
     /// driver that cannot apply the change says so instead of pretending,
     /// and the sentence is what the user reads.

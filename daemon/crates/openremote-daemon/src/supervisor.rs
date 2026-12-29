@@ -6722,6 +6722,7 @@ impl Supervisor {
                     chats.own_turn(id, turn);
                 }
             }
+            DriverEvent::TitleReported { title } => self.title_reported(id, &title),
             DriverEvent::ModelReported { model } => {
                 // A mid-conversation model fact (opencode's step-start):
                 // fold it into the session and tell the console. A repeat

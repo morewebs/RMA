@@ -2033,6 +2033,12 @@ fn chat_event(
         return Some(event);
     }
     match method {
+        "thread/name/updated" => {
+            let title = params.get("threadName").and_then(Value::as_str)?;
+            Some(DriverEvent::TitleReported {
+                title: title.to_string(),
+            })
+        }
         "serverRequest/resolved" => {
             let id = params.get("requestId")?;
             (id.is_number() || id.is_string()).then(|| DriverEvent::DecisionClosed {
@@ -2751,6 +2757,19 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn a_name_codex_gave_the_chat_is_reported_and_a_subagents_is_not() {
+        let chat = running_chat();
+        let named = |thread: &str| json!({"threadId": thread, "threadName": "Fix login"});
+        assert!(matches!(
+            tell(&chat, "thread/name/updated", named("main")),
+            Some(DriverEvent::TitleReported { title }) if title == "Fix login"
+        ));
+        assert!(tell(&chat, "thread/name/updated", named("child")).is_none());
+        let cleared = json!({"threadId": "main", "threadName": null});
+        assert!(tell(&chat, "thread/name/updated", cleared).is_none());
     }
 
     #[test]
