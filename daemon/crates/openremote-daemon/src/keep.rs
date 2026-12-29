@@ -178,6 +178,7 @@ impl Place {
                     trial: Some(sign),
                 };
             }
+            self.save(&record);
             self.go_back(data_dir);
             record = self.record();
         }
