@@ -117,6 +117,12 @@ import {
   subscribeRuleRun,
 } from './rule-run.js'
 import { FEATURE_ICONS } from './features/index.jsx'
+import { filesClient } from './features/files/client.js'
+import { EntryIcon } from './features/files/icons.jsx'
+import { openChatFiles, openFiles } from './features/files/open-files.js'
+import { nameOf } from './features/files/paths.js'
+import { fileRows } from './features/files/search-rows.js'
+import { useFound } from './features/files/use-found.js'
 import './keyboard.css'
 
 const viewGlyph = {
@@ -796,6 +802,28 @@ export default function CommandPalette({
     }
     return rows
   }, [found, sessions, archived, outside, nativeSessions])
+  // Files are looked for by name where the person works: the folder of the chat
+  // on screen, else of the last one opened.
+  const filesAt = useMemo(() => {
+    if (!workspaceActions) return null
+    const byId = sessionsById(consoleSessions)
+    const chat = [focusedChatId, ...recentChatIds].map((id) => byId.get(id)).find((each) => each?.workspace)
+    if (!chat) return null
+    const machine = chat.executor && chat.executor !== thisDevice ? chat.executor : null
+    const device = machine && devices?.find(({ id }) => id === machine)
+    if (machine && !device?.online) return null
+    const folder = nameOf(chat.workspace)
+    return {
+      chat: chat.id === focusedChatId ? chat.id : null, machine, path: chat.workspace,
+      title: `Files in ${folder}${machine && machine !== own ? ` on ${device.name}` : ''}`,
+    }
+  }, [workspaceActions, consoleSessions, focusedChatId, recentChatIds, thisDevice, devices, own])
+  const filesOf = useMemo(() => (filesAt ? filesClient(apiFor(filesAt.machine)) : null), [apiFor, filesAt?.machine, Boolean(filesAt)])
+  const searchesFiles = !page && Boolean(filesAt) && ['all', 'workspace'].includes(scope)
+  const foundFiles = useFound(filesOf, searchesFiles ? filesAt.path : null, query, false)
+  const files = useMemo(() => fileRows(foundFiles, query, filesAt, SECTION_CAP).map((row) => (
+    row.entry ? { ...row, icon: <EntryIcon entry={row.entry} /> } : row
+  )), [foundFiles, query, filesAt])
   const waiting = found.searching || (found.hits.length > 0 && !messages.length && !sessionsAnswered)
   const note = searchesMessages && searchNote({
     typed: query,
@@ -1008,8 +1036,15 @@ export default function CommandPalette({
     }).filter((s) => s.items.length)
   }, [page, query, scope, everything, all, navigation, recentChatIds, kb, stopPhase, moved, harnessStopId, harnessPhase, savedLayouts, armedLayout, currentChat, paneCapacity, canRestoreLayout])
 
-  // Messages come last and arrive late, so nothing above them ever moves.
-  const sections = messages.length ? [...named, { label: 'Messages', items: messages }] : named
+  // Files and messages come last and arrive late, so nothing above them ever
+  // moves. Whichever came first for these words stays the upper one.
+  const upper = useRef('files')
+  if (!files.length || !messages.length) upper.current = messages.length ? 'messages' : 'files'
+  const late = [
+    ...(files.length ? [{ label: filesAt.title, items: files }] : []),
+    ...(messages.length ? [{ label: 'Messages', items: messages }] : []),
+  ]
+  const sections = [...named, ...(upper.current === 'messages' ? late.reverse() : late)]
   const flat = sections.flatMap((s) => s.items)
   const selectable = flat.flatMap((row, i) => row.run && !row.disabled ? [i] : [])
   const active = selectable.includes(cursor) ? cursor : selectable[0] ?? -1
@@ -1302,6 +1337,9 @@ export default function CommandPalette({
     requestAnimationFrame(() => {
       if (r.action) kb.run(r.action)
       else if (r.changes) openChanges(r.changes)
+      else if (r.file) {
+        if (!r.file.chat || !openChatFiles(r.file.chat, r.file.path)) openFiles(r.file)
+      }
       else if (r.race) onRace?.()
       else if (r.sinceChat) onOpenChat(r.sinceChat.id)
       else if (r.job) {
@@ -1612,7 +1650,7 @@ export default function CommandPalette({
                   same sentence the pane header's menu uses (layouts.js), not
                   the generic line for a page that has nothing at all. */}
               {query.trim()
-                ? note && note.unsure
+                ? foundFiles?.busy || (note && note.unsure)
                   ? `No name or setting matches “${query.trim()}”.`
                   : `Nothing matches “${query.trim()}”.`
                 : page === 'layouts'

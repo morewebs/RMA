@@ -546,7 +546,9 @@ p.mc-part { margin-top: 12px !important; }
 .mc-phone-page[data-phone-screen] { padding: 0 var(--page-edge, 16px) 32px; }
 .mc-phone-page .mc-page-head { position: sticky; top: 0; z-index: 1; flex-wrap: nowrap; gap: 4px 8px; min-height: 56px; background: var(--bg-app); }
 .mc-phone-page > .mc-says { font-size: 16px; line-height: 22px; }
-.mc-phone-page > .mc-main { width: 100%; margin-top: 16px; }
+.mc-start { display: flex; gap: 8px; margin-top: 16px; }
+.mc-start > :first-child { flex: 1; }
+.mc-start > * { min-height: 48px; }
 [data-phone-screen] .mc-row .dv-act,
 .mc-phone-page :is(.dv-act, .mc-app-title button) { min-height: 44px; }
 .mc-phone-page .dv-apps-icon-button { width: 44px; height: 44px; }

@@ -50,6 +50,7 @@ import { SidebarSkeleton } from './web/ConsoleSkeleton.jsx'
 import { useConsole } from './state/console.jsx'
 import { chatStatus } from './state/reducer.js'
 import { dockedChats } from './features/notify/waiting.js'
+import { openFiles } from './features/files/open-files.js'
 import { attentionForSession, attentionTitle, isAttentionRow, needsYou } from './needs-you.js'
 import { ownerBot, sessionsById } from './bot-chats.js'
 import { chatLabel } from './bot-names.js'
@@ -696,10 +697,13 @@ export default function Sidebar({
         remember(next)
       } },
       { divider: true },
-      // The file manager is the desktop app's: the phone and the web console
-      // have no folder of this computer's to show.
+      ...(folder && !folderIsGone && !paired
+        ? [{ label: 'Files', icon: <FolderOpen size={14} />, disabled: machineAway(project.projectMachine), onSelect: () => openFiles({ machine: project.projectMachine ?? null, path: folder }) }]
+        : []),
+      // The system's own file manager: the phone and the web console have no
+      // folder of this computer's to show in it.
       ...(hasTauri && !isMobile && !web && !folderIsGone && !project.projectMachine
-        ? [{ label: 'Open folder', icon: <FolderOpen size={14} />, onSelect: () => revealFolder(folder) }]
+        ? [{ label: 'Open folder', icon: <ArrowSquareOut size={14} />, onSelect: () => revealFolder(folder) }]
         : []),
       ...(folder
         ? [

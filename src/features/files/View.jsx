@@ -21,7 +21,8 @@ export default function FilesView({ web = false, onStartChat }) {
   // Null is the computer this console is connected to.
   const other = page?.scoped ? page.chosen.id : null
   const api = useMemo(() => (other ? apiFor(other) : own), [other, apiFor, own])
-  const id = other ?? scopedMachine ?? machineId ?? thisDevice ?? null
+  const mine = scopedMachine ?? machineId ?? thisDevice ?? null
+  const id = other ?? mine
   const device = (devices ?? []).find((each) => each.id === id)
   const here = !web && !isMobile && !other
   const online = here || (device ? Boolean(device.online) : true)
@@ -32,7 +33,7 @@ export default function FilesView({ web = false, onStartChat }) {
   )
   const projects = useProjectFolders(api, machine.key, online)
   const wanted = useSyncExternalStore(onWanted, wantedFolder)
-  const request = wanted?.path && (wanted.machine ?? thisDevice ?? 'here') === machine.key ? wanted : null
+  const request = wanted?.path && (wanted.machine ?? mine ?? 'here') === machine.key ? wanted : null
   const newChat = (folder) => {
     const project = projects.find((each) => samePath(each.path, folder))
     return { place: { machine: machine.id, ...(project ? { projectId: project.id } : {}), workspace: folder } }

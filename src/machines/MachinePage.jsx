@@ -12,6 +12,7 @@ import { isPhone, platformLabel } from '../cloud.js'
 import { errorCopy } from '../error-copy.js'
 import { harnessName } from '../harness-names.js'
 import { chatTitle } from '../shape.js'
+import { openFiles } from '../features/files/open-files.js'
 import { useConsole } from '../state/console.jsx'
 import { useBack } from '../use-back.js'
 import Ask from './Ask.jsx'
@@ -203,9 +204,10 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
       {menu && <PickerMenu label="Machine actions" presentation="actions" hideSearch items={actions} renderIcon={({ icon: Icon }) => <Icon size={16} />} onChoose={choose} onClose={closeMenu} />}
     </span>
   )
-  const newChat = !renaming && canChat && (
+  const start = !renaming && canChat && <>
     <button type="button" className={addFirst ? 'dv-act' : 'mc-main'} disabled={!online} onClick={() => onNewChat(here ? null : device.id)}>New chat</button>
-  )
+    <button type="button" className="dv-act" disabled={!online} onClick={() => openFiles({ machine: here ? null : device.id })}>Files</button>
+  </>
   const disk = status?.disk?.total > 0 && (
     <Part title="Disk">
       <div className="mc-disk" data-low={full || undefined}>
@@ -229,13 +231,13 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
             <p className="mc-facts">{here ? 'This computer · ' : ''}{facts.join(' · ')}</p>
           </>}
         </div>
-        {!phone && newChat}
+        {!phone && start}
         {more}
       </header>
       {phone && <>
         <p className="mc-says" data-tone={line.tone} role="status">{line.text}</p>
         <p className="mc-facts">{here ? 'This computer · ' : ''}{facts.join(' · ')}</p>
-        {newChat}
+        {start && <div className="mc-start">{start}</div>}
       </>}
 
       {line.kind === 'key' && (
