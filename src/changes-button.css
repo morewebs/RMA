@@ -36,3 +36,8 @@
   min-height: 44px;
   justify-content: center;
 }
+
+/* In the phone's header every action is one 44 px square; the count sits on its corner. */
+.ph .chg-open { position: relative; width: 44px; padding: 0; color: var(--text-1); }
+.ph .chg-open > svg { width: 20px; height: 20px; }
+.ph .chg-open-count { position: absolute; top: 6px; left: 29px; min-width: 0; font-size: 10px; line-height: 12px; }

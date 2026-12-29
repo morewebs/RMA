@@ -1,0 +1,15 @@
+/* A chat's files beside its messages: the width eases, what is in it keeps its own. */
+.fm-dock { flex: none; width: 0; overflow: hidden; outline: none; }
+.fm-dock.is-open { width: 480px; }
+.fm-dock-body { box-sizing: border-box; display: flex; width: 480px; height: 100%; border-inline-start: 1px solid var(--line); }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .fm-dock { transition: width var(--motion-unfold) var(--motion-land); }
+}
+
+/* Over the chat, where it has no room beside it. */
+.dv-modal.fm-over { display: flex; flex-direction: column; width: 720px; height: min(760px, 86vh); padding: 0; overflow: hidden; }
+html .dv-modal.fm-over[data-phone-screen] { --sheet-pad: 0px; width: 100%; height: 100%; padding: 0; background: var(--bg-app); }
+html .dv-modal.fm-over[data-phone-screen]::before { background-color: var(--bg-app); }
+
+.is-mobile .fm-open { padding: 0; }

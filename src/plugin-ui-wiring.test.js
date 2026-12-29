@@ -210,13 +210,19 @@ test('only the fixed boot page ever becomes a blob: no plugin bytes are turned i
     ['plugins-host.jsx', "() => URL.createObjectURL(new Blob([frameDocument(window.location.origin, import.meta.env?.BASE_URL ?? '/')], { type: 'text/html' })),"],
   ])
   // Elsewhere, only chat pictures, sound, video and PDFs (never a web page:
-  // chat-media.jsx names the types) and the composer's local image decoder.
+  // chat-media.jsx names the types), the composer's local image decoder, and
+  // Files: pictures, sound, video and PDFs by the types in rows.js, an SVG drawn
+  // as a picture, and a download that is saved rather than opened.
   assert.deepEqual(
     uses.filter(([file]) => !/^plugin|^Plugin/.test(file)),
     [
       ['chat-images.jsx', 'url = api.blob(image.blob, { session, mime: image.mime, size: image.size }).then((bytes) => URL.createObjectURL(bytes))'],
       ['chat-media.jsx', 'const url = playable(blob.type) ? URL.createObjectURL(blob) : null'],
       ['composer-attachments.js', 'const url = URL.createObjectURL(blob)'],
+      ['features/files/OpenFile.jsx', 'made = URL.createObjectURL(new Blob(parts, { type: mimeOf(name) }))'],
+      ['features/files/OpenFile.jsx', "const made = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }))"],
+      ['features/files/Tile.jsx', 'const made = URL.createObjectURL(new Blob(parts, { type: mimeOf(row.name) }))'],
+      ['features/files/save-here.js', 'const url = URL.createObjectURL(blob)'],
     ],
   )
   assert.match(read('composer-attachments.js'), /async function decodeViaImage\(blob\) \{\s*const url = URL\.createObjectURL\(blob\)/)

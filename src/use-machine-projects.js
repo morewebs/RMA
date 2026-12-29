@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createMachineProjects } from './machine-projects.js'
+import { forgetFiles } from './features/files/forget.js'
 import { lastMachine } from './last-machine.js'
 
 const kept = createMachineProjects(() => globalThis.localStorage)
@@ -52,6 +53,7 @@ export function useMachineProjects({ api, machines, accountId, enabled, own = nu
     if (!signedOut) return
     kept.forget()
     seen.forget()
+    forgetFiles()
     lastMachine.remember(null)
   }, [signedOut])
 

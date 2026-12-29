@@ -77,6 +77,9 @@ Bundled by Vite into every artifact:
 - @tauri-apps/api 2.12.0, @tauri-apps/plugin-dialog 2.8.1,
   @tauri-apps/plugin-autostart 2.7.0 - Apache-2.0 OR MIT. Copyright
   the Tauri contributors.
+- The text editor in Files: the @codemirror and @lezer packages,
+  @marijn/find-cluster-break, style-mod, w3c-keyname and crelt - MIT.
+  Copyright (c) 2016-2024 Marijn Haverbeke and others.
 
 ## The fonts
 

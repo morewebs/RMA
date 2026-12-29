@@ -56,7 +56,7 @@ test('each chat view has its own, and a request reaches only the chat it names',
   assert.match(modal, /if \(chat\?\.id !== chatId\) return/)
   assert.match(modal, /listeners\.add\(ask\)/)
   const view = source('ChatView.jsx')
-  assert.match(view, /<ChangesModal chat=\{chat\} open=\{changesOpen\} onOpen=\{setChangesOpen\} dock=\{changesDock\} \/>/)
+  assert.match(view, /<ChangesModal chat=\{chat\} open=\{changesOpen\} onOpen=\{showChanges\} dock=\{changesDock\} \/>/)
   for (const shell of ['App.jsx', 'web/WebShell.jsx', 'ChatWindowShell.jsx']) {
     assert.doesNotMatch(source(shell), /<ChangesModal/, `${shell} would open a second one`)
   }

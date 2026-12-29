@@ -6,6 +6,7 @@ import { addDays, previousWeekStart } from '../../src/recap-summary.js'
 import { botsScenario, createMockBots, eventRoutines } from './bots.mjs'
 import { GITHUB_PROJECTS, gitAnswer, githubAnswer } from './github.mjs'
 import { createConnectedAppsMock } from './connected-apps.mjs'
+import { createMockFiles } from './files.mjs'
 import { createMockMachines, MACHINE_PROJECTS } from './machines.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 import { createSharedChats } from './shared-chats.mjs'
@@ -128,6 +129,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   let usageAt = Date.now()
   const models = createMockModels(timing)
   const machineMcp = createMachineMcpMock()
+  let mockFiles = createMockFiles()
   const mockMachines = createMockMachines()
   const connectedApps = createConnectedAppsMock()
   // A routine that ran while nobody was there: its chat is there, finished.
@@ -215,6 +217,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     dictation = { enabled: true, values: {} }
     models.reset(next, options)
     machineMcp.reset(options.machineMcp)
+    mockFiles = createMockFiles()
     mockMachines.reset(options)
     connectedApps.reset(options.appWaiting)
     for (const timer of timers) clearTimeout(timer)
@@ -650,6 +653,13 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       const method = req.method
       // The web console says which computer of the account it asks.
       const device = req.headers?.['x-preview-machine'] || url.pathname.match(/^\/devices\/([^/]+)/)?.[1] || DEVICE
+      if (path.startsWith('/machine/files/')) {
+        const parts = []
+        for await (const part of req) parts.push(part)
+        const answer = await mockFiles.answer({ method, path, query: url.searchParams, machine: device, raw: Buffer.concat(parts) })
+        if (answer.bytes) return res.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end(answer.bytes)
+        return reply(res, answer.body, answer.status)
+      }
       let body = {}
       if (method !== 'GET' && method !== 'HEAD') {
         let raw = ''
@@ -664,6 +674,10 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         if (body.machine_mcp !== undefined && !MACHINE_MCP_STATES.includes(body.machine_mcp)) return reply(res, { error: 'Unknown Machine MCP state' }, 400)
         reset(body.scenario, { chatgptSharing: body.chatgpt_sharing !== false, machineMcp: body.machine_mcp, appWaiting: body.app_waiting === true, crowd: Number(body.crowd) || 0, alone: body.alone === true })
         return reply(res, { ok: true, scenario })
+      }
+      if (path === '/__preview/files') {
+        mockFiles.shape(body)
+        return reply(res, { ok: true })
       }
       if (path === '/__preview/cloud') {
         if (method === 'POST') shapeCloud(body)

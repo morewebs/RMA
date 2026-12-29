@@ -471,7 +471,14 @@ impl Files {
                 .open(&at)
                 .map(drop)
         };
-        made.map_err(|e| failed(&path, &e))?;
+        made.map_err(|e| {
+            // Windows says "not allowed" where a folder already has the name.
+            if fs::symlink_metadata(&at).is_ok() {
+                FilesError::Exists(show(&path))
+            } else {
+                failed(&path, &e)
+            }
+        })?;
         Ok(show(&path))
     }
 

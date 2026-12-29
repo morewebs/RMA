@@ -193,7 +193,7 @@
 }
 
 .ph-chat-name::after { content: ''; position: absolute; inset: -4px 0; }
-.ph-chat-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ph-chat-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
 
 /* How full the chat is. The number takes colour only when room runs out. */
 .ph-context { --ring: var(--text-2); display: flex; flex: none; align-items: center; gap: 4px; }

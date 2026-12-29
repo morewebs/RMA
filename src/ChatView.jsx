@@ -1,5 +1,5 @@
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import MotionFold from './MotionFold.jsx'
 import { dockComposer, liftPrompt, motionAllowed } from './workspace-motion.js'
 import { createPortal } from 'react-dom'
@@ -101,6 +101,8 @@ import { requestApp } from './app-requests.js'
 import { openPopup } from './popups.js'
 import ChangesModal, { openChanges } from './ChangesModal.jsx'
 import ChangesButton from './ChangesButton.jsx'
+import ChatFiles from './features/files/ChatFiles.jsx'
+import FilesButton from './features/files/FilesButton.jsx'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
 import { hasArrived, outbox, placeIn } from './outbox.js'
@@ -789,11 +791,15 @@ export default function ChatView({
   const [changesOpen, setChangesOpen] = useState(false)
   const noChangesRoom = useCompactComposer(viewRef, CHANGES_VIEW_WIDTH)
   const changesDock = !phone && !noChangesRoom && !canvasOpen
+  // The chat's files take the same place, one of the two at a time.
+  const [filesOpen, setFilesOpen] = useState(false)
+  const showChanges = useCallback((next) => { setChangesOpen(next); if (next) setFilesOpen(false) }, [])
+  const showFiles = useCallback((next) => { setFilesOpen(next); if (next) { setChangesOpen(false); setCanvasOpen(false) } }, [])
   useEffect(() => {
-    if (canvasOpen) setChangesOpen(false)
+    if (canvasOpen) { setChangesOpen(false); setFilesOpen(false) }
     else setCanvasArtifact(null)
   }, [canvasOpen])
-  const teamDocks = !phone && !noTeamRoom && !canvasOpen && !(changesDock && changesOpen)
+  const teamDocks = !phone && !noTeamRoom && !canvasOpen && !(changesDock && (changesOpen || filesOpen))
   const teamShown = teamDocks ? teamWanted : teamOver
   const showTeam = (next) => {
     if (!teamDocks) return setTeamOver(next)
@@ -2362,7 +2368,8 @@ export default function ChatView({
             ? () => headerControl(() => regenerateTitle(chat.id)) : null}
           tools={<>
             {teamChip}
-            {chat.workspace && !paired && <ChangesButton chat={chat} open={changesOpen} onToggle={() => setChangesOpen((open) => !open)} />}
+            {chat.workspace && !paired && <ChangesButton chat={chat} open={changesOpen} onToggle={() => showChanges(!changesOpen)} />}
+            {chat.workspace && !paired && <FilesButton open={filesOpen} onToggle={() => showFiles(!filesOpen)} />}
           </>}
           toolsSlot={toolsSlot}
           stacked={phone}
@@ -3006,7 +3013,8 @@ export default function ChatView({
           </div>
           </ComponentBoundary>
         </div>
-        {!paired && <ChangesModal chat={chat} open={changesOpen} onOpen={setChangesOpen} dock={changesDock} />}
+        {!paired && <ChangesModal chat={chat} open={changesOpen} onOpen={showChanges} dock={changesDock} />}
+        {!paired && <ChatFiles key={chat.id} chat={chat} open={filesOpen} onOpen={showFiles} dock={changesDock} phone={phone} web={web} />}
         {!paired && canvasOpen && (
           <ArtifactPanel
             key={canvasArtifact ? `${canvasArtifact.id}@${canvasArtifact.version}` : 'latest'}

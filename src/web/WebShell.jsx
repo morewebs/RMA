@@ -903,7 +903,7 @@ function Shell({
     go('new')
   }
 
-  const launchPromptInNewChat = (prompt, { harnessId = null, model = null, project = null } = {}) => {
+  const launchPromptInNewChat = (prompt, { harnessId = null, model = null, project = null, place = null } = {}) => {
     const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
     const leafId = primaryLeaf?.id ?? layout.focus
     const scope = primaryLeaf ? paneScopeOf(primaryLeaf) : composerScope
@@ -916,7 +916,9 @@ function Shell({
       : null
     setPresetProject(project ? { id: project.id, target: project.machine, nonce: Date.now(), leafId } : null)
     setSetupSeed(
-      allowedApp
+      place ? {
+        nonce: Date.now(), leafId, target: place.machine ?? machineId, workspace: place.workspace, ...(place.projectId ? { projectId: place.projectId } : {}),
+      } : allowedApp
         ? {
             nonce: Date.now(),
             leafId,
@@ -958,6 +960,10 @@ function Shell({
   const appRequestRef = useRef(null)
   appRequestRef.current = (kind, payload) => {
     if (kind === 'view' && payload.id) goView(payload.id)
+    else if (kind === 'files') {
+      if (payload.machine && payload.machine !== machineId) setMachineId(payload.machine)
+      goView('files')
+    } else if (kind === 'machine') openMachine(payload.id ?? machineId)
     else if (kind === 'leave-chat' && payload.chatId) leaveChat(payload.chatId)
     else if (kind === 'new-chat' && payload.chatId) newChatWithSetup(payload.chatId)
     else if (kind === 'open-chat' && payload.chatId) {
@@ -1247,6 +1253,7 @@ function Shell({
         />
       )
     }
+    if (view === 'files') return aboutMachine(featureContent(view))
     if (isFeatureView(view)) return featureContent(view)
     return null
   }

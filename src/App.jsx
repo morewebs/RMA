@@ -1240,8 +1240,10 @@ function Shell() {
   // Seed a new chat draft from IssuesView or a feature without losing unsaved text.
   const launchPromptInNewChat = (
     prompt,
-    { harnessId = null, model = null, project = null } = {},
+    { harnessId = null, model = null, project = null, place = null } = {},
   ) => {
+    // A folder of a machine: Files knows which, and Local mode has only this computer's.
+    if (place?.machine && !isMobile) keepMode('cloud')
     const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
     const leafId = primaryLeaf?.id ?? layout.focus
     const scope = primaryLeaf && Object.hasOwn(primaryLeaf, 'scope') ? primaryLeaf.scope : null
@@ -1258,6 +1260,9 @@ function Shell() {
       // An issue's chat runs in its project's folder, on the machine that has it.
       setSetupSeed(null)
       setPresetProject({ id: project.id, target: project.machine, nonce: Date.now(), leafId })
+    } else if (place) {
+      setPresetProject(null)
+      setSetupSeed({ nonce: Date.now(), leafId, target: place.machine, workspace: place.workspace, ...(place.projectId ? { projectId: place.projectId } : {}) })
     } else if (allowedApp || (isMobile && activeMobileMachine)) {
       setPresetProject(null)
       setSetupSeed({
@@ -1285,6 +1290,14 @@ function Shell() {
   const appRequestRef = useRef(null)
   appRequestRef.current = (kind, payload) => {
     if (kind === 'view' && payload.id) goView(payload.id)
+    else if (kind === 'files') {
+      if (isMobile) { if (payload.machine) chooseMobileMachine(payload.machine) } else {
+        const other = payload.machine && payload.machine !== thisDevice ? payload.machine : null
+        if (other) keepMode('cloud')
+        setPageMachine(other)
+      }
+      goView('files')
+    } else if (kind === 'machine') openMachine(payload.id ?? thisDevice)
     else if (kind === 'leave-chat' && payload.chatId) leaveChat(payload.chatId)
     else if (kind === 'new-chat' && payload.chatId) newChatWithSetup(payload.chatId)
     else if (kind === 'open-chat' && payload.chatId) {
@@ -1612,9 +1625,12 @@ function Shell() {
     )
     const scope = featureById(id)?.mobileScoped
     return isMobile && scope ? (
-      <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine} allowLocal={scope === 'allow-local'}>
-        {node}
+      // Files names its machine in the line that says where the folder is.
+      <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine} allowLocal={scope === 'allow-local'} hideBar={id === 'files'}>
+        {id === 'files' ? <PageMachine machines={mobileMachines} machine={activeMobileMachine} onMachine={chooseMobileMachine} scoped={false}>{node}</PageMachine> : node}
       </MobileMachineScope>
+    ) : id === 'files' ? (
+      <PageMachine machines={pageMachines} machine={pageMachine} onMachine={setPageMachine}>{node}</PageMachine>
     ) : node
   }
 

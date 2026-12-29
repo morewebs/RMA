@@ -1,0 +1,15 @@
+export default {
+  id: 'files',
+  label: 'Files',
+  icon: 'FolderOpen',
+  terms: ['file manager', 'folders', 'upload', 'download', 'edit a file', 'explorer', 'finder', 'server files'],
+  group: 'Work',
+  tile: true,
+  shortcut: { keys: null },
+  mobileScoped: true,
+  web: true,
+  paired: false,
+  directHidden: false,
+  popup: false,
+  smoke: { palette: true },
+}

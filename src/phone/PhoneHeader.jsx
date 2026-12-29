@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, Globe, NotePencil } from '@phosphor-icons/react'
 import NeedsYouMark from '../features/notify/NeedsYouMark.jsx'
@@ -10,7 +10,8 @@ const Slots = createContext(null)
 export function PhoneHeaderProvider({ children }) {
   const [title, setTitle] = useState(null)
   const [actions, setActions] = useState(null)
-  const slots = useMemo(() => ({ title, actions, setTitle, setActions }), [title, actions])
+  const [back, setBack] = useState(null)
+  const slots = useMemo(() => ({ title, actions, back, setTitle, setActions, setBack }), [title, actions, back])
   return <Slots.Provider value={slots}>{children}</Slots.Provider>
 }
 
@@ -19,6 +20,19 @@ export function usePhoneHeader() {
   const slots = useContext(Slots)
   const phone = usePhoneLayout()
   return phone && slots?.actions ? slots : null
+}
+
+/** While it is on screen, the header's first button leads back out of this view. */
+export function PhoneBack({ onBack }) {
+  const setBack = usePhoneHeader()?.setBack
+  const latest = useRef(onBack)
+  latest.current = onBack
+  useEffect(() => {
+    if (!setBack) return undefined
+    setBack({ run: () => latest.current() })
+    return () => setBack(null)
+  }, [setBack])
+  return null
 }
 
 /** A page over the page has a bar of its own: nothing in it reaches the header behind. */
@@ -55,10 +69,11 @@ function MenuGlyph() {
  */
 export default function PhoneHeader({ title, onMenu, menuOpen = false, onBack, onNewChat, onBrowser, browserOn = false, chatsInView = '' }) {
   const slots = useContext(Slots)
+  const back = slots?.back?.run ?? onBack
   return (
     <header className="ph">
-      {onBack ? (
-        <button type="button" className="ph-btn ph-round" onClick={onBack} aria-label="Back"><ArrowLeft size={22} /></button>
+      {back ? (
+        <button type="button" className="ph-btn ph-round" onClick={back} aria-label="Back"><ArrowLeft size={22} /></button>
       ) : onMenu && (
         <button type="button" className="ph-btn ph-round ph-menu" onClick={onMenu} aria-expanded={menuOpen}
           aria-label={menuOpen ? 'Close the sidebar' : 'Open the sidebar'}>

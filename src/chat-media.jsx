@@ -380,7 +380,7 @@ function TextLines({ text, line }) {
 /** A page an agent wrote, kept from the console and from the network. The
  *  rule stands before the page's first byte, so nothing in it runs ahead. */
 // `still` is a small preview: it shows the top of the page and no scrollbar.
-function StrictPage({ html, title, className, still = false }) {
+export function StrictPage({ html, title, className, still = false }) {
   const doc = useMemo(() => `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${PAGE_STRICT_CSP}">${html}`, [html])
   return <iframe className={className} title={title} sandbox={PAGE_SANDBOX_ATTR} referrerPolicy="no-referrer" scrolling={still ? 'no' : undefined} srcDoc={doc} />
 }
