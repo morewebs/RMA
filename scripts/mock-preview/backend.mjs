@@ -290,11 +290,24 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         at('m-train', 'Tune the ranking model', 'claude', { executor: 'gpu-box', status: 'working' }),
         at('m-icons', 'Redraw the icons', 'claude', { executor: 'studio', status: 'working' }),
       )
+      // A lead here, with workers here and on two servers.
+      const worker = (id, title, app, extra = {}) => ({
+        ...session(id, title, app, '/preview/rma'), status: 'working', ...extra,
+        parent: { chat: 'm-lead', depth: 1, spawned_at: stamp, workspace_mode: 'worktree', worktree_branch: `team/${id}`, ...extra.parent },
+      })
+      const away = (executor) => ({ executor, machine: executor, workspace: `/srv/rma/worktrees/${executor}` })
+      sessions.push(
+        { ...session('m-lead', 'Speed up the search', 'claude', '/preview/rma'), executor: DEVICE },
+        worker('m-bench', 'Run the search benchmarks', 'codex', away('hetzner-1')),
+        worker('m-index', 'Rebuild the index with the large data set and compare it', 'claude', away('gpu-box')),
+        worker('m-docs', 'Update the search guide', 'opencode', { status: 'idle', executor: DEVICE }),
+      )
     }
     if (next === 'machines') {
       const said = { id: 'm-tax-said', role: 'assistant', text: 'The rounding error is in `tax.ts`. I fixed it and started the site: http://localhost:3000/checkout', turn: 0 }
       addEvent(sessions.find((chat) => chat.id === 'm-tax'), { type: 'message.added', message: said })
       askApproval(sessions.find((chat) => chat.id === 'm-hooks'), 'npm run migrate')
+      askMachine(sessions.find((chat) => chat.id === 'm-lead'), 'studio', 'studio-mac')
     }
     mockBots.reset()
     if (next === 'showcase') {
@@ -426,7 +439,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       freehand: { primary_path: 'config.toml', settings: { connections: {} } },
     }
     integrationLevel = 'standard'
-    agentSettings = { harnesses: [], tools: true, max_depth: 2, max_children: 4, max_live: 8, permissions: {} }
+    agentSettings = { harnesses: [], tools: true, max_depth: 2, max_children: 4, max_live: 8, permissions: {}, machines: { 'hetzner-1': true, 'gpu-box': true } }
     for (const chat of sessions) {
       if (next === 'showcase') continue
       if (bots) {
@@ -552,6 +565,19 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     addEvent(chat, { type: 'decision.requested', decision: {
       id: randomUUID(), turn: 1, kind: 'approval', state: 'pending', created_at: Date.now(), tool_name: 'commandExecution',
       harness_request: { command }, options: [{ id: 'allow', label: 'Allow' }, { id: 'deny', label: 'Deny' }],
+    } })
+    status(chat, 'waiting')
+  }
+  // RMA's own question, asked the first time an agent wants another machine.
+  function askMachine(chat, id, name) {
+    addEvent(chat, { type: 'decision.requested', decision: {
+      id: randomUUID(), turn: 1, kind: 'approval', state: 'pending', created_at: Date.now(), tool_name: null,
+      harness_request: {
+        openremote_from_subagent: true, openremote_machine: { id, name },
+        title: `Let agents start workers on ${name}?`,
+        description: `The worker gets this project's committed files on ${name}, and runs there with the permission workers have here. Its work comes back as a branch. This holds for every agent on this computer.`,
+      },
+      options: [{ id: 'allow', label: 'Allow' }, { id: 'deny', label: "Don't allow" }],
     } })
     status(chat, 'waiting')
   }
@@ -1360,9 +1386,11 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         return reply(res, pairingSnapshot())
       }
       const decisionId = path.match(/^\/decisions\/([^/]+)\/answer$/)?.[1]
-      if (decisionId && method === 'POST' && ['questions', 'attention', 'showcase', 'team', 'bots', 'bot-events', 'automations'].includes(scenario)) {
+      if (decisionId && method === 'POST' && ['questions', 'attention', 'showcase', 'team', 'bots', 'bot-events', 'automations', 'machines'].includes(scenario)) {
         const chat = sessions.find(s => s.status === 'waiting' && pendingDecisions(s).some(d => d.id === decisionId))
         if (!chat) return reply(res, { error: 'The request is no longer pending.' }, 409)
+        const machine = pendingDecisions(chat).find(d => d.id === decisionId).harness_request.openremote_machine
+        if (machine) agentSettings.machines[machine.id] = body.choice === 'allow'
         addEvent(chat, { type: 'decision.responded', decision_id: decisionId, choice: body.choice, reply: body.reply })
         if (pendingDecisions(chat).length) return reply(res, { ok: true })
         status(chat, 'running')

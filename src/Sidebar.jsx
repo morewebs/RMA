@@ -1835,7 +1835,7 @@ export default function Sidebar({
 
   // Under its computer's heading a chat does not name the computer again.
   const namesMachine = (row, group) => machineMark && row.device &&
-    !(machineHeads && group !== PINNED && folders.has(projectWorkspace(row)))
+    !(machineHeads && row.leadMachine === undefined && group !== PINNED && folders.has(projectWorkspace(row)))
   const renderChatItem = (row, workerCount, open, group) => (
     <div
       key={row.id}

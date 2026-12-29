@@ -27,11 +27,12 @@ function StateMark({ status, asks }) {
   return null
 }
 
-/// One worker: its App, its name and one status column, on one line. What it
+/// One worker: its App, its name and one status column, on one line. `machine`
+/// names where it runs when that is not where its lead does. What it
 /// asks unfolds in full under the name. The actions lie over the status in room
 /// the row always keeps, so pointing at a row never re-cuts its name. Without a
 /// pointer they are a menu.
-export default function WorkerRow({ session, depth, line, actions, note, privacy, onOpen }) {
+export default function WorkerRow({ session, depth, line, actions, note, machine = null, privacy, onOpen }) {
   const [menu, setMenu] = useState(null)
   const name = nameOf(session)
   const branch = session.parent?.worktree_branch
@@ -44,10 +45,13 @@ export default function WorkerRow({ session, depth, line, actions, note, privacy
           <HarnessMark harness={session.harness} size={16} />
         </span>
         {/* The name's button covers the whole row; the others sit above it. */}
-        <button type="button" className="cv-team-name pv" onClick={onOpen}
-          title={privacy ? 'Open beside this chat' : `Open ${name} beside this chat`}>
-          {name}
-        </button>
+        <span className="cv-team-who">
+          <button type="button" className="cv-team-name pv" onClick={onOpen}
+            title={privacy ? 'Open beside this chat' : `Open ${name} beside this chat`}>
+            {name}
+          </button>
+          {machine && <span className="cv-team-place pv">on {machine}</span>}
+        </span>
         <span className="cv-team-state" title={privacy && line.own ? 'Waiting for you' : status}>
           {branch && <GitBranch size={13} aria-hidden="true" />}
           {line.age && <span aria-hidden="true">{line.age}</span>}

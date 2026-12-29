@@ -21,6 +21,16 @@ export function toolTitle(name) {
 }
 
 /**
+ * RMA's own question whether agents may start workers on another machine, as
+ * its card reads; null for any other. No App asks it, so it names no tool.
+ */
+export function machineAsk(item) {
+  const request = item?.request
+  const title = request?.openremote_machine ? str(request, 'title') : null
+  return title && { title, description: str(request, 'description') }
+}
+
+/**
  * The words one pending decision carries, from whichever shape the harness
  * used, with the fallbacks that keep a row honest when a harness gives none.
  *

@@ -14,6 +14,8 @@ import { harnessName } from './harness-names.js'
 import { pickable } from './harness-manager.js'
 import { permissionModeItems, resolvePermissionWord } from './permission-modes.js'
 import { permissionPickerIcon } from './PermissionIcon.jsx'
+import { otherMachines } from './cloud.js'
+import { ANSWERS, answerFor, answersLine, withAnswer } from './worker-machines.js'
 import './devices.css'
 import './panels.css'
 import './team.css'
@@ -28,7 +30,7 @@ const levels = (n) => `${n} level${n === 1 ? '' : 's'}`
 const workers = (n) => `${n} worker${n === 1 ? '' : 's'}`
 
 export default function AgentsSection() {
-  const { api, capabilities } = useConsole()
+  const { api, capabilities, devices, thisDevice, machineId } = useConsole()
   const [settings, setSettings] = useState(null)
   const [error, setError] = useState(null)
   const [picker, setPicker] = useState(null)
@@ -88,10 +90,10 @@ export default function AgentsSection() {
     change({ harnesses: next.length === installed.length ? [] : next })
   }
 
-  const pickerRow = ({ kind, label, detail, value, items, selectedId, onChoose, wide, renderIcon, renderSubline }) => (
+  const pickerRow = ({ kind, label, veiled = false, detail, value, items, selectedId, onChoose, wide, renderIcon, renderSubline }) => (
     <div className="pn-row stg-agents-choice" key={kind}>
       <div>
-        <div className="pn-name" id={`${id}-${kind}`}>{label}</div>
+        <div className={veiled ? 'pn-name pv' : 'pn-name'} id={`${id}-${kind}`}>{label}</div>
         {detail && <div className="pn-detail" id={`${id}-${kind}-detail`}>{detail}</div>}
       </div>
       <button
@@ -150,6 +152,9 @@ export default function AgentsSection() {
   )
 
   const workspace = WORKSPACES.find(({ id }) => id === settings.default_workspace) ?? WORKSPACES[0]
+  // The machine these settings belong to is where its agents already are. One
+  // from before this setting does not send it.
+  const elsewhere = settings.machines ? otherMachines(devices, thisDevice, machineId ?? thisDevice) : []
   const permissionApps = installed.filter((app) => permissionModeItems(app.permission_modes).length > 0)
 
   return (
@@ -281,6 +286,23 @@ export default function AgentsSection() {
                     ) : null,
                   })
                 })}
+            </SettingsFold>
+          )}
+          {elsewhere.length > 0 && (
+            <SettingsFold title="Workers on other machines" detail={answersLine(settings.machines, elsewhere)}>
+              {elsewhere.map((machine) => {
+                const answer = answerFor(settings.machines, machine.id)
+                return pickerRow({
+                  kind: `machine:${machine.id}`,
+                  label: machine.name,
+                  veiled: true,
+                  value: ANSWERS.find((row) => row.id === answer).name,
+                  items: ANSWERS,
+                  selectedId: answer,
+                  onChoose: (next) => change({ machines: withAnswer(settings.machines, machine.id, next) }),
+                  wide: true,
+                })
+              })}
             </SettingsFold>
           )}
         </>

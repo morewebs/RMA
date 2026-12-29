@@ -7,7 +7,7 @@ import { isBrowserTool } from '../../../browser-tools.js'
 import { chatQuestion } from '../../../chat-question.js'
 import { isCommandRun } from '../../../command-card.js'
 import DecisionCard from '../../../DecisionCard.jsx'
-import { toolTitle } from '../../../decision-text.js'
+import { machineAsk, toolTitle } from '../../../decision-text.js'
 import { errorCopy } from '../../../error-copy.js'
 import { t, tn } from '../../../i18n/index.js'
 import QuestionCard from '../../../QuestionCard.jsx'
@@ -20,7 +20,7 @@ const isField = (el) => el?.tagName === 'TEXTAREA' || (el?.tagName === 'INPUT' &
 
 // Commands and the team's and browser's tools are drawn by the card's own
 // parts; anything else is written out as lines rather than raw JSON.
-const readable = (item) => (isCommandRun(item.input) || isTeamTool(item.toolName) || isBrowserTool(item.toolName)
+const readable = (item) => (isCommandRun(item.input) || isTeamTool(item.toolName) || isBrowserTool(item.toolName) || machineAsk(item)
   ? item : { ...item, input: askedText(item.input) })
 
 const titleOf = (name) => (name === 'ExitPlanMode' ? t('Plan') : toolTitle(name))
@@ -38,6 +38,7 @@ export default function Request({ request, item, failed, slot, prefs, bots, sess
   useLayoutEffect(() => { shownAt.current = performance.now() }, [request.key, item?.id])
 
   const question = item ? chatQuestion(item) : null
+  const machine = machineAsk(item)
   const answer = async (decisionId, response) => {
     setBusy(true)
     setError(null)
@@ -64,7 +65,7 @@ export default function Request({ request, item, failed, slot, prefs, bots, sess
         <span className="isl-name pv">{request.chat.title}</span>
         <span className="isl-sub">
           {slot && <span className={slot.id.startsWith('bot:') ? 'pv' : undefined}>{slotName(slot.id, bots)}</span>}
-          {item && !question && `${slot ? ' - ' : ''}${titleOf(item.toolName)}`}
+          {item && !question && !machine && `${slot ? ' - ' : ''}${titleOf(item.toolName)}`}
         </span>
         {request.others > 0 && <span className="isl-queue">{tn('+{count} waiting', '+{count} waiting', request.others)}</span>}
         <button type="button" className="isl-text-button" onClick={onLater}>{t('Answer later')}</button>
@@ -81,8 +82,11 @@ export default function Request({ request, item, failed, slot, prefs, bots, sess
         ) : question ? (
           <QuestionCard key={item.id} item={item} model={question} onAnswer={answer} busy={busy} reachable />
         ) : answerable(item) ? (
-          <DecisionCard item={readable(item)} chatId={request.chat.id} sessions={sessions} busy={busy} reachable
-            onAnswer={(id, choice) => { answer(id, choice).catch(() => {}) }} />
+          <>
+            {machine && <p className="isl-asks pv">{machine.title}</p>}
+            <DecisionCard item={readable(item)} chatId={request.chat.id} sessions={sessions} busy={busy} reachable
+              onAnswer={(id, choice) => { answer(id, choice).catch(() => {}) }} />
+          </>
         ) : (
           <p className="isl-note">{readFirst(item.toolName)}</p>
         )}

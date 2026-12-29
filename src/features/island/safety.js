@@ -3,6 +3,7 @@
 // long enough to have been seen.
 
 import { isBrowserTool } from '../../browser-tools.js'
+import { machineAsk } from '../../decision-text.js'
 import { t } from '../../i18n/index.js'
 import { isTeamTool } from '../../team.js'
 
@@ -12,10 +13,11 @@ export const GUARD_MS = 600
 export const armed = (shownAt, now) => shownAt != null && now - shownAt >= GUARD_MS
 
 /** Whether the card can show what saying yes would do. */
-export function answerable({ input, toolName }) {
+export function answerable({ input, toolName, request = null }) {
   // A plan is pages long, and belongs in the chat.
   if (toolName === 'ExitPlanMode') return false
   if (isTeamTool(toolName) || isBrowserTool(toolName) || String(toolName ?? '').startsWith('mcp__')) return true
+  if (machineAsk({ request })) return true
   if (typeof input === 'string') return input.trim() !== ''
   if (!input || typeof input !== 'object') return false
   // Codex asks to change files without saying which in some requests.

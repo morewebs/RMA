@@ -25,6 +25,12 @@ test('nothing is allowed from the island that the card cannot show', () => {
   assert.equal(ask({ plan: '# Do everything' }, 'ExitPlanMode'), false)
 })
 
+test('the question about another machine is shown whole, so it is answered here', () => {
+  const request = { openremote_machine: { id: 'm1', name: 'box' }, title: 'Let agents start workers on box?' }
+  assert.equal(answerable({ input: null, toolName: null, request }), true)
+  assert.equal(answerable({ input: null, toolName: null, request: { title: 'Something else' } }), false)
+})
+
 test('a tool that names itself needs no arguments', () => {
   assert.equal(answerable({ input: {}, toolName: 'mcp__openremote__browser_screenshot' }), true)
 })

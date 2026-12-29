@@ -7,7 +7,8 @@ import { usePrivacyMode } from './privacy.js'
 import MotionFold from './MotionFold.jsx'
 import WorkerRow from './WorkerRow.jsx'
 import { useRosterOrder } from './use-roster-order.js'
-import { descendantsOf, discardCopy, isAlive, nameOf, teamDot, teamSummary, workerLine } from './team.js'
+import { deviceName } from './cloud.js'
+import { awayFromLead, descendantsOf, discardCopy, isAlive, nameOf, teamDot, teamSummary, workerLine } from './team.js'
 import { requestBeside } from './team-placement.js'
 import { FAILED, isLive, runsElsewhere } from './stop-tree.js'
 import './team.css'
@@ -50,7 +51,7 @@ function strayLine(strays) {
 export default function TeamBar({
   chat, canAct, floating = false, shown = true, over = false, onHide = null, onReveal = null,
 }) {
-  const { api, chatApi, sessions, stopChat, stopTeam, interruptChat, thisDevice } = useConsole()
+  const { api, chatApi, sessions, stopChat, stopTeam, interruptChat, devices, thisDevice } = useConsole()
   const privacy = usePrivacyMode()
   const [folded, setFolded] = useState(false)
   const open = floating || !folded
@@ -119,6 +120,11 @@ export default function TeamBar({
   const executor = sessions.find((s) => s.id === chat.id)?.executor ?? chat.executor ?? null
   const runsHere = !runsElsewhere(executor, thisDevice ?? null)
   const running = members.filter(({ session }) => isAlive(session))
+  const machineOf = (session) => {
+    const away = awayFromLead(session, { executor }, thisDevice)
+    if (!away) return null
+    return away === thisDevice ? 'this computer' : deviceName(devices, away)
+  }
   const roll = teamDot(sessions, chat.id)
   const summary = teamSummary(sessions, chat.id)
 
@@ -278,7 +284,7 @@ export default function TeamBar({
             ].filter(Boolean)
             return (
               <WorkerRow key={session.id} session={session} depth={depth} line={workerLine(session)}
-                actions={actions} note={noteOf(session)} privacy={privacy}
+                actions={actions} note={noteOf(session)} machine={machineOf(session)} privacy={privacy}
                 onOpen={() => requestBeside({ from: chat.id, chat: session.id, decision: session.attention?.id ?? null })} />
             )
           })}

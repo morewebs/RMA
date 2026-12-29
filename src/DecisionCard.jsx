@@ -3,6 +3,7 @@
 
 import { browserTool, isBrowserTool } from './browser-tools.js'
 import { isCommandRun } from './command-card.js'
+import { machineAsk } from './decision-text.js'
 import { isTeamTool, teamTool } from './team.js'
 
 /// A team tool's argument worth reading before saying yes (the brief it
@@ -40,6 +41,7 @@ export default function DecisionCard({ item, onAnswer, chatId, sessions, busy, r
   const command = isCommandRun(item.input) ? item.input : null
   const team = isTeamTool(item.toolName) ? teamTool(item.toolName, item.input, { ask: true, sessions, chatId }) : null
   const browser = isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input) : null
+  const machine = machineAsk(item)
   if (!item.pending) return null
   return (
     <div className="cv-decision">
@@ -53,6 +55,7 @@ export default function DecisionCard({ item, onAnswer, chatId, sessions, busy, r
       )}
       {team && <TeamFacts facts={team} />}
       {browser && <BrowserFacts facts={browser} />}
+      {machine?.description && <p className="cv-bt-detail pv">{machine.description}</p>}
       {item.input && !command && !team && !browser && (
         <div className="cv-decision-io pv">
           <span className="cv-io-label">In</span>

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { descendantsOf, discardCopy, foldsTeamResult, isTeamTool, leadOf, rolledStatus, rosterOrder, teamDot, teamGlance, teamTool, workersOf, workerLine } from './team.js'
+import { awayFromLead, descendantsOf, discardCopy, foldsTeamResult, isTeamTool, leadOf, rolledStatus, rosterOrder, teamDot, teamGlance, teamTool, workersOf, workerLine } from './team.js'
 
 const chat = (id, status, parent = null, at = 0) => ({
   id,
@@ -60,6 +60,24 @@ test('only the team tools are team tools', () => {
   assert.ok(isTeamTool('mcp__openremote__rma_tool_schema'))
   assert.ok(!isTeamTool('mcp__openremote__browser_click'))
   assert.ok(!isTeamTool(undefined))
+})
+
+test('a worker names its machine only when its lead runs on another one', () => {
+  const here = { id: 'lead' }
+  assert.equal(awayFromLead({ executor: 'box' }, here, 'desk'), 'box')
+  assert.equal(awayFromLead({ executor: 'desk' }, here, 'desk'), null)
+  assert.equal(awayFromLead({}, here, 'desk'), null)
+  assert.equal(awayFromLead({ executor: 'box' }, { executor: 'box' }, 'desk'), null)
+  // The lead is on a server, and its worker on this computer.
+  assert.equal(awayFromLead({}, { executor: 'box' }, 'desk'), 'desk')
+  assert.equal(awayFromLead({}, here, null), null)
+})
+
+test('a start on another machine says which, and an id is not a name', () => {
+  const start = (machine) => teamTool('mcp__openremote__agents_spawn', { harness: 'codex', title: 'Run it', machine }, { ask: true }).label
+  assert.equal(start('hetzner-1'), 'Start a Codex worker on hetzner-1: Run it')
+  assert.equal(start('0b8f4c1e-5d7a-4f3b-9c2d-1a2b3c4d5e6f'), 'Start a Codex worker on another machine: Run it')
+  for (const here of ['local', 'This', ' ', undefined, 7]) assert.equal(start(here), 'Start a Codex worker: Run it')
 })
 
 test('compact team tool labels and folding match legacy semantics', () => {

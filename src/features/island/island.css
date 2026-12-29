@@ -507,6 +507,7 @@
   margin: 0;
 }
 
+.isl-asks { margin: 0; padding: var(--space-1) var(--space-2) 0; color: var(--text-primary); font: 500 var(--type-ui) var(--font-sans); overflow-wrap: anywhere; }
 .isl-note { margin: var(--space-3) 0; color: var(--text-secondary); }
 .isl-error { margin: var(--space-1) 0; color: var(--red); font: 400 var(--type-caption) var(--font-sans); }
 

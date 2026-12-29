@@ -239,7 +239,13 @@
 
 .cv-team-app { display: grid; place-items: center; }
 
+/* The name, and the machine a worker runs on when its lead runs elsewhere. */
+.cv-team-who { display: grid; justify-items: start; min-width: 0; }
+.cv-team-who:has(.cv-team-place) { padding-block: 5px; }
+.cv-team-place { max-width: 100%; overflow: hidden; color: var(--text-3); font: var(--type-caption) var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+
 .cv-team-name {
+  max-width: 100%;
   min-width: 0;
   padding: 0;
   overflow: hidden;

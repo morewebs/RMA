@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { decisionText, toolTitle } from './decision-text.js'
+import { decisionText, machineAsk, toolTitle } from './decision-text.js'
 
 const decision = (over = {}) => ({
   id: 'd1',
@@ -73,9 +73,19 @@ test("an approval named by Codex's own item type gets a plain title", () => {
   assert.equal(decisionText({ kind: 'approval', tool_name: 'fileChange', harness_request: {} }).text, 'It wants to use File change.')
 })
 
+test("RMA's question about another machine brings its own title and text", () => {
+  const request = { openremote_machine: { id: 'm1', name: 'box' }, title: 'Let agents start workers on box?', description: 'It gets the committed files.' }
+  assert.deepEqual(machineAsk({ request }), { title: request.title, description: request.description })
+  assert.equal(machineAsk({ request: { ...request, description: undefined } }).description, null)
+  // An App's own request keeps the card it has.
+  assert.equal(machineAsk({ request: { title: 'Which database?' } }), null)
+  assert.equal(machineAsk({ request: undefined }), null)
+  assert.equal(machineAsk(null), null)
+})
+
 test('the approval card in a chat reads its title through the same words', () => {
   const view = readFileSync(new URL('./ChatView.jsx', import.meta.url), 'utf8')
-  assert.match(view, /import \{ toolTitle \} from '\.\/decision-text\.js'/)
-  assert.match(view, /: toolTitle\(item\.toolName\) \?\? 'Decision'\}/)
+  assert.match(view, /import \{ machineAsk, toolTitle \} from '\.\/decision-text\.js'/)
+  assert.match(view, /: machineAsk\(item\)\?\.title \?\? toolTitle\(item\.toolName\) \?\? 'Decision'\}/)
   assert.doesNotMatch(view, /: item\.toolName \?\? 'Decision'/)
 })

@@ -122,7 +122,7 @@ import { useIslandFiles } from './features/island/chat-files.js'
 import { useComposerDraft, useOutbox, useSettled } from './useComposerDraft.js'
 import FileChangeCard from './FileChangeCard.jsx'
 import { fileChangeCards } from './file-change-card.js'
-import { toolTitle } from './decision-text.js'
+import { machineAsk, toolTitle } from './decision-text.js'
 import { addAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
@@ -2308,7 +2308,8 @@ export default function ChatView({
           <span className="cv-tool-name" title={isTeamTool(item.toolName) || isBrowserTool(item.toolName) ? item.toolName : undefined}>
             {isTeamTool(item.toolName)
               ? teamTool(item.toolName, item.input, { ask: true, sessions, chatId: chat.id }).label
-              : isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input).label : toolTitle(item.toolName) ?? 'Decision'}
+              : isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input).label
+                : machineAsk(item)?.title ?? toolTitle(item.toolName) ?? 'Decision'}
           </span>
           {!item.pending && <span className="cv-tool-state">{item.state === 'retired' ? 'Unanswered' : `Answered: ${decisionAnswer(item)}`}</span>}
           <SaidBy by={item.answeredBy} />

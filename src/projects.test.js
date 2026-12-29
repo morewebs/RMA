@@ -275,7 +275,8 @@ test('a worker keeps its own project, and a list with nothing to place comes bac
     { id: 'b', workspace: '/y', parent: 'a' },
   ]
   assert.equal(followLeads(loop, index), loop)
-  // A folder on another machine is another folder, even with the same path.
+  // A folder on another machine is another folder, even with the same path, and a
+  // worker there still belongs to its lead's project.
   const machines = projectIndex([{ id: 'm1', folders: ['/srv/app'], projectMachine: 'one' }])
   const far = [
     { id: 'lead', workspace: '/srv/app', projectMachine: 'one' },
@@ -284,6 +285,14 @@ test('a worker keeps its own project, and a list with nothing to place comes bac
   ]
   const placed = followLeads(far, machines)
   assert.equal(machines.get(projectWorkspace(placed[1]))?.id, 'm1')
-  assert.equal(machines.get(projectWorkspace(placed[2])), undefined)
+  assert.equal(machines.get(projectWorkspace(placed[2]))?.id, 'm1')
+  assert.equal(placed[2].projectMachine, 'two')
+  // The same from a lead here, whose machine has no name in the list.
+  const [, away] = followLeads([
+    { id: 'lead', workspace: '/home/u/website', projectMachine: null },
+    { id: 'w', workspace: '/home/u/website', parent: 'lead', projectMachine: 'two' },
+  ], index)
+  assert.equal(index.get(projectWorkspace(away))?.id, P1.id)
+  assert.equal(away.projectMachine, 'two')
   assert.equal(followLeads(null, index).length, 0)
 })

@@ -94,6 +94,16 @@ export function teamDot(sessions, chatId) {
   return RANK[best] ? best : null
 }
 
+/**
+ * The machine a worker runs on when its lead runs on another one, else null.
+ * A chat with no `executor` runs on this device.
+ */
+export function awayFromLead(worker, lead, thisDevice) {
+  const at = (chat) => chat?.executor ?? thisDevice ?? null
+  const there = at(worker)
+  return there === at(lead) ? null : there
+}
+
 /** What a worker row says of its state, in the words an agent reads too. */
 export function stateWord(status) {
   switch (status) {
@@ -250,6 +260,14 @@ const firstLine = (text) => String(text ?? '').trim().split('\n')[0].trim()
 
 const cut = (text, n) => (text.length > n ? `${text.slice(0, n).trimEnd()}…` : text)
 
+// Where a start puts its worker, as the agent named it. An id says nothing to a
+// reader, so it is only "another machine".
+function machineWords(machine) {
+  const named = typeof machine === 'string' ? machine.trim() : ''
+  if (!named || /^(local|this)$/i.test(named)) return ''
+  return /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(named) ? ' on another machine' : ` on ${cut(firstLine(named), 40)}`
+}
+
 /**
  * How a team tool call reads in a tool card or an approval: `{ label,
  * detail, mono }`. `ask` is the approval's tense ("Start a Codex worker")
@@ -285,7 +303,8 @@ export function teamTool(name, input, { ask = false, sessions = [], chatId = nul
       const harness = args.harness ? harnessName(args.harness) : 'a'
       const title = firstLine(args.title) || cut(firstLine(args.brief), 60)
       const wt = args.workspace === 'worktree' ? ' (worktree)' : ''
-      facts.label = `${ask ? 'Start' : 'Started'} ${harness === 'a' ? 'a' : `a ${harness}`} worker${wt}${title ? `: ${title}` : ''}`
+      const machine = machineWords(args.machine)
+      facts.label = `${ask ? 'Start' : 'Started'} ${harness === 'a' ? 'a' : `a ${harness}`} worker${wt}${machine}${title ? `: ${title}` : ''}`
       if (typeof args.brief === 'string' && args.brief.trim()) facts.detail = args.brief.trim()
       break
     }
