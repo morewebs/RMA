@@ -101,7 +101,7 @@ function GuideEditor({ guide, taken, harnesses, pending, onSave, onCancel }) {
 
 export default function TeamApps({ detail, path, request, refresh, reload, harnesses, renderApps }) {
   const id = useId()
-  const manager = detail.role === 'owner' || detail.role === 'admin'
+  const manager = !detail.locked && (detail.role === 'owner' || detail.role === 'admin')
   const guides = Array.isArray(detail.apps) ? detail.apps : []
   const rows = guideRows(guides, harnesses)
   // This machine's Apps, when the host can say which it has.

@@ -26,7 +26,7 @@ export default function TeamSettings({ detail, path, request, self, refresh, rel
   const id = useId()
   const role = detail.role
   const owner = role === 'owner'
-  const editor = owner || role === 'admin'
+  const editor = !detail.locked && (owner || role === 'admin')
   const members = detail.members ?? []
   const owners = members.filter((row) => row.role === 'owner').length
   const me = members.find((row) => row.email.toLowerCase() === self?.toLowerCase())
@@ -71,7 +71,7 @@ export default function TeamSettings({ detail, path, request, self, refresh, rel
       <form className="teams-setting" onSubmit={rename} aria-labelledby={id + '-name'}>
         <div className="teams-setting-text">
           <h3 id={id + '-name'}>Team name</h3>
-          <p>{editor ? 'Everyone on the team sees this name.' : 'Owners and admins can rename the team.'}</p>
+          <p>{editor || detail.locked ? 'Everyone on the team sees this name.' : 'Owners and admins can rename the team.'}</p>
         </div>
         <div className="teams-setting-control">
           <input className="teams-field" value={name} maxLength={80} disabled={!editor || pending === 'name'} aria-labelledby={id + '-name'}
@@ -92,11 +92,11 @@ export default function TeamSettings({ detail, path, request, self, refresh, rel
             {detail.domain
               ? <>Anyone with a verified <span className="pv">{detail.domain}</span> email sees this team under Teams and can join as a {roleLabel(detail.join_role ?? 'member').toLowerCase()}, without an invitation.</>
               : 'Let everyone with a verified email at your company join without an invitation. Public mail providers can’t be used.'}
-            {owner && !detail.domain && selfDomain && <> You can use <span className="pv">{selfDomain}</span>, the domain of your own verified email.</>}
+            {editor && owner && !detail.domain && selfDomain && <> You can use <span className="pv">{selfDomain}</span>, the domain of your own verified email.</>}
             {!owner && ' Only an owner can change this.'}
           </p>
         </div>
-        {owner && (
+        {editor && owner && (
           <div className="teams-setting-control is-stacked">
             <div className="teams-domain-row">
               <span className="teams-domain-at" aria-hidden="true">@</span>

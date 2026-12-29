@@ -24,6 +24,7 @@ test('sharing and stopping tell every list that shows shared chats', async () =>
 
 test('the question starts with the team asked for, then the one it is shared with, then the last one', () => {
   const mine = sharingTeams(teams)
+  assert.deepEqual(sharingTeams([{ id: 'l', name: 'L', role: 'owner', locked: true }]), [])
   assert.deepEqual(mine.map(({ id }) => id), ['a', 'b'])
   assert.equal(startingTeam(mine, { asked: 'b', last: 'a' }).id, 'b')
   assert.equal(startingTeam(mine, { shared: 'b', last: 'a' }).id, 'b')

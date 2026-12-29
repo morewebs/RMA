@@ -29,7 +29,7 @@ export async function stopSharing(api, chatId) {
 }
 
 /** The teams this person may share with. A viewer reads. */
-export const sharingTeams = (teams) => (teams ?? []).filter((team) => team.role !== 'viewer')
+export const sharingTeams = (teams) => (teams ?? []).filter((team) => team.role !== 'viewer' && !team.locked)
 
 const lastKey = (accountId) => `openremote.teams.share.${accountId}`
 export function lastTeam(accountId) {
