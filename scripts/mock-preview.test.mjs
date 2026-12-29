@@ -8,7 +8,7 @@ import { CHATGPT_PLAN, accountSupport, codexSignInChoices, createNamedAppAccount
 import { readCodexSignIn } from '../src/signin-words.js'
 import { forkBeforeMessage } from '../src/turn-revert.js'
 import { createMachineMcpClient } from '../src/features/machine-mcp/client.js'
-import { sharesAnswer, wholeShared } from '../src/state/shared-chat.js'
+import { actOnShared, sharedChat, sharedPage, sharesAnswer, wholeShared } from '../src/state/shared-chat.js'
 import { parseDiff } from '../src/features/machine-mcp/diff.js'
 
 async function fixture(t, options) {
@@ -95,7 +95,7 @@ test('the Cloud scenario shares chats: a list, live pages, a computer that is of
   await fetch(`${origin}/__preview/reset`, { method: 'POST', body: JSON.stringify({ scenario: 'cloud' }) })
   const list = async () => sharesAnswer(await api.call('GET', '/cloud/teams/product/shares'))
   const ask = (share) => (question) => api.call('POST', '/cloud/shared-chats/ask', { team: 'product', share: share.id, key: share.key, question })
-  const [busy, , off] = await list()
+  const [handed, busy, , off] = await list()
   assert.equal(busy.working, true)
   const live = await ask(busy)({ q: 'read' })
   assert.ok(live.before > 0)
@@ -103,10 +103,29 @@ test('the Cloud scenario shares chats: a list, live pages, a computer that is of
   assert.ok((await ask(busy)({ q: 'read', from: live.next, wait: true, working: true })).events.length)
   await assert.rejects(ask(off)({ q: 'read' }), (error) => error.status === 503 && error.code === 'share_offline')
 
+  // The one that is handed over waits for an answer, and an act is done once.
+  const act = (question) => api.call('POST', '/cloud/shared-chats/act', { team: 'product', share: handed.id, key: handed.key, question })
+  const page = async () => sharedPage(await ask(handed)({ q: 'read' }))
+  const now = async () => sharedChat(handed, await page())
+  assert.equal(handed.can_reply && handed.waiting, true)
+  const first = await now()
+  assert.deepEqual([first.status, first.handed, first.pendingDecisionId], ['waiting', true, 'preview-decision'])
+  const answers = { ask: ask(handed), act, word: () => 'an old word' }
+  await actOnShared(answers, { do: 'answer', decision: 'preview-decision', choice: 'allow' }, { requestId: 'one' })
+  for (let i = 0; i < 2; i += 1) await actOnShared(answers, { do: 'queue', text: 'Then write the notes.' }, { requestId: 'two' })
+  const then = await now()
+  assert.equal(then.status, 'running')
+  assert.equal(then.timeline.find(({ kind }) => kind === 'decision').answeredBy, 'alex@example.test')
+  assert.deepEqual(then.queue.map(({ text, by }) => [text, by]), [['Then write the notes.', 'alex@example.test']])
+  await assert.rejects(api.call('POST', '/cloud/shared-chats/act', { team: 'product', share: busy.id, key: busy.key, question: {} }), (error) => error.code === 'cannot_reply')
+
   const [chat] = await api.sessions()
   assert.equal((await api.call('GET', `/sessions/${chat.id}/share`)).share, null)
   const { share } = await api.call('POST', `/sessions/${chat.id}/share`, { team_id: 'product' })
   assert.equal(share.team_name, 'Product Team')
+  assert.deepEqual(share.hands, [])
+  const more = (await api.call('POST', `/sessions/${chat.id}/share`, { team_id: 'product', hands: ['preview-0', 'nobody'] })).share
+  assert.deepEqual([more.id, more.hands.map(({ account_id }) => account_id)], [share.id, ['preview-0']])
   assert.ok((await list()).find(({ id }) => id === share.id).mine)
   await api.call('DELETE', `/sessions/${chat.id}/share`)
   assert.ok(!(await list()).some(({ id }) => id === share.id))

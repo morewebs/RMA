@@ -16,13 +16,14 @@
 .sc > .chatview { flex: 1 1 auto; min-height: 0; }
 /* RMA keeps the reader's place itself when older messages come in. */
 .sc .cv-scroll { overflow-anchor: none; }
-/* Only the way back to the newest message stays of the message box. */
-.sc .cv-composer { padding-block: 0; }
-.sc .cv-composer > :not(.cv-latest) { display: none; }
+/* Only the way back to the newest message stays of the message box, unless
+   the chat is handed to who reads it. */
+.sc:not([data-handed]) .cv-composer { padding-block: 0; }
+.sc:not([data-handed]) .cv-composer > :not(.cv-latest) { display: none; }
 
 .sc-head { display: flex; flex: none; align-items: center; gap: 10px; min-height: 48px; padding: 0 16px 0 8px; color: var(--text-2); }
 .sc-head[data-phone] { min-height: 44px; }
-.sc-back, .sc-stop {
+.sc-back, .sc-act {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -37,10 +38,13 @@
   cursor: pointer;
 }
 .sc-back > span { max-width: 48vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sc-stop { margin-left: auto; }
-:is(.sc-back, .sc-stop):hover:not(:disabled) { background: var(--bg-hover); color: var(--text-1); }
-:is(.sc-back, .sc-stop):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.sc-stop:disabled { opacity: .6; cursor: default; }
+.sc-acts { display: flex; flex: none; align-items: center; margin-left: auto; }
+.sc-acts .sc-go { gap: 0; }
+.sc-act { gap: 0.3em; white-space: nowrap; }
+.sc-act > .pv { max-width: 160px; overflow: hidden; line-height: 1.4; text-overflow: ellipsis; }
+:is(.sc-back, .sc-act):hover:not(:disabled) { background: var(--bg-hover); color: var(--text-1); }
+:is(.sc-back, .sc-act):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.sc-act:disabled { opacity: .6; cursor: default; }
 .sc-about { display: flex; min-width: 0; align-items: baseline; gap: 12px; }
 .sc-name { flex: 0 100 auto; min-width: 0; margin: 0; overflow: hidden; color: var(--text-1); font: 600 14px/20px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
 .sc-line { display: flex; flex: 0 1 auto; min-width: 0; gap: 12px; margin: 0; overflow: hidden; color: var(--text-2); font: 12px/18px var(--font-sans); white-space: nowrap; }
@@ -64,6 +68,7 @@
 }
 .sc-said { min-width: 0; margin: 0; color: var(--text-3); font: 13px/1.5 var(--font-sans); text-wrap: pretty; }
 .sc-said[data-problem] { color: var(--attention); }
+.sc-word { flex: none; box-sizing: border-box; width: 100%; max-width: 812px; margin: 0 auto; padding: 0 36px 12px; }
 .sc-go { display: flex; flex: none; gap: 6px; min-width: 0; }
 .sc-go .teams-btn:first-child { gap: 0.3em; min-width: 0; min-height: 40px; }
 .sc-go .teams-btn:first-child > .pv { overflow: hidden; text-overflow: ellipsis; }
@@ -78,5 +83,6 @@
   .sc-head:not([data-phone]) { min-height: 56px; }
   .sc-foot { flex-direction: column; align-items: stretch; padding-inline: 20px; }
   .sc-go .teams-btn:first-child { flex: 1; min-height: 48px; }
+  .sc-acts .sc-act { padding-inline: 8px; }
   .sc-go .teams-btn + .teams-btn { min-height: 48px; padding: 0 15px; }
 }

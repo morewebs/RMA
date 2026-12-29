@@ -5,27 +5,41 @@
 
 import { relativeTime } from '../relative-time.js'
 import { needsUpdate } from '../cloud-teams.js'
-import { chatFromSession, foldEvents } from './reducer.js'
+import { handWords } from '../share-chat.js'
+import { chatFromSession, foldEvents, retireLiveItems } from './reducer.js'
 import { mergeEvents } from './outside-chat.js'
+import { STILL_WORKING } from '../error-copy.js'
+import { STATUSES } from '../status-words.js'
 
 const text = (value, most = Infinity) => (typeof value === 'string' ? value.slice(0, most) : '')
 const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null)
 
 export const sharedChatId = (share) => 'shared-' + share
 
-/** What a team shares, busy ones first, then the latest to have moved. */
+/** What a team shares: the ones handed to you first, then the busy ones, then the latest to have moved. */
 export function sharesAnswer(payload) {
   if (!Array.isArray(payload?.shares)) throw new Error('The list of shared chats is incomplete.')
   const rows = payload.shares.filter((row) => row && typeof row.id === 'string' && typeof row.key === 'string')
     .map((row) => ({ ...row, title: text(row.title) || 'New chat', app: text(row.app), email: text(row.email) || 'A teammate' }))
   const busy = (row) => Number(Boolean(row.online && row.working))
-  return rows.sort((a, b) => busy(b) - busy(a) || (b.active_at ?? 0) - (a.active_at ?? 0) || a.id.localeCompare(b.id))
+  const yours = (row) => (canReply(row) ? 1 + Number(needsAnswer(row)) : 0)
+  return rows.sort((a, b) => yours(b) - yours(a) || busy(b) - busy(a) || (b.active_at ?? 0) - (a.active_at ?? 0) || a.id.localeCompare(b.id))
 }
+
+/** Whether the chat is handed to this person. */
+export const canReply = (row) => row.can_reply === true && !row.mine
+/** Whether its App waits for an answer this person may give. */
+export const needsAnswer = (row) => Boolean(row.online && row.waiting && canReply(row))
+
+/** Who a chat of your own is handed to, in a few words, or null. */
+export const handedTo = (row) => (Array.isArray(row.hands) && row.hands.length ? handWords(row.hands) : null)
 
 /** Where a shared chat stands, in a few words. */
 export function shareState(row, now = Date.now()) {
   if (!row.online) return 'Computer offline'
+  if (needsAnswer(row)) return 'Needs an answer'
   if (row.working) return 'Working'
+  if (canReply(row)) return 'You can reply'
   return row.active_at > 0 ? `Active ${relativeTime(row.active_at * 1000, now)}` : ''
 }
 
@@ -62,10 +76,67 @@ const PARTS = {
   },
 }
 
-function sharedEvent(event) {
+const record = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : null)
+const line = (value, most) => (typeof value === 'string' && value ? value.slice(0, most) : null)
+const originOf = (origin) => (record(origin)
+  ? { kind: text(origin.kind, 40) || 'agent', chat: '', title: text(origin.title, 80), report: origin.report === true }
+  : null)
+
+const optionOf = (option) => (record(option) && typeof option.id === 'string'
+  ? { ...option, label: text(option.label, 2000) || option.id } : null)
+
+// What more there is of a chat for the people it is handed to, who answer for
+// its owner: all of the steps, and what the App asks. The same rule holds:
+// each part by name.
+const HANDED = {
+  ...PARTS,
+  'message.added': (event) => {
+    const part = PARTS['message.added'](event)
+    if (!part) return null
+    const { by, origin } = event.message
+    const { origin: _team, ...said } = part.message
+    return { message: { ...said, ...(record(origin) ? { origin: originOf(origin) } : {}), ...(line(by, 320) ? { by: line(by, 320) } : {}) } }
+  },
+  'tool.started': (event) => ({
+    name: text(event.name, 200), call_id: text(event.call_id, 200), input: event.input ?? {}, parent_call_id: line(event.parent_call_id, 200),
+  }),
+  'tool.result': (event) => ({
+    name: text(event.name, 200), call_id: text(event.call_id, 200), is_error: event.is_error === true,
+    output: event.output ?? '', images: pictures(event.images) ?? [], parent_call_id: line(event.parent_call_id, 200),
+  }),
+  'decision.requested': ({ decision }) => {
+    if (typeof decision?.id !== 'string') return null
+    return { decision: {
+      id: decision.id, turn: count(decision.turn) ?? 0, kind: text(decision.kind, 40), state: text(decision.state, 40),
+      tool_name: line(decision.tool_name, 200), harness_request: record(decision.harness_request) ?? {},
+      options: (Array.isArray(decision.options) ? decision.options : []).map(optionOf).filter(Boolean), created_at: count(decision.created_at),
+    } }
+  },
+  'decision.responded': (event) => ({ decision_id: text(event.decision_id, 80), choice: line(event.choice, 2000), reply: record(event.reply), by: line(event.by, 320) }),
+  'decision.retired': (event) => ({ decision_id: text(event.decision_id, 80), by: text(event.by, 40) }),
+  'session.status_changed': (event) => (STATUSES.includes(event.status) ? { status: event.status, reason: line(event.reason, 40_000) } : null),
+  'note.added': (event) => ({ text: text(event.text) }),
+  'daemon.error': (event) => ({ message: text(event.message) }),
+}
+
+/** The word an act has to name and how the chat stands, for the people it is handed to. */
+function handedPart(answer) {
+  const chat = record(answer.chat)
+  if (typeof answer.token !== 'string' || !answer.token || !chat) return null
+  return {
+    token: answer.token,
+    chat: {
+      status: STATUSES.includes(chat.status) ? chat.status : 'idle', last_error: line(chat.last_error, 40_000), queue_paused: chat.queue_paused === true,
+      queue: (Array.isArray(chat.queue) ? chat.queue : []).filter((item) => typeof item?.id === 'string')
+        .map((item) => ({ id: item.id, text: text(item.text), at: count(item.at) ?? 0, by: line(item.by, 320), origin: originOf(item.origin) })),
+    },
+  }
+}
+
+function sharedEvent(event, parts) {
   const seq = count(event?.seq)
-  if (seq == null || !Object.hasOwn(PARTS, event.type)) return null
-  const part = PARTS[event.type](event)
+  if (seq == null || !Object.hasOwn(parts, event.type)) return null
+  const part = parts[event.type](event)
   if (!part) return null
   const at = count(event.at)
   return { type: event.type, seq, ...(at == null ? {} : { at }), ...(event.type === 'message.added' ? {} : { turn: count(event.turn) ?? 0 }), ...part }
@@ -77,10 +148,13 @@ export function sharedPage(answer) {
   if (next == null || !Array.isArray(answer.events) || typeof answer.part !== 'string') {
     throw new Error('That computer’s answer could not be read.')
   }
+  const handed = handedPart(answer)
+  const parts = handed ? HANDED : PARTS
   return {
     title: text(answer.title, 300) || 'New chat', app: text(answer.app, 80), working: answer.working === true,
     part: answer.part, before: count(answer.before), next, more: answer.more === true,
-    events: answer.events.map(sharedEvent).filter(Boolean),
+    events: answer.events.map((event) => sharedEvent(event, parts)).filter(Boolean),
+    handed,
   }
 }
 
@@ -89,15 +163,23 @@ const readPage = async (ask, question, signal) => sharedPage(await ask({ q: 'rea
 /** How much of a chat stays in the window: beyond it no older part is read, and the oldest one goes. */
 const MOST_EVENTS = 40_000
 const MOST_TEXT = 40_000_000
-const weight = (event) => (event.text ?? event.message?.text ?? '').length + 100
+const size = (value) => (value == null ? 0 : typeof value === 'string' ? value.length : JSON.stringify(value).length)
+const weights = new WeakMap()
+function weight(event) {
+  const known = weights.get(event)
+  if (known) return known
+  const weighs = size(event.text ?? event.message?.text) + size(event.input) + size(event.output) + size(event.decision) + 100
+  weights.set(event, weighs)
+  return weighs
+}
 
 /** `events` and where the older ones start, within what the window holds. */
 export function withinWindow({ events, before }, { mostEvents = MOST_EVENTS, mostText = MOST_TEXT } = {}) {
   let from = events.length
-  let size = 0
+  let taken = 0
   while (from > 0) {
-    size += weight(events[from - 1])
-    if (events.length - from >= mostEvents || size > mostText) break
+    taken += weight(events[from - 1])
+    if (events.length - from >= mostEvents || taken > mostText) break
     from -= 1
   }
   if (from === 0 || from === events.length) return { events, before, full: false }
@@ -106,7 +188,7 @@ export function withinWindow({ events, before }, { mostEvents = MOST_EVENTS, mos
 
 /** The chat with one more answer in it. An answer about another reading of it replaces what is here. */
 export function withPage(live, page, first) {
-  const at = { title: page.title, app: page.app, working: page.working, part: page.part }
+  const at = { title: page.title, app: page.app, working: page.working, part: page.part, handed: page.handed ?? null }
   if (first || !live || live.part !== page.part) return { ...at, events: page.events, before: page.before, full: false }
   const kept = withinWindow({ events: mergeEvents(live.events, page.events), before: live.before })
   return { ...at, ...kept, full: live.full || kept.full }
@@ -203,6 +285,73 @@ export async function followShared(ask, { who, signal, onPage, onProblem, ready 
 /** The most older parts one Continue asks for: some 30 MB. */
 const MOST_PAGES = 200
 
+const refusal = (code, message, more) => Object.assign(new Error(message), { status: 409, code, ...more })
+
+/** What may still have been done when no clear answer came. */
+const unsure = (error) => !(error?.status > 0) || error.status >= 500
+
+/** How often the computer is asked how an act went while it is still at it. */
+const MOST_ASKS = 4
+
+/**
+ * Does one thing in a chat that is handed to this person. `what` is
+ * `{ do, ... }`, `act(question)` brings it to the computer that runs the chat,
+ * and `word()` is what that computer gave out last. It gives out a new one
+ * when it starts again: then the chat is read with `ask` and the same act goes
+ * out once more, under the same id, so it is never done twice.
+ */
+export async function actOnShared({ ask, act, word }, what, { requestId, rest = (ms) => new Promise((done) => { setTimeout(done, ms) }) }) {
+  let token = word()
+  let read = false
+  for (let asks = 1; ; ) {
+    if (!token) throw refusal('cannot_reply', 'This chat is not handed to you any more.')
+    let said
+    try {
+      said = await act({ ...what, token, request_id: requestId })
+    } catch (error) {
+      // The next try carries the same id.
+      if (unsure(error) && error && typeof error === 'object') error.requestId = requestId
+      throw error
+    }
+    if (said?.ok === true) return
+    if (said?.code === 'stale' && !read) {
+      read = true
+      token = (await readPage(ask, {})).handed?.token
+      continue
+    }
+    if (said?.code === 'pending') {
+      if (asks >= MOST_ASKS) throw Object.assign(new Error('Still working.'), { code: STILL_WORKING, requestId })
+      asks += 1
+      await rest(1000)
+      continue
+    }
+    throw refusal(text(said?.code, 40) || 'failed', text(said?.error, 2000) || 'That did not work.')
+  }
+}
+
+/** The longest message in a teammate's chat, in bytes. */
+const MOST_MESSAGE = 48 * 1024
+
+/** ChatView's own calls for a chat that is handed to this person. `run(what, requestId)` does one thing. */
+export function handedCalls(run, newId) {
+  const say = (kind) => async (_chat, words, _pointed, _attachments, { requestId, dismissQuestions } = {}) => {
+    const said = words.trim()
+    if (new TextEncoder().encode(said).length > MOST_MESSAGE) throw new Error('This message is too long for a teammate’s chat. Make it shorter.')
+    return run({ do: kind, text: said, ...(kind === 'steer' ? { dismiss_questions: dismissQuestions === true } : {}) }, requestId ?? newId())
+  }
+  const once = (what) => run(what, newId())
+  return {
+    sendPrompt: say('send'),
+    queueMessage: say('queue'),
+    steerMessage: say('steer'),
+    removeQueued: (_chat, item) => once({ do: 'unqueue', item }),
+    steerQueued: (_chat, item) => once({ do: 'steer_queued', item }),
+    resumeQueue: () => once({ do: 'resume_queue' }),
+    interruptChat: () => once({ do: 'interrupt' }),
+    answerDecision: (decision, answer) => once({ do: 'answer', decision, ...(typeof answer === 'string' ? { choice: answer } : { reply: answer }) }),
+  }
+}
+
 /** What was said from the start, or as much of its end as a new chat takes. */
 export async function wholeShared(ask, live, signal, { most = MOST, pages = MOST_PAGES } = {}) {
   let all = live.events
@@ -241,7 +390,8 @@ export function newestThatFit(messages, most = MOST) {
 }
 
 /** The share and what was read of it as one chat. `live` is null until the first page is in. */
-export function sharedChat(row, live) {
+export function sharedChat(row, live, over = false) {
+  const stands = over ? null : live?.handed?.chat
   const chat = chatFromSession({
     id: sharedChatId(row.id), harness: live?.app ?? row.app, title: live?.title ?? row.title, workspace: null,
     status: live?.working ? 'running' : 'idle', updated_at: (row.active_at ?? 0) * 1000,
@@ -256,7 +406,17 @@ export function sharedChat(row, live) {
   }))
   chat.foldedSeq ??= 0
   chat.title = live.title ?? row.title
-  chat.status = live.working ? 'running' : 'idle'
+  chat.status = live.working && !over ? 'running' : 'idle'
+  // Nothing can be sent, stopped or answered once the sharing ended.
+  if (over) {
+    Object.assign(chat, { over: true, resumable: true })
+    retireLiveItems(chat, null)
+  }
+  if (stands) {
+    // The computer that runs it says how it stands, whatever was read of it.
+    const { status, running, lastError, queue, queuePaused } = chatFromSession({ id: chat.id, ...stands })
+    Object.assign(chat, { status, running, lastError, queue, queuePaused, handed: true, resumable: true })
+  }
   return chat
 }
 

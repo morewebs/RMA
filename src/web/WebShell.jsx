@@ -270,6 +270,10 @@ function Shell({
     (team, row, question, signal) => webAskShare(target, team, row, question, signal),
     [target?.api, target?.issuer],
   )
+  const actShared = useCallback(
+    (team, row, what) => webAskShare(target, team, row, what, null, { way: 'act' }),
+    [target?.api, target?.issuer],
+  )
   // A chat carried on from Teams runs on one of the account's computers: the
   // one in use, unless the person picks another.
   const [pickedComputer, setPickedComputer] = useState(null)
@@ -1171,6 +1175,7 @@ function Shell({
           harnesses={paired ? null : (capabilities?.harnesses ?? null)}
           renderApps={paired ? undefined : renderTeamApps}
           askShared={askShared}
+          actShared={actShared}
           onOpenChat={openInFocus}
           synced
           computer={continueOn}

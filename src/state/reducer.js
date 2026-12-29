@@ -282,7 +282,7 @@ export function vanishedChatIds(chats, sessions, polledIds) {
 // The daemon's own words for a chat its App summarized.
 const COMPACTED_NOTE = /^This session was compacted\b/
 
-function retireLiveItems(chat, turn) {
+export function retireLiveItems(chat, turn) {
   for (let i = 0; i < chat.timeline.length; i++) {
     const item = chat.timeline[i]
     if (turn != null && item.turn !== turn) continue
@@ -539,6 +539,8 @@ export function foldEvent(chat, event) {
         // Set when another agent sent it (a lead's brief, a worker's
         // report): { kind: 'agent', chat, title, report }.
         origin: message.origin ?? null,
+        // The teammate who wrote it, when the chat was handed to one.
+        by: message.by ?? null,
         // The pictures that rode it - the user's, or the ones another agent
         // sent with its brief or report - as the blob store names them
         // ({ blob, mime }); the bytes are fetched when the message shows.
@@ -727,7 +729,7 @@ export function foldEvent(chat, event) {
         const item = chat.timeline[i]
         if (item.kind === 'decision' && item.id === payload.decision_id) {
           chat.timeline[i] = payload.type === 'decision.responded'
-            ? { ...item, pending: false, state: 'answered', answeredChoice: payload.choice, questionReply: payload.reply }
+            ? { ...item, pending: false, state: 'answered', answeredChoice: payload.choice, questionReply: payload.reply, answeredBy: payload.by ?? null }
             : item.pending ? { ...item, pending: false, state: 'retired', closedBy: payload.by === 'person' ? 'person' : 'app' } : item
           break
         }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  followShared, newestThatFit, olderPage, readAgainIn, readProblem, saidInShared, sharedApi, sharedChat, sharedPage, sharedPicture, shareState,
+  actOnShared, followShared, handedCalls, newestThatFit, olderPage, readAgainIn, readProblem, saidInShared, sharedApi, sharedChat, sharedPage, sharedPicture, shareState,
   sharesAnswer, wholeShared, withinWindow, withOlder, withPage,
 } from './shared-chat.js'
 
@@ -22,6 +22,61 @@ test('a chat whose computer is off says so before anything else', () => {
   assert.equal(shareState({ online: true, working: true }), 'Working')
   assert.match(shareState({ online: true, active_at: 1000 }, 1000_000 + 5 * 60_000), /^Active .*5/)
   assert.equal(shareState({ online: true, active_at: 0 }), '')
+})
+
+test('a chat handed to you comes first, and says when its App waits', () => {
+  const row = (id, extra) => ({ id, key: 'k', online: true, active_at: 1, ...extra })
+  const rows = sharesAnswer({ shares: [row('busy', { working: true }), row('yours', { can_reply: true }), row('asks', { can_reply: true, waiting: true, working: true })] })
+  assert.deepEqual(rows.map(({ id }) => id), ['asks', 'yours', 'busy'])
+  assert.equal(shareState(rows[0]), 'Needs an answer')
+  assert.equal(shareState(rows[1]), 'You can reply')
+  // Somebody else's to answer.
+  assert.equal(shareState(row('x', { waiting: true, working: true })), 'Working')
+})
+
+const handed = (extra) => page({ token: 'w1', chat: { status: 'waiting', queue: [{ id: 'q', text: 'next', at: 1, by: 'a@x.dev' }, 7], queue_paused: false }, ...extra })
+const asks = { type: 'decision.requested', seq: 2, decision: { id: 'd', turn: 0, kind: 'permission', state: 'pending', harness_request: { tool_name: 'Bash', input: { command: 'ls' } }, options: [{ id: 'allow', label: 'Allow' }, null] } }
+
+test('who a chat is handed to gets its steps, its requests and how it stands', () => {
+  const read = sharedPage(handed({ working: true, events: [
+    { ...said(1, 'hi'), message: { ...said(1, 'hi').message, by: 'a@x.dev' } }, asks,
+    { type: 'tool.started', seq: 3, turn: 0, name: 'Bash', call_id: 'c', input: { command: 'ls' } },
+    { type: 'tool.result', seq: 4, turn: 0, name: 'Bash', call_id: 'c', output: 'a.txt' }, { type: 'queue.moved', seq: 5 },
+  ] }))
+  assert.equal(read.handed.token, 'w1')
+  const chat = sharedChat({ id: 's', title: 't', app: 'claude' }, withPage(null, read, true))
+  assert.deepEqual([chat.status, chat.running, chat.handed, chat.resumable, chat.pendingDecisionId], ['waiting', true, true, true, 'd'])
+  assert.deepEqual(chat.queue.map(({ id, by }) => [id, by]), [['q', 'a@x.dev']])
+  assert.equal(chat.timeline[0].by, 'a@x.dev')
+  assert.equal(chat.timeline.find(({ kind }) => kind === 'decision').options.length, 1)
+  assert.equal(chat.timeline.find(({ kind }) => kind === 'tool').result, 'a.txt')
+  // The same answer without the word is the team's: nothing in it asks.
+  assert.deepEqual(sharedPage(page({ events: [asks] })).events, [])
+  assert.equal(sharedChat({ id: 's' }, withPage(null, sharedPage(page()), true)).handed, undefined)
+})
+
+test('an act is done once: a new word is read, and the same id goes out again', async () => {
+  const sent = []
+  const answers = [{ ok: false, code: 'stale' }, { ok: false, code: 'pending' }, { ok: true }]
+  const ways = { ask: async () => handed({ token: 'w2' }), act: async (question) => { sent.push(question); return answers.shift() }, word: () => 'w1' }
+  const { sendPrompt, answerDecision } = handedCalls((what, requestId) => actOnShared(ways, what, { requestId, rest: async () => {} }), () => 'new')
+  await sendPrompt('c', ' hello ', [], [], { requestId: 'r' })
+  assert.deepEqual(sent.map(({ token, request_id, do: what, text }) => [token, request_id, what, text]), [['w1', 'r', 'send', 'hello'], ['w2', 'r', 'send', 'hello'], ['w2', 'r', 'send', 'hello']])
+  answers.push({ ok: true }, { ok: true })
+  await answerDecision('d', 'allow')
+  await answerDecision('d', { kind: 'skip' })
+  assert.deepEqual(sent.slice(3).map(({ choice, reply }) => choice ?? reply), ['allow', { kind: 'skip' }])
+  await assert.rejects(sendPrompt('c', 'x'.repeat(50_000)), /too long/)
+})
+
+test('an act that got no answer keeps its id for another try, and a refusal does not', async () => {
+  const run = (act, ask = async () => page()) => actOnShared({ ask, act, word: () => 'w1' }, { do: 'interrupt' }, { requestId: 'r', rest: async () => {} })
+  await assert.rejects(run(async () => { throw refusal(0, 'network') }), (error) => error.requestId === 'r')
+  await assert.rejects(run(async () => { throw refusal(403, 'cannot_reply') }), (error) => error.requestId === undefined)
+  await assert.rejects(run(async () => ({ ok: false, code: 'pending' })), (error) => error.code === 'still_working' && error.requestId === 'r')
+  await assert.rejects(run(async () => ({ ok: false, code: 'failed', error: 'No.' })), (error) => error.status === 409 && error.message === 'No.' && !error.requestId)
+  // Taken back meanwhile: the chat reads as the team's.
+  await assert.rejects(run(async () => ({ ok: false, code: 'stale' })), (error) => error.code === 'cannot_reply')
 })
 
 test('reading ends when the share does, and waits when only the computer is away', () => {
@@ -182,4 +237,16 @@ test('nothing about a shared chat is asked of the reader’s own computer', asyn
   await api.call('GET', '/capabilities')
   assert.deepEqual(calls, ['/capabilities'])
   assert.equal(await api.blob('b1'), 'picture')
+})
+
+test('a chat that is taken back stops where it was', () => {
+  const live = { title: 'Now', working: true, handed: { chat: { status: 'running', queue: [{ id: 'q', text: 'Next' }] } }, events: [
+    { seq: 1, type: 'turn.started', turn_id: 't' }, { seq: 2, type: 'message.delta', turn_id: 't', text: 'Half' },
+  ] }
+  const chat = sharedChat({ id: 's' }, live, true)
+  assert.equal(chat.over, true)
+  assert.equal(chat.handed, undefined)
+  assert.equal(chat.status, 'idle')
+  assert.ok(!chat.queue?.length)
+  assert.ok(!chat.timeline.some(({ kind }) => kind === 'stream'))
 })

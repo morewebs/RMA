@@ -971,6 +971,10 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         const answer = await sharedChats.ask(body)
         return reply(res, answer.body, answer.status)
       }
+      if (path === '/cloud/shared-chats/act' && method === 'POST') {
+        const answer = sharedChats.act(body)
+        return reply(res, answer.body, answer.status)
+      }
       if (path === '/sessions/from-shared' && method === 'POST') {
         const chat = session(randomUUID(), body.title, body.harness, null)
         chat.machine = device
@@ -1293,7 +1297,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           }
           const team = teams.find((entry) => entry.id === body.team_id)
           if (!team) return reply(res, { error: 'This team is not available to you.', code: 'team_not_found' }, 404)
-          return reply(res, { share: sharedChats.view(sharedChats.share(chat, team)) }, 201)
+          return reply(res, { share: sharedChats.view(sharedChats.share(chat, team, body.hands)) }, 201)
         }
         if (action === 'context') {
           if (chat.harness !== 'claude' || chat.status === 'stopped') return reply(res, null)

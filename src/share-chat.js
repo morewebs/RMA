@@ -14,13 +14,52 @@ export function onSharedChatsChanged(fn) {
   return () => listeners.delete(fn)
 }
 
-/** The team a chat is shared with: `{ id, team_id, team_name, since }`, or null. */
+/** The team a chat is shared with: `{ id, team_id, team_name, since, hands }`, or null. `hands` are the people it is handed to. */
 export const readShare = (api, chatId, options) => api.call('GET', route(chatId), undefined, options).then((said) => said?.share ?? null)
 
-export async function shareChat(api, chatId, teamId) {
-  const said = await api.call('POST', route(chatId), { team_id: teamId })
+/** `hands` are the account ids of the people who may answer in it. Null leaves them as they are. */
+export async function shareChat(api, chatId, teamId, hands = null) {
+  const said = await api.call('POST', route(chatId), { team_id: teamId, ...(hands ? { hands } : {}) })
   sharedChatsChanged()
   return said.share
+}
+
+/** The most people one chat is handed to. */
+export const MOST_HANDS = 50
+
+/** The people of a team a chat can be handed to: viewers read. Those in `first` lead the list. */
+export function handChoices(members, accountId, first = []) {
+  const leads = new Set(first)
+  return (members ?? []).filter((row) => row.account_id !== accountId && row.role !== 'viewer')
+    .sort((a, b) => Number(leads.has(b.account_id)) - Number(leads.has(a.account_id)) || a.email.localeCompare(b.email))
+}
+
+/** Who has the chat, in a few words: "sam@x.dev", "sam@x.dev and lee@x.dev", "3 people". */
+export function handWords(hands) {
+  const names = hands.map(({ email }) => email)
+  return names.length > 2 ? `${names.length} people` : names.join(' and ')
+}
+
+const handsKey = (accountId) => `openremote.teams.hands.${accountId}`
+function allHands(accountId) {
+  try {
+    const kept = JSON.parse(localStorage.getItem(handsKey(accountId)))
+    return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {}
+  } catch {
+    return {}
+  }
+}
+/** The people a chat was handed to the last time it was shared with this team. */
+export function lastHands(accountId, teamId) {
+  const ids = allHands(accountId)[teamId]
+  return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []
+}
+export function rememberHands(accountId, teamId, ids) {
+  try {
+    localStorage.setItem(handsKey(accountId), JSON.stringify({ ...allHands(accountId), [teamId]: ids }))
+  } catch {
+    // The next share starts with nobody ticked.
+  }
 }
 
 export async function stopSharing(api, chatId) {

@@ -267,6 +267,7 @@ textarea.teams-field { padding: 10px 12px; resize: vertical; line-height: 1.5; }
 .teams-chat-open > :is(.teams-chat-name, .teams-chat-who) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .teams-chat-name { color: var(--tm-text); font-size: 14px; }
 .teams-chat-state { color: var(--tm-subtle); font-variant-numeric: tabular-nums; }
+.teams-chat-state[data-asks] { color: var(--attention); }
 .teams-chat[data-off] .teams-chat-name { color: var(--tm-muted); }
 .teams-content .teams-chat-open:focus-visible { outline-offset: -2px; }
 .teams-new { width: 6px; height: 6px; margin-left: 7px; border-radius: 50%; background: var(--accent); }
