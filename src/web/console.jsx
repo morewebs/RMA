@@ -35,6 +35,7 @@ import { firstMessageDelivery } from '../first-message.js'
 import { useConnections } from '../models/use-connections.js'
 import { relayAppSignIn } from '../app-signin.js'
 import { useTitling } from '../use-titling.js'
+import { machineProjectsChanged } from '../use-machine-projects.js'
 import { workspaceMachine, workspaceSummaries } from './workspace-route.js'
 
 const NO_PLUGINS = { builtin: [], installed: [], found: [], global_pending: [] }
@@ -1293,6 +1294,7 @@ export function WebConsoleProvider({
     async (folders, { deviceId = null } = {}) => {
       const targetDevice = deviceId ?? machineRef.current
       const project = await apiFor(targetDevice).createProject({ folders })
+      machineProjectsChanged(targetDevice)
       if (targetDevice === machineRef.current) await refreshProjects()
       return project
     },
@@ -1303,6 +1305,7 @@ export function WebConsoleProvider({
     async (projectId, deviceId = null) => {
       const targetDevice = deviceId ?? machineRef.current
       await apiFor(targetDevice).removeProject(projectId)
+      machineProjectsChanged(targetDevice)
       if (targetDevice === machineRef.current) await refreshProjects()
     },
     [apiFor, refreshProjects],

@@ -6,7 +6,7 @@ import { addDays, previousWeekStart } from '../../src/recap-summary.js'
 import { botsScenario, createMockBots, eventRoutines } from './bots.mjs'
 import { GITHUB_PROJECTS, gitAnswer, githubAnswer } from './github.mjs'
 import { createConnectedAppsMock } from './connected-apps.mjs'
-import { createMockMachines } from './machines.mjs'
+import { createMockMachines, MACHINE_PROJECTS } from './machines.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 import { createSharedChats } from './shared-chats.mjs'
 import { createMockLimits, createMockRules, limitsScenario, rulesScenario } from './rules.mjs'
@@ -119,6 +119,7 @@ async function dictationPlugin(enabled) {
 
 /** `scenario` is the one to start in; the rest sets how long checks and sign-ins take. */
 export function createMockBackend({ scenario: first = 'default', ...timing } = {}) {
+  let machineProjects = {}
   let scenario, sessions, projects, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams, joined = []
   let recap, apps, dictation, integrationLevel
   let cloudSigningIn
@@ -272,8 +273,9 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       session('navigation', 'Simplify navigation', 'codex', '/preview/rma'),
       session('landing-page', 'Explore the landing page', 'grok', '/preview/website'),
     ]
+    machineProjects = next === 'machines' ? structuredClone(MACHINE_PROJECTS) : {}
     if (next === 'machines') {
-      const at = (id, title, app, state) => Object.assign(session(id, title, app, '/srv/shop-api'), state, { machine: state.executor })
+      const at = (id, title, app, state) => Object.assign(session(id, title, app, MACHINE_PROJECTS[state.executor][0].folders[0]), state, { machine: state.executor })
       sessions.push(
         at('m-tax', 'Fix checkout tax', 'claude', { executor: 'hetzner-1', status: 'working' }),
         at('m-hooks', 'Add retry to webhooks', 'codex', { executor: 'hetzner-1' }),
@@ -647,7 +649,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       const path = webTeams ? '/cloud' + url.pathname : url.pathname.replace(/^\/devices\/[^/]+/, '')
       const method = req.method
       // The web console says which computer of the account it asks.
-      const device = req.headers?.['x-preview-machine'] || DEVICE
+      const device = req.headers?.['x-preview-machine'] || url.pathname.match(/^\/devices\/([^/]+)/)?.[1] || DEVICE
       let body = {}
       if (method !== 'GET' && method !== 'HEAD') {
         let raw = ''
@@ -963,6 +965,16 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       if (github) return reply(res, github.body, github.status)
       const git = gitAnswer(method, path, url.searchParams, body)
       if (git) return reply(res, git.body, git.status)
+      const elsewhere = scenario === 'machines' && device !== DEVICE ? machineProjects[device] ??= [] : null
+      if (elsewhere && path === '/projects') {
+        if (method === 'GET') return reply(res, elsewhere)
+        elsewhere.push({ id: randomUUID(), folders: body.folders ?? [] })
+        return reply(res, elsewhere.at(-1))
+      }
+      if (elsewhere && path.startsWith('/projects/') && method === 'DELETE') {
+        machineProjects[device] = elsewhere.filter((p) => p.id !== path.split('/')[2])
+        return reply(res, { ok: true })
+      }
       if (path === '/projects' && method === 'GET') return reply(res, projects)
       if (path === '/projects' && method === 'POST') {
         const project = { id: randomUUID(), name: body.folders?.[0]?.split('/').at(-1) || 'Project', folders: body.folders ?? [] }

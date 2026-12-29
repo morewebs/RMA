@@ -457,10 +457,14 @@ function NewChatPage({
   // at the phone's own filesystem instead of a machine).
   useEffect(() => {
     if (!addProjectOpen) return
-    if (missingMachine || targetOffline || connection.state !== 'connected') {
+    // A computer's own `+` names the computer, which this page is only now turning to.
+    const at = Object.hasOwn(Object(addProjectOpen), 'target') ? addProjectOpen.target : target
+    const item = machineOptions.find((m) => m.id === at) ?? null
+    const missing = cloudMode && !item && (needsMachine || Boolean(at))
+    if (missing || (at && item && !item.online) || connection.state !== 'connected') {
       setAddProjectError(
-        targetOffline && targetItem
-          ? `${targetItem.name} is offline. Choose an online machine to add a project.`
+        item && !item.online
+          ? `${item.name} is offline. Choose an online machine to add a project.`
           : 'Choose an online machine to add a project.',
       )
       onAddProjectDone?.()

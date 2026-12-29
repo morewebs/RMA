@@ -22,6 +22,7 @@ import {
   Desktop,
   DotsThree,
   FolderOpen,
+  FolderPlus,
   FolderSimple,
   FunnelSimple,
   House,
@@ -55,7 +56,8 @@ import { chatLabel } from './bot-names.js'
 import { duplicatedNames, folderless, followLeads, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
 import { activeSessions } from './archive.js'
 import { deviceName, machinePickerItems, sessionsForMode, signedIn } from './cloud.js'
-import { usePhoneProjects } from './use-phone-projects.js'
+import { useMachineProjects } from './use-machine-projects.js'
+import { accountProjects, machineGroups, machineNote } from './machine-projects.js'
 import { hasTauri, isMobile } from './platform.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { CHAT_DRAG_TYPE, acceptsChatDrop, chatDragPayload } from './split.js'
@@ -109,6 +111,8 @@ const COPY_NOTE_MS = 4000
 // memo on every render of a sidebar with no rename in flight.
 const NO_TITLES = {}
 const NO_MACHINES = []
+// This computer, where a computer is named by its id.
+const HERE = 'here'
 const NO_POPOUTS = []
 const PINNED = 'pinned'
 const PROJECT_DRAG_TYPE = 'application/x-openremote-project'
@@ -145,6 +149,7 @@ function RowTitle({ row }) {
 // projects the daemon answers, so an id that no longer exists is forgotten
 // instead of folding a future project that happens to reuse it.
 const COLLAPSED_KEY = 'openremote-collapsed-projects'
+const MACHINES_COLLAPSED_KEY = 'openremote-collapsed-machines'
 const APPS_COLLAPSED_KEY = 'openremote-collapsed-apps'
 const CHATS_COLLAPSED_KEY = 'openremote-collapsed-chats'
 
@@ -186,6 +191,10 @@ export default function Sidebar({
   onSplit,
   onAddProject,
   onNewChatIn,
+  // A new chat on a computer, and its page. Without the first, a computer's
+  // heading only folds.
+  onNewChatOn = null,
+  onOpenMachine = null,
   onReveal,
   searchMode = 'palette',
   tools,
@@ -215,51 +224,44 @@ export default function Sidebar({
   const usageChat = active == null ? draftUsage : chats[active] ?? sessions?.find(session => session.id === active)
   const canShowChatSkeleton = web && !sessionsAnswered && !summariesError
   const chatLoadText = web && summariesError ? 'Could not load chats. Retrying...' : 'Loading your chats…'
-  const [phoneProjectRev, setPhoneProjectRev] = useState(0)
   const phone = usePhoneLayout()
-  const phoneCloud = isMobile && !web && mode === 'cloud'
-  const phoneMachines = useMemo(() => {
-    if (!phoneCloud || !signedIn(cloud)) return NO_MACHINES
+  // In Cloud the projects are the whole account's, under the computer that
+  // holds each. A phone holds none, and a browser's own list is the computer
+  // it is looking at.
+  const everywhere = mode === 'cloud' && !paired
+  const phoneCloud = isMobile && !web && everywhere
+  const ownMachine = phoneCloud ? null : web ? machineId : thisDevice
+  const account = everywhere && signedIn(cloud) ? cloud.account?.id ?? null : null
+  const otherMachines = useMemo(() => {
+    if (!account) return NO_MACHINES
     // Keep group order stable when a computer reconnects.
     const machines = new Map(machinePickerItems(devices, thisDevice, { phone: true })
-      .filter(machine => typeof machine.id === 'string' && machine.id)
+      .filter(machine => typeof machine.id === 'string' && machine.id && machine.id !== ownMachine)
       .map(machine => [machine.id, machine]))
     return [...machines.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-  }, [phoneCloud, cloud?.state, devices, thisDevice])
-  const catalogs = usePhoneProjects({
+  }, [account, devices, thisDevice, ownMachine])
+  const catalogs = useMachineProjects({
     api,
-    machines: phoneMachines,
-    accountId: phoneCloud && signedIn(cloud) ? cloud.account?.id : null,
+    machines: otherMachines,
+    accountId: account,
     enabled: open && connection.state === 'connected',
-    refreshKey: phoneProjectRev,
+    signedOut: Boolean(cloud?.state) && !signedIn(cloud),
+    // A browser can be anyone's.
+    remember: !web,
   })
-  const projects = useMemo(() => phoneCloud ? catalogs.flatMap(catalog => catalog.projects ?? []) : localProjects,
-    [phoneCloud, catalogs, localProjects])
+  const projects = useMemo(() => everywhere ? accountProjects(phoneCloud ? [] : localProjects, catalogs, { keyed: phoneCloud }) : localProjects,
+    [everywhere, phoneCloud, catalogs, localProjects])
   const projectsAnswered = phoneCloud
     ? catalogs.length > 0 && catalogs.every(catalog => catalog.projects)
     : localProjectsAnswered
-  let phoneProjectNotice = null
-  if (phoneCloud) {
-    if (!signedIn(cloud)) {
-      phoneProjectNotice = cloud ? 'Sign in to see projects from your computer.' : 'Checking your Cloud connection…'
-    } else if (!phoneMachines.length) {
-      phoneProjectNotice = devicesAnswered && cloud.state === 'online'
-        ? 'No computers are available for projects.' : 'Connecting to your computers…'
-    }
-  }
   const catalogById = useMemo(() => new Map(catalogs.map(catalog => [catalog.id, catalog])), [catalogs])
-  const catalogNotices = catalogs.flatMap(catalog => {
-    const name = catalog.name || 'Computer'
-    if (!catalog.online || connection.state !== 'connected') return [{
-      id: catalog.id,
-      text: catalog.projects ? `${name} is unavailable. Showing its last project list.` : `${name} projects are unavailable.`,
-    }]
-    if (catalog.failed) return [{
-      id: catalog.id,
-      text: `Could not ${catalog.projects ? 'refresh' : 'load'} ${name} projects. Retrying…`,
-    }]
-    return []
-  })
+  // A phone with no list to show says why, once, for all of its computers.
+  const phoneProjectNotice = !phoneCloud ? null
+    : !signedIn(cloud) ? cloud ? 'Sign in to see projects from your computer.' : 'Checking your Cloud connection…'
+      : !otherMachines.length ? devicesAnswered && cloud.state === 'online' ? 'No computers are available for projects.' : 'Connecting to your computers…'
+        : catalogs.some(catalog => catalog.projects) ? null
+          : !catalogs.some(catalog => catalog.online) ? 'Your computers are offline.'
+            : catalogs.some(catalog => catalog.failed) ? 'Could not load your projects. Retrying…' : null
   const newChatInProject = (project) => onNewChatIn?.(project.remoteProjectId ?? project.id, project.projectMachine ?? null)
   // The views enabled plugins add: the Plugins group's tiles. A project's
   // plugin shows its tiles only while the user is in that project - a chat
@@ -301,6 +303,13 @@ export default function Sidebar({
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   // Each grouping keeps its own folds, so going back to one finds it as it was.
   const [collapsedApps, setCollapsedApps] = useState(() => loadCollapsed(APPS_COLLAPSED_KEY))
+  const [collapsedMachines, setCollapsedMachines] = useState(() => loadCollapsed(MACHINES_COLLAPSED_KEY))
+  const foldMachine = (machine, fold) => setCollapsedMachines((current) => {
+    const next = { ...current, [machine ?? HERE]: fold }
+    if (!fold) delete next[machine ?? HERE]
+    storeCollapsed(next, MACHINES_COLLAPSED_KEY)
+    return next
+  })
   const foldApps = (next) => {
     setCollapsedApps(next)
     storeCollapsed(next, APPS_COLLAPSED_KEY)
@@ -446,13 +455,13 @@ export default function Sidebar({
         synced: Boolean(session.executor),
         // The device that runs it, which is where its projects live.
         executor: session.executor ?? null,
-        projectMachine: phoneCloud ? session.executor : null,
+        projectMachine: everywhere && session.executor !== ownMachine ? session.executor ?? null : null,
         // The chat that started this one, when its agent did.
         parent: session.parent?.chat ?? null,
         spawnedAt: session.parent?.spawned_at ?? 0,
       }
     })
-  }, [sessions, archived, chats, mode, devices, thisDevice, renamedTitles, phoneCloud, paired, web, nativeSessions])
+  }, [sessions, archived, chats, mode, devices, thisDevice, renamedTitles, everywhere, ownMachine, paired, web, nativeSessions])
   // Built once per projects change, not per row per beat: the grouping used
   // to scan every project's folders for every chat, which is chats x projects
   // x folders on every beat.
@@ -489,10 +498,14 @@ export default function Sidebar({
   )
   const orderedProjects = useMemo(() => {
     const ordered = orderProjects(projects, listRows, projectPreferences)
-    if (!phoneCloud) return ordered
-    const rank = new Map(phoneMachines.map((machine, i) => [machine.id, i]))
-    return ordered.sort((a, b) => rank.get(a.projectMachine) - rank.get(b.projectMachine))
-  }, [projects, listRows, projectPreferences, phoneCloud, phoneMachines])
+    // This computer comes first. A browser's own takes its place among the rest,
+    // so looking at another one does not rearrange the list.
+    const names = [...otherMachines, ...(web && ownMachine ? [{ id: null, name: deviceName(devices, ownMachine) }] : [])]
+      .sort((a, b) => a.name.localeCompare(b.name))
+    const rank = new Map(names.map((machine, i) => [machine.id, i]))
+    const at = (project) => rank.get(project.projectMachine ?? null) ?? -1
+    return ordered.sort((a, b) => at(a) - at(b))
+  }, [projects, listRows, projectPreferences, otherMachines, web, ownMachine, devices])
   const searching = Boolean(query.trim() || projectFilter)
   const filtered = useMemo(() => {
     const everywhere = filterProjectRows(orderedProjects, rows, query, projectFilter)
@@ -599,7 +612,9 @@ export default function Sidebar({
     return [row, ...(teams.get(row.id) ?? []).flatMap((kid) => teamOf(kid, seen))]
   }
   // The names two or more projects share, so each head can say which folder it is.
-  const sharedNames = useMemo(() => duplicatedNames(projects), [projects])
+  // Two computers may each have one: their headings tell those apart.
+  const sharedNames = useMemo(() => new Map([...new Set((projects ?? []).map((project) => project.projectMachine))]
+    .map((machine) => [machine, duplicatedNames(projects.filter((project) => project.projectMachine === machine))])), [projects])
 
   // Which project groups hold an unread chat: one pass over the rows, where a
   // count per group re-walked every group.
@@ -664,7 +679,7 @@ export default function Sidebar({
       { divider: true },
       // The file manager is the desktop app's: the phone and the web console
       // have no folder of this computer's to show.
-      ...(hasTauri && !isMobile && !web && !folderIsGone
+      ...(hasTauri && !isMobile && !web && !folderIsGone && !project.projectMachine
         ? [{ label: 'Open folder', icon: <FolderOpen size={14} />, onSelect: () => revealFolder(folder) }]
         : []),
       ...(folder
@@ -787,20 +802,21 @@ export default function Sidebar({
   // A project is folded only when the person folded it and no search is
   // showing something inside it.
   const folded = (id) => !!collapsed[id] && !openedBySearch.has(id)
+  const machineFolded = (machine) => !!collapsedMachines[machine ?? HERE] && !searching
   const appFolded = (app) => !!collapsedApps[app] && !searching
 
   // The projects the daemon no longer lists are forgotten, so their ids cannot
   // fold a different project that takes the same id later.
   useEffect(() => {
-    // On the phone a missing catalog can mean an unavailable machine, not a deletion.
-    if (phoneCloud) return
+    // Another computer's projects can be missing because it is away, not gone.
+    if (signedIn(cloud)) return
     setCollapsed((current) => {
       const kept = pruneCollapsedProjects(current, projects, projectsAnswered)
       if (kept === current) return current
       storeCollapsed(kept)
       return kept
     })
-  }, [projects, projectsAnswered, phoneCloud])
+  }, [projects, projectsAnswered, cloud])
 
   // The keyboard's walk through the list goes in the order it reads: pins,
   // each open project's chats, and the flat Chats list. A folded project's
@@ -822,8 +838,9 @@ export default function Sidebar({
   const appPlans = new Map(grouped.apps.map(({ app, items }) => [app, planFor(appGroup(app), appGroup(app), items, CHATS_PAGE)]))
   const lists = new Map([[PINNED, { shown: pinned }]])
   if (chatsExpanded) lists.set('flat', flatPlan)
+  const machineHeads = machineGroups(grouped.projects)
   for (const { project } of grouped.projects) {
-    if (!folded(project.id)) lists.set(projectGroup(project.id), projectPlans.get(project.id))
+    if (!folded(project.id) && !(machineHeads && machineFolded(project.projectMachine))) lists.set(projectGroup(project.id), projectPlans.get(project.id))
   }
   for (const { app } of grouped.apps) if (!appFolded(app)) lists.set(appGroup(app), appPlans.get(app))
   const groupsByChat = new Map()
@@ -1143,7 +1160,10 @@ export default function Sidebar({
     if (unpin) {
       if (byApp) {
         if (appFolded(row.harness)) foldApps({ ...collapsedApps, [row.harness]: false })
-      } else if (project && folded(project.id)) toggleProject(project.id)
+      } else if (project) {
+        if (folded(project.id)) toggleProject(project.id)
+        foldMachine(project.projectMachine, false)
+      }
       else if (!project && !chatsExpanded) setChatsFolded(false)
     }
     setCopyNote(unpin ? 'Chat unpinned.' : 'Chat pinned.')
@@ -1241,8 +1261,8 @@ export default function Sidebar({
   // dragged moves there, asked first, when it runs on the machine whose
   // projects are listed here and it is not already there.
   const canDropIntoProject = (e, project) => !paired && !phoneCloud && projectsAnswered && (!project || !folderless(project)) &&
-    acceptsChatDrop(e.dataTransfer?.types) && draggedRow &&
-    dropMoves(projects, draggedRow, project, web && draggedRow.executor === machineId ? 'here' : move.accessOf(draggedRow))
+    acceptsChatDrop(e.dataTransfer?.types) && draggedRow && !project?.projectMachine &&
+    dropMoves(localProjects, draggedRow, project, web && draggedRow.executor === machineId ? 'here' : move.accessOf(draggedRow))
   const dropTarget = (project, key) => ({
     onDragOver: (e) => {
       if (!canDropIntoProject(e, project)) {
@@ -1272,7 +1292,8 @@ export default function Sidebar({
       const head = e.currentTarget.firstElementChild.getBoundingClientRect()
       return e.clientY < head.top + head.height / 2 ? 'before' : 'after'
     }
-    const accepts = (e, side) => !searching && projectDrag && e.dataTransfer?.types.includes(PROJECT_DRAG_TYPE) &&
+    const machineOf = (at) => orderedProjects.find((project) => project.id === at)?.projectMachine
+    const accepts = (e, side) => !searching && projectDrag && e.dataTransfer?.types.includes(PROJECT_DRAG_TYPE) && machineOf(projectDrag.id) === machineOf(id) &&
       placeProject(orderedProjects, projectDrag.id, id, side, projectPreferences) !== projectPreferences
     return {
       onDragOver: (e) => {
@@ -1398,7 +1419,7 @@ export default function Sidebar({
         && newTitleRow(titling?.has(row.id), () => regenerateTitle(row.id).catch((err) => setCopyNote(errorCopy(err))))),
       // Only once the projects list has answered: before that the picker could
       // only say "No project", and a move would be a guess.
-      move: (phoneCloud ? catalogById.get(row.executor)?.projects : projectsAnswered) && !paired && !row.native && {
+      move: (row.projectMachine ? catalogById.get(row.executor)?.projects : projectsAnswered) && !paired && !row.native && {
         onSelect: () => {
           move.prepare(row)
           setMoving({ row, at })
@@ -1412,6 +1433,227 @@ export default function Sidebar({
       archive: !paired && { onSelect: () => archive(row.id) },
       delete: !paired && !row.native && { onSelect: () => deletion.ask(row) },
     }))
+  }
+
+  // One project: its head, and its chats under it.
+  const projectSection = ({ project, items }) => {
+    const isCollapsed = folded(project.id)
+    const plan = projectPlans.get(project.id)
+    const pinnedCount = pinnedIn.get(project.id) ?? 0
+    // One reader of a project's name: projects.js owns the rule (and
+    // answers "project" for a project whose folders are gone, where the
+    // inline split this replaced would have thrown). A head whose name another
+    // head also carries says which folder it is: two folders that end in the same
+    // basename were otherwise identical rows, Remove and New chat included.
+    const name = projectName(project)
+    // A project whose folder is gone is not a live project called "project": its
+    // chats have already fallen to the flat list, and there is nothing on disk to
+    // point at, so the head says what it is.
+    const folderIsGone = folderless(project)
+    const shownName = folderIsGone ? 'A project with no folder' : name
+    const duplicated = sharedNames.get(project.projectMachine)?.has(name)
+    const nameSuffix = duplicated ? project.folders?.[0] : null
+    const isArmed = !paired && rowIsArmed(armed, project.id)
+    const isPinned = projectPreferences.pins.includes(project.id)
+    const canDragProject = !phone && !isArmed && !searching && orderedProjects.some(other =>
+      other.id !== project.id && other.projectMachine === project.projectMachine && projectPreferences.pins.includes(other.id) === isPinned)
+    // What a folded head says of the chats it hides, workers included, or
+    // null: their number and the most pressing state among them, so the
+    // fold never hides a failure or a chat that waits.
+    const chatCount = pinnedCount + items.reduce((n, row) => n + 1 + teamSize(row), 0)
+    const held = projectLine({
+      chats: chatCount,
+      waiting: waitingIn.get(project.id) ?? 0,
+      ...heldStates(items.flatMap(withTeam)),
+    }, { collapsed: isCollapsed })
+    const heldWords = held?.map((part) => part.text).join(', ')
+    const heldMark = !isCollapsed ? null
+      : held?.find((part) => part.kind !== 'chats')?.kind ?? (unreadIn.has(project.id) ? 'unread' : null)
+    return (
+      <section
+        key={project.id}
+        data-project-id={project.id}
+        data-project-machine={project.projectMachine}
+        data-menu-open={menu?.projectId === project.id ? 'true' : undefined}
+        data-insertion={projectDrag?.target === project.id ? projectDrag.side : undefined}
+        data-project-dragging={projectDrag?.id === project.id ? 'true' : undefined}
+        className={`project${isArmed ? ' armed' : ''}${dropOn === project.id ? ' mv-drop' : ''}`}
+        {...projectPlacementTarget(project.id)}
+        // Focus or a click leaving the row is a decision to keep it:
+        // the armed state never survives a look away.
+        onBlur={(e) => {
+          if (isArmed && !e.currentTarget.contains(e.relatedTarget)) {
+            setArmed(clearRow())
+          }
+        }}
+      >
+        <button
+          className="project-head"
+          {...dropTarget(project, project.id)}
+          draggable={canDragProject}
+          title={[heldWords, canDragProject && 'Drag to reorder projects'].filter(Boolean).join('. ') || undefined}
+          onDragStart={(e) => {
+            if (!canDragProject) { e.preventDefault(); return }
+            e.dataTransfer.setData(PROJECT_DRAG_TYPE, project.id)
+            e.dataTransfer.effectAllowed = 'move'
+            setMenu(null)
+            setProjectDrag({ id: project.id })
+          }}
+          onDragEnd={() => setProjectDrag(null)}
+          // Something inside is unread: the mark is the quiet step, and it
+          // never carries a count of its own. The line beside the name is
+          // the head's own sentence about what the project holds, below.
+          data-unread={unreadIn.has(project.id) ? 'true' : undefined}
+          onClick={() => toggleProject(project.id)}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            setMenu({ x: e.clientX, y: e.clientY, projectId: project.id, items: projectMenuItems(project, shownName, folderIsGone) })
+          }}
+          aria-expanded={!isCollapsed}
+        >
+          <span className={`project-caret${isCollapsed ? ' closed' : ''}`}>
+            <CaretDown size={14} />
+          </span>
+          {isPinned && <PushPin size={14} className="sb-project-pin" aria-label="Pinned project" />}
+          <span className="project-name pv">{shownName}</span>
+          {nameSuffix && (
+            <span className="project-count-part project-folder pv" title={nameSuffix}>
+              {nameSuffix}
+            </span>
+          )}
+          {isCollapsed && <StatusMark mark={heldMark} />}
+          {held && (
+            <span className="project-count" aria-hidden="true">{chatCount > 0 ? chatCount : null}</span>
+          )}
+          {held && <span className="attention-a11y">{heldWords}</span>}
+        </button>
+        {isArmed ? (
+          <>
+            {/* The trash is replaced in place by the word that acts, so
+                a second press is a press on the same spot and cannot
+                land on the `+` two pixels away. It is always visible
+                while armed (a hover-only confirm is easy to miss) and
+                Escape keeps. The line under it says what the press
+                does; one fragment holds the pair, because a ternary
+                branch is one expression. */}
+            <button
+              type="button"
+              className="sb-unregister"
+              autoFocus
+              title="Remove this project from the list. Its chats move to Chats; the folder on disk is not touched."
+              aria-label={`Remove ${shownName}`}
+              aria-describedby="sb-unregister-note"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setArmed(clearRow())
+                }
+              }}
+              onClick={async () => {
+                setArmed(clearRow())
+                try {
+                  await removeProject(project.remoteProjectId ?? project.id, project.projectMachine ?? null)
+                } catch (err) { setCopyNote(errorCopy(err)) }
+              }}
+            >
+              Remove
+            </button>
+            <p className="sb-unregister-note" id="sb-unregister-note">
+              Its chats move to Chats. The folder on disk is not touched.
+            </p>
+          </>
+        ) : (
+          <>
+            {/* Match keyboard order to the visible actions: menu,
+                then the new-chat shortcut at the far right. */}
+            <button
+              type="button"
+              className="sb-project-more"
+              title="Project actions"
+              aria-label={`Actions for project ${shownName}`}
+              aria-haspopup="menu"
+              aria-expanded={menu?.projectId === project.id}
+              onClick={e => {
+                setMenu({ anchor: e.currentTarget, projectId: project.id, items: projectMenuItems(project, shownName, folderIsGone) })
+              }}
+            >
+              <DotsThree size={20} weight="bold" />
+            </button>
+            <button
+              type="button"
+              className="sb-project-new"
+              title={`New chat in ${shownName}`}
+              aria-label={`New chat in ${shownName}`}
+              onClick={() => newChatInProject(project)}
+            >
+              <Plus size={20} weight="bold" />
+            </button>
+          </>
+        )}
+        <MotionFold open={!isCollapsed}>{!isCollapsed && (
+          <div className="project-chat-list" data-project-reveal={!searching && revealedProject === project.id ? '' : undefined}>
+            {items.length === 0 && (
+              canShowChatSkeleton && !folderIsGone && !query.trim() && !pinnedCount ? (
+                <SidebarSkeleton area="chats" nested>Loading your chats...</SidebarSkeleton>
+              ) : (
+                <p className="sb-empty sb-project-empty">
+                  {folderIsGone
+                    ? (paired ? "This project's folder is gone." : "This project's folder is gone. Remove the project to clear it.")
+                    : query.trim()
+                      ? 'No chats match this search.'
+                      : relocatedChatsLine(pinnedCount)
+                        ?? (sessionsAnswered ? 'No chats yet' : chatLoadText)}
+                </p>
+              )
+            )}
+            {plan.shown.map((row) => chatRow(row, projectGroup(project.id)))}
+            {plan.next > 0 && moreLine(project.id, plan)}
+          </div>
+        )}</MotionFold>
+      </section>
+    )
+  }
+
+  // The heading over one computer's projects, for an account with several.
+  const machineName = (machine) => machine ? catalogById.get(machine)?.name || 'Computer'
+    : web ? deviceName(devices, ownMachine) : 'This computer'
+  const machineMenuItems = (machine) => {
+    const at = machine ?? (web ? ownMachine : null)
+    const away = machine ? !catalogById.get(machine)?.online : false
+    return [
+      { label: 'New chat', icon: <Plus size={14} />, disabled: away, onSelect: () => onNewChatOn(at) },
+      { label: 'Add a project', icon: <FolderPlus size={14} />, disabled: away, onSelect: () => onNewChatOn(at, { addProject: true }) },
+      ...((machine ?? ownMachine) && onOpenMachine ? [{ divider: true }, { label: 'Open machine', icon: <Desktop size={14} />, onSelect: () => onOpenMachine(machine ?? ownMachine) }] : []),
+    ]
+  }
+  const machineHead = (machine, groups, isFolded) => {
+    const name = machineName(machine)
+    const note = machine ? machineNote(catalogById.get(machine), connection.state === 'connected') : null
+    const held = groups.flatMap(({ items }) => items.flatMap(withTeam))
+    const heldLine = projectLine({ chats: held.length, waiting: held.filter(isAttentionRow).length, ...heldStates(held) }, { collapsed: isFolded })
+    const heldWords = heldLine?.map((part) => part.text).join(', ')
+    const menuOpen = menu?.machineHead === (machine ?? HERE)
+    const open = (at) => setMenu({ ...at, machineHead: machine ?? HERE, label: name, items: machineMenuItems(machine) })
+    return (
+      <div className="sb-machine" data-project-machine={machine ?? HERE} data-menu-open={menuOpen ? 'true' : undefined}>
+        <button type="button" className="sb-machine-head" aria-expanded={!isFolded} title={heldWords || undefined}
+          onClick={() => foldMachine(machine, !isFolded)}
+          onContextMenu={(e) => { e.preventDefault(); if (onNewChatOn) open({ x: e.clientX, y: e.clientY }) }}>
+          <span className={`sb-machine-name${machine || web ? ' pv' : ''}`}>{name}</span>
+          {note && <span className="sb-machine-note">{note}</span>}
+          <span className={`project-caret${isFolded ? ' closed' : ''}`}><CaretDown size={12} /></span>
+          {isFolded && <StatusMark mark={heldLine?.find((part) => part.kind !== 'chats')?.kind ?? (listHasUnread(held, unread) ? 'unread' : null)} />}
+          {heldLine && <span className="project-count" aria-hidden="true">{held.length}</span>}
+          {heldLine && <span className="attention-a11y">{heldWords}</span>}
+        </button>
+        {onNewChatOn && <>
+          <button type="button" className="sb-project-more" title="Machine actions" aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={menuOpen}
+            onClick={(e) => open({ anchor: e.currentTarget })}><DotsThree size={20} weight="bold" /></button>
+          <button type="button" className="sb-project-new" title={`New chat on ${name}`} aria-label={`New chat on ${name}`} disabled={note === 'Offline'}
+            onClick={() => onNewChatOn(machine ?? (web ? ownMachine : null))}><Plus size={20} weight="bold" /></button>
+        </>}
+      </div>
+    )
   }
 
   // The line under a list that has more to show. A page control, not a chat
@@ -1494,7 +1736,7 @@ export default function Sidebar({
   }
   const rowTitle = (row, group) => {
     const here = !row.device || (web && row.executor === machineId)
-    const project = byApp || (group === PINNED && here) ? folders.get(projectWorkspace(row)) : null
+    const project = byApp || group === PINNED ? folders.get(projectWorkspace(row)) : null
     const place = here && row.workspace ? placeWords(placeOf(row.workspace)) : null
     return [row.title, project && `In ${projectName(project)}`, machineMark && row.device && `On ${row.device}`, place?.worktree && place.title, unsent.has(row.id) && markLabel('unsent')].filter(Boolean).join('\n')
   }
@@ -1551,6 +1793,9 @@ export default function Sidebar({
     </ComponentBoundary>
   )
 
+  // Under its computer's heading a chat does not name the computer again.
+  const namesMachine = (row, group) => machineMark && row.device &&
+    !(machineHeads && group !== PINNED && folders.has(projectWorkspace(row)))
   const renderChatItem = (row, workerCount, open, group) => (
     <div
       key={row.id}
@@ -1650,13 +1895,13 @@ export default function Sidebar({
               </span>
             )}
           </div>
-          {phone && mode === 'cloud' && ((machineMark && row.device) || (byApp && homeName(row))) && (
-            <span className="chat-device pv">{[byApp && homeName(row), machineMark && row.device].filter(Boolean).join(' · ')}</span>
+          {phone && mode === 'cloud' && (namesMachine(row, group) || (byApp && homeName(row))) && (
+            <span className="chat-device pv">{[byApp && homeName(row), namesMachine(row, group) && row.device].filter(Boolean).join(' · ')}</span>
           )}
         </div>
         {/* The title has the row. Its computer is two letters after it, and its
             name is in the row's tooltip. */}
-        {!phone && machineMark && row.device && (
+        {!phone && namesMachine(row, group) && (
           <span className="chat-machine pv" role="img" aria-label={`On ${row.device}`}>{machineMark.get(row.executor)}</span>
         )}
         <StatusMark mark={chatMark(workerCount > 0 ? teamOf(row) : [row], unread.has(row.id), unsent.has(row.id))} />
@@ -1972,193 +2217,20 @@ export default function Sidebar({
           </div>
         )}
         {!byApp && phoneProjectNotice && <p className="sb-empty" role="status">{phoneProjectNotice}</p>}
-        {!byApp && catalogNotices.map(notice => <p key={notice.id} className="sb-empty" role="status">{notice.text}</p>)}
-        {!byApp && !phoneProjectNotice && catalogNotices.length === 0 && grouped.projects.length === 0 && !searching && !filtering && (
+        {!byApp && !phoneProjectNotice && grouped.projects.length === 0 && !searching && !filtering && (
           web && !projectsAnswered ? (
             <SidebarSkeleton area="projects">Loading your projects...</SidebarSkeleton>
           ) : <p className="sb-empty">{projectsAnswered ? 'No projects yet.' : 'Loading your projects…'}</p>
         )}
-        {grouped.projects.map(({ project, items }, index) => {
-          const isCollapsed = folded(project.id)
-          const plan = projectPlans.get(project.id)
-          const pinnedCount = pinnedIn.get(project.id) ?? 0
-          // One reader of a project's name: projects.js owns the rule (and
-          // answers "project" for a project whose folders are gone, where the
-          // inline split this replaced would have thrown). A head whose name another
-          // head also carries says which folder it is: two folders that end in the same
-          // basename were otherwise identical rows, Remove and New chat included.
-          const name = projectName(project)
-          // A project whose folder is gone is not a live project called "project": its
-          // chats have already fallen to the flat list, and there is nothing on disk to
-          // point at, so the head says what it is.
-          const folderIsGone = folderless(project)
-          const shownName = folderIsGone ? 'A project with no folder' : name
-          const startsMachine = project.projectMachine && grouped.projects[index - 1]?.project.projectMachine !== project.projectMachine
-          const duplicated = sharedNames.has(name)
-          const nameSuffix = duplicated ? project.folders?.[0] : null
-          const isArmed = !paired && rowIsArmed(armed, project.id)
-          const isPinned = projectPreferences.pins.includes(project.id)
-          const canDragProject = !phone && !isArmed && !searching && orderedProjects.some(other =>
-            other.id !== project.id && projectPreferences.pins.includes(other.id) === isPinned)
-          // What a folded head says of the chats it hides, workers included, or
-          // null: their number and the most pressing state among them, so the
-          // fold never hides a failure or a chat that waits.
-          const chatCount = pinnedCount + items.reduce((n, row) => n + 1 + teamSize(row), 0)
-          const held = projectLine({
-            chats: chatCount,
-            waiting: waitingIn.get(project.id) ?? 0,
-            ...heldStates(items.flatMap(withTeam)),
-          }, { collapsed: isCollapsed })
-          const heldWords = held?.map((part) => part.text).join(', ')
-          const heldMark = !isCollapsed ? null
-            : held?.find((part) => part.kind !== 'chats')?.kind ?? (unreadIn.has(project.id) ? 'unread' : null)
+        {machineHeads ? machineHeads.map(({ machine, items }) => {
+          const isFolded = machineFolded(machine)
           return (
-            <Fragment key={project.id}>
-            {startsMachine && <p className="sb-empty pv">Projects on {catalogById.get(project.projectMachine)?.name || 'computer'}</p>}
-            <section
-              data-project-id={project.id}
-              data-project-machine={project.projectMachine}
-              data-menu-open={menu?.projectId === project.id ? 'true' : undefined}
-              data-insertion={projectDrag?.target === project.id ? projectDrag.side : undefined}
-              data-project-dragging={projectDrag?.id === project.id ? 'true' : undefined}
-              className={`project${isArmed ? ' armed' : ''}${dropOn === project.id ? ' mv-drop' : ''}`}
-              {...projectPlacementTarget(project.id)}
-              // Focus or a click leaving the row is a decision to keep it:
-              // the armed state never survives a look away.
-              onBlur={(e) => {
-                if (isArmed && !e.currentTarget.contains(e.relatedTarget)) {
-                  setArmed(clearRow())
-                }
-              }}
-            >
-              <button
-                className="project-head"
-                {...dropTarget(project, project.id)}
-                draggable={canDragProject}
-                title={[heldWords, canDragProject && 'Drag to reorder projects'].filter(Boolean).join('. ') || undefined}
-                onDragStart={(e) => {
-                  if (!canDragProject) { e.preventDefault(); return }
-                  e.dataTransfer.setData(PROJECT_DRAG_TYPE, project.id)
-                  e.dataTransfer.effectAllowed = 'move'
-                  setMenu(null)
-                  setProjectDrag({ id: project.id })
-                }}
-                onDragEnd={() => setProjectDrag(null)}
-                // Something inside is unread: the mark is the quiet step, and it
-                // never carries a count of its own. The line beside the name is
-                // the head's own sentence about what the project holds, below.
-                data-unread={unreadIn.has(project.id) ? 'true' : undefined}
-                onClick={() => toggleProject(project.id)}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  setMenu({ x: e.clientX, y: e.clientY, projectId: project.id, items: projectMenuItems(project, shownName, folderIsGone) })
-                }}
-                aria-expanded={!isCollapsed}
-              >
-                <span className={`project-caret${isCollapsed ? ' closed' : ''}`}>
-                  <CaretDown size={14} />
-                </span>
-                {isPinned && <PushPin size={14} className="sb-project-pin" aria-label="Pinned project" />}
-                <span className="project-name pv">{shownName}</span>
-                {nameSuffix && (
-                  <span className="project-count-part project-folder pv" title={nameSuffix}>
-                    {nameSuffix}
-                  </span>
-                )}
-                {isCollapsed && <StatusMark mark={heldMark} />}
-                {held && (
-                  <span className="project-count" aria-hidden="true">{chatCount > 0 ? chatCount : null}</span>
-                )}
-                {held && <span className="attention-a11y">{heldWords}</span>}
-              </button>
-              {isArmed ? (
-                <>
-                  {/* The trash is replaced in place by the word that acts, so
-                      a second press is a press on the same spot and cannot
-                      land on the `+` two pixels away. It is always visible
-                      while armed (a hover-only confirm is easy to miss) and
-                      Escape keeps. The line under it says what the press
-                      does; one fragment holds the pair, because a ternary
-                      branch is one expression. */}
-                  <button
-                    type="button"
-                    className="sb-unregister"
-                    autoFocus
-                    title="Remove this project from the list. Its chats move to Chats; the folder on disk is not touched."
-                    aria-label={`Remove ${shownName}`}
-                    aria-describedby="sb-unregister-note"
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        e.preventDefault()
-                        setArmed(clearRow())
-                      }
-                    }}
-                    onClick={async () => {
-                      setArmed(clearRow())
-                      try {
-                        await removeProject(project.remoteProjectId ?? project.id, project.projectMachine ?? null)
-                        if (phoneCloud) setPhoneProjectRev((n) => n + 1)
-                      } catch (err) { setCopyNote(errorCopy(err)) }
-                    }}
-                  >
-                    Remove
-                  </button>
-                  <p className="sb-unregister-note" id="sb-unregister-note">
-                    Its chats move to Chats. The folder on disk is not touched.
-                  </p>
-                </>
-              ) : (
-                <>
-                  {/* Match keyboard order to the visible actions: menu,
-                      then the new-chat shortcut at the far right. */}
-                  <button
-                    type="button"
-                    className="sb-project-more"
-                    title="Project actions"
-                    aria-label={`Actions for project ${shownName}`}
-                    aria-haspopup="menu"
-                    aria-expanded={menu?.projectId === project.id}
-                    onClick={e => {
-                      setMenu({ anchor: e.currentTarget, projectId: project.id, items: projectMenuItems(project, shownName, folderIsGone) })
-                    }}
-                  >
-                    <DotsThree size={20} weight="bold" />
-                  </button>
-                  <button
-                    type="button"
-                    className="sb-project-new"
-                    title={`New chat in ${shownName}`}
-                    aria-label={`New chat in ${shownName}`}
-                    onClick={() => newChatInProject(project)}
-                  >
-                    <Plus size={20} weight="bold" />
-                  </button>
-                </>
-              )}
-              <MotionFold open={!isCollapsed}>{!isCollapsed && (
-                <div className="project-chat-list" data-project-reveal={!searching && revealedProject === project.id ? '' : undefined}>
-                  {items.length === 0 && (
-                    canShowChatSkeleton && !folderIsGone && !query.trim() && !pinnedCount ? (
-                      <SidebarSkeleton area="chats" nested>Loading your chats...</SidebarSkeleton>
-                    ) : (
-                      <p className="sb-empty sb-project-empty">
-                        {folderIsGone
-                          ? (paired ? "This project's folder is gone." : "This project's folder is gone. Remove the project to clear it.")
-                          : query.trim()
-                            ? 'No chats match this search.'
-                            : relocatedChatsLine(pinnedCount)
-                              ?? (sessionsAnswered ? 'No chats yet' : chatLoadText)}
-                      </p>
-                    )
-                  )}
-                  {plan.shown.map((row) => chatRow(row, projectGroup(project.id)))}
-                  {plan.next > 0 && moreLine(project.id, plan)}
-                </div>
-              )}</MotionFold>
-            </section>
+            <Fragment key={machine ?? HERE}>
+              {machineHead(machine, items, isFolded)}
+              <MotionFold open={!isFolded}>{!isFolded && items.map(projectSection)}</MotionFold>
             </Fragment>
           )
-        })}
+        }) : grouped.projects.map(projectSection)}
 
         {grouped.apps.map(({ app, name, items }) => {
           const isFolded = appFolded(app)

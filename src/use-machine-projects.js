@@ -1,12 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createMachineProjects } from './machine-projects.js'
 
-// Each authenticated machine owns its catalog. Poll independently so a
-// slow peer cannot stall the others or take its chat rows off the phone.
-export function usePhoneProjects({ api, machines, accountId, enabled, refreshKey = 0 }) {
+const kept = createMachineProjects(() => globalThis.localStorage)
+
+/** A project was added to or removed from another computer: read its list again. */
+export const machineProjectsChanged = kept.changed
+
+/**
+ * Each computer of the account with the projects it holds. Each is asked on
+ * its own, so a slow one cannot stall the others. Until one answers, `projects`
+ * is what it answered last (`remember`), so a list that was on screen before is
+ * on screen at once.
+ *
+ * `accountId` is null while there is no account to ask for, and `signedOut`
+ * says that is because it was left: what was kept goes with it.
+ */
+export function useMachineProjects({ api, machines, accountId, enabled, signedOut = false, remember = false }) {
   const scope = useMemo(() => ({ api, accountId }), [api, accountId])
   const [snapshot, setSnapshot] = useState(null)
   const watchers = useRef(new Map())
   const refreshers = useRef(new Map())
+  const known = useMemo(() => (remember && accountId ? kept.read(accountId) : {}), [remember, accountId])
+  const present = useRef([])
+  present.current = machines.map((machine) => machine.id)
+
+  useEffect(() => { if (signedOut) kept.forget() }, [signedOut])
 
   useEffect(() => {
     const running = watchers.current
@@ -18,10 +36,7 @@ export function usePhoneProjects({ api, machines, accountId, enabled, refreshKey
     }
   }, [scope])
 
-  useEffect(() => {
-    if (!refreshKey) return
-    for (const refresh of refreshers.current.values()) refresh()
-  }, [refreshKey])
+  useEffect(() => kept.onChanged((id) => refreshers.current.get(id)?.()), [])
 
   useEffect(() => {
     const online = new Set(enabled && accountId ? machines.filter(machine => machine.online).map(machine => machine.id) : [])
@@ -44,23 +59,20 @@ export function usePhoneProjects({ api, machines, accountId, enabled, refreshKey
         let projects
         try {
           const rows = await peer.projects({ signal })
-          projects = rows.map(row => ({
-            ...row,
-            id: JSON.stringify([id, row.id]),
-            remoteProjectId: row.id,
-            projectMachine: id,
-          }))
+          projects = Array.isArray(rows) ? rows : []
         } catch {
-          // Keep this machine's last good catalog, but retry sooner.
+          // Keep this computer's last good list, but ask again sooner.
         }
         if (signal.aborted) return
+        if (projects && remember) kept.write(accountId, id, projects, present.current)
         setSnapshot(previous => {
           if (signal.aborted) return previous
           const catalogs = new Map(previous?.scope === scope ? previous.catalogs : [])
           catalogs.set(id, { projects: projects ?? catalogs.get(id)?.projects, failed: !projects })
           return { scope, catalogs }
         })
-        timer = setTimeout(read, projects ? 10000 : 2500)
+        // Forty computers are not asked four times a second.
+        timer = setTimeout(read, projects ? Math.max(10_000, running.size * 1500) : 2500)
       }
       triggers.set(id, () => {
         clearTimeout(timer)
@@ -72,10 +84,13 @@ export function usePhoneProjects({ api, machines, accountId, enabled, refreshKey
       })
       void read()
     }
-  }, [scope, api, accountId, enabled, machines])
+  }, [scope, api, accountId, enabled, machines, remember])
 
   return useMemo(() => {
     const catalogs = snapshot?.scope === scope ? snapshot.catalogs : null
-    return machines.map(machine => ({ ...machine, ...catalogs?.get(machine.id) }))
-  }, [scope, snapshot, machines])
+    return machines.map(machine => {
+      const catalog = catalogs?.get(machine.id)
+      return { ...machine, ...catalog, projects: catalog?.projects ?? known[machine.id] }
+    })
+  }, [scope, snapshot, machines, known])
 }

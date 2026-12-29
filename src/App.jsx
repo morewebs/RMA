@@ -1295,8 +1295,13 @@ function Shell() {
   }
   useEffect(() => onAppRequest((kind, payload) => appRequestRef.current?.(kind, payload)), [])
 
+  const openMachine = (id) => {
+    setOpenDevice({ id, nonce: Date.now() })
+    goView('machines')
+  }
   // A new chat on a machine chosen in Machines: `null` is this computer.
-  const newChatOn = (id) => {
+  const newChatOn = (id, { addProject = false } = {}) => {
+    if (addProject) setAddProjectOpen({ target: id })
     if (isMobile) chooseMobileMachine(id)
     else if (id) keepMode('cloud')
     setPresetProject(null)
@@ -1918,6 +1923,8 @@ function Shell() {
       canSplitChat={canSplitChat}
       onAddProject={addProject}
       onNewChatIn={newChatIn}
+      onNewChatOn={newChatOn}
+      onOpenMachine={openMachine}
       onReveal={() => setSidebarOpen(true)}
       searchMode={sidebarSearchMode}
       tools={sidebarTools}
@@ -1963,10 +1970,7 @@ function Shell() {
       includeChats
       cloudChatsOnly={isMobile}
       stopsEverywhere={isMobile}
-      onOpenMachine={(id) => {
-        setOpenDevice({ id, nonce: Date.now() })
-        goView('machines')
-      }}
+      onOpenMachine={openMachine}
       destinations={[
         ...searchViewRows(
           STATIC_VIEWS,

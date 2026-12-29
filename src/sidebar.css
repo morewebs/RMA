@@ -454,6 +454,94 @@
   text-align: left;
 }
 
+/* The computer that holds the projects under it. It stands between the list's
+   own heading and a project's, and its actions show as a project's do. */
+.sb-machine {
+  position: relative;
+  --sb-project-height: 28px;
+}
+
+.motion-fold + .sb-machine {
+  margin-top: var(--space-2);
+}
+
+.sb-machine-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: var(--sb-project-height);
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--sb-row-radius);
+  background: transparent;
+  color: var(--text-2);
+  font: 500 var(--type-caption) var(--font-sans);
+  text-align: start;
+  cursor: pointer;
+}
+
+.sb-machine-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-machine-note {
+  flex: none;
+  color: var(--text-3);
+}
+
+.sb-machine-head > .project-caret {
+  width: 12px;
+  opacity: 0;
+}
+
+.sb-machine-head > .project-caret.closed,
+.sb-machine:is([data-menu-open='true'], :hover, :has(:focus-visible)) .project-caret {
+  opacity: 1;
+}
+
+.sb-machine-head > .sb-mark {
+  margin-inline-start: auto;
+}
+
+.sb-machine-head > .sb-mark:empty {
+  display: none;
+}
+
+.sb-machine-head > .sb-mark:not(:empty) + .project-count {
+  margin-inline-start: 0;
+}
+
+.sb-machine:is([data-menu-open='true'], :hover, :has(:focus-visible)) {
+  > .sb-machine-head {
+    padding-inline-end: calc(2 * var(--sb-action-size) + 10px);
+    color: var(--text-1);
+  }
+
+  > .sb-machine-head > :is(.project-count, .sb-mark) {
+    display: none;
+  }
+
+  > :is(.sb-project-new, .sb-project-more) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.sb-machine > .sb-project-new:disabled {
+  color: var(--text-4, var(--text-3));
+  cursor: default;
+}
+
+.sb-machine-head:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
 /* A project is a heading, so it has no fill in any state: its name and caret
    brighten under the pointer. */
 .project:is(
@@ -1940,6 +2028,15 @@ button.chat-more {
 
 .app-frame.is-mobile .sb-chats-toggle > .project-caret {
   width: 16px;
+}
+
+.app-frame.is-mobile .sb-machine {
+  --sb-project-height: 40px;
+}
+
+.app-frame.is-mobile .sb-machine-head {
+  padding-inline-start: 12px;
+  font-size: 14px;
 }
 
 .app-frame.is-mobile .project-head {

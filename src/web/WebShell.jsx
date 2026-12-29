@@ -645,6 +645,19 @@ function Shell({
     if (id) setMachineId(id)
     go('new')
   }
+  // The same from a computer's heading in the sidebar: the page stays on the
+  // computer it is looking at.
+  const newChatOnMachine = (id, { addProject = false } = {}) => {
+    setPresetProject(null)
+    setSetupSeed({ nonce: Date.now(), target: id, leafId: primaryLeafId })
+    if (addProject) setAddProjectOpen({ target: id })
+    if (!singlePane) focusPrimary()
+    go('new')
+  }
+  const openMachine = (id) => {
+    setOpenDevice({ id, nonce: Date.now() })
+    goView('machines')
+  }
   const chooseMachine = (id) => {
     if (!paired) { onWorkspaceChange(id); return }
     setPresetProject(null)
@@ -1343,6 +1356,8 @@ function Shell({
         canSplitChat={singlePane ? null : canSplitChat}
         onAddProject={paired ? null : addProject}
         onNewChatIn={openProject}
+        onNewChatOn={paired ? null : newChatOnMachine}
+        onOpenMachine={paired ? null : openMachine}
         onReveal={() => setSidebarOpen(true)}
         searchMode={sidebarSearchMode}
         tools={sidebarTools}
@@ -1585,12 +1600,7 @@ function Shell({
               stopsEverywhere
               onOpenProject={openProject}
               onOpenMachine={
-                paired
-                  ? null
-                  : (id) => {
-                      setOpenDevice({ id, nonce: Date.now() })
-                      goView('machines')
-                    }
+                paired ? null : openMachine
               }
               onRace={paired ? null : () => setRacing(true)}
               raceFree={freePanes(layout)}
