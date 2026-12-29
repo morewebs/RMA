@@ -39,6 +39,15 @@ export function useAppAccounts(apiFor, deviceId, appId, { signInRevision = 0, ke
   // Account pickers still wait for the fresh list before offering a choice.
   const shown = current?.accounts ? current : !current && keepListWhileRefreshing ? scoped : null
   const accounts = shown?.accounts ?? null
+  // Reads the list again behind the one on screen, for a failure that may mean
+  // an account was signed out meanwhile. Nothing goes back to loading, so what
+  // follows from the list only changes where the list did.
+  const recheck = () => apiFor(deviceId).appAccounts(appId).then((response) => {
+    if (!Array.isArray(response?.accounts)) return
+    setResult((previous) => (previous === current && previous?.accounts
+      ? { ...previous, accounts: response.accounts, actions: response.actions }
+      : previous))
+  }).catch(() => {})
   return {
     accounts: accounts ?? [],
     // An older machine names none, and only renames and disconnects.
@@ -46,6 +55,7 @@ export function useAppAccounts(apiFor, deviceId, appId, { signInRevision = 0, ke
     error: current?.error ?? null,
     loading: Boolean(appId && !current && !accounts),
     refresh: () => setRevision((previous) => previous + 1),
+    recheck,
   }
 }
 

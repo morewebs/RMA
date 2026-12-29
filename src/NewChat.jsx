@@ -107,7 +107,7 @@ import { consoleError, errorCopy } from './error-copy.js'
 import { mobileHomeState } from './mobile-home.js'
 import {
   BORROWED_MODELS, CHATGPT_PLAN, accountChoice, asksForAccountChoice, accountModels, accountScope, accountSupport, pickedAccountId,
-  rememberAppAccount, rememberedAppAccount, setupAccount, setupAccountFits, wantedAccount, wantedAccountWords,
+  rememberAppAccount, rememberedAppAccount, setupAccount, setupAccountFits, signedOutAccount, wantedAccount, wantedAccountWords,
 } from './app-accounts.js'
 import { hasTauri, isMobile } from './platform.js'
 import { useAppAccounts } from './use-app-accounts.js'
@@ -705,6 +705,9 @@ function NewChatPage({
         where: targetItem?.name ?? 'this computer',
       })
     : null
+  // Its sign-in ended, maybe while this screen was open.
+  const signedOut = providerAccounts ? signedOutAccount(wanted, { blocked: chosenAccount.blocked, accounts: accountState.accounts }) : null
+  const signedOutPlan = signedOut?.auth_kind === CHATGPT_PLAN
   const managedAccountId = providerAccounts ? chosenAccount.accountId : null
   const planSelected = Boolean(managedAccountId && chosenAccount.selected?.auth_kind === CHATGPT_PLAN)
   // The machine runs a plan chat with Codex's tools, unless using ChatGPT
@@ -893,7 +896,7 @@ function NewChatPage({
       }),
       {
         onList: (answer) => onModelList(answer.models, answer.borrowed),
-        onFail: () => {
+        onFail: (error) => {
           // An unreachable daemon or a failed probe must not read as "this
           // harness has no models": the slot stays empty and the line says
           // the list did not load yet.
@@ -909,7 +912,14 @@ function NewChatPage({
             setSource(waiting.source)
             return
           }
-          setCarryNote(MODELS_DID_NOT_LOAD)
+          const sayIt = () => { if (!cancelled) setCarryNote(MODELS_DID_NOT_LOAD) }
+          // Asking for the list can be what finds out that the account's
+          // sign-in ended. Then the account says so, and there is no list to
+          // wait for. It stays the wanted one, so nothing else takes its place.
+          if (managedAccountId && error?.status === 409) {
+            if (wanted.from === 'choice') setAccountSelection({ key: accountKey, id: managedAccountId })
+            accountState.recheck().then(sayIt)
+          } else sayIt()
         },
       },
     )
@@ -1473,6 +1483,8 @@ function NewChatPage({
   const sourceTrouble = sourceId
     ? sourceProblem({ app: currentHarness?.id, appName: harnessLabel(currentHarness), connection: chosenSource, sharing })
     : null
+  // No list is on its way for an account that is signed out.
+  const shownNote = (signedOut && carryNote === MODELS_DID_NOT_LOAD ? null : carryNote) ?? selectionNote
   const pickModel = ({ model: next, source: from }) => {
     chosenByHand()
     // A connected model runs on no account, so that is a choice too.
@@ -2379,6 +2391,11 @@ function NewChatPage({
           ? `${harnessLabel(currentHarness)} isn’t signed in on ${targetItem?.name ?? 'this computer'}. Send anyway if it uses its own key or a local model.`
           : `${harnessLabel(currentHarness)} isn’t signed in - it signs in through its own setup.`}
       </BoxNotice>
+      <BoxNotice open={Boolean(signedOut)} actions={(!signedOutPlan || planHere) && (
+        <button type="button" className="cv-notice-act" onClick={openAccounts}>Sign in again</button>
+      )}>
+        <span className="pv">{signedOut?.label}</span> is signed out{signedOutPlan ? ' of ChatGPT' : ''}.
+      </BoxNotice>
       <BoxNotice open={planSelected} kind="note" actions={<ChatGPTUsageLink className="cv-notice-act" />}>
         Using your ChatGPT plan. Chats stay on this computer.{planOnlyTalks ? ' Coding tools and plugins are off right now.' : ''}
       </BoxNotice>
@@ -2424,7 +2441,7 @@ function NewChatPage({
       )}>
         {sourceTrouble}
       </BoxNotice>
-      <BoxNotice open={Boolean(carryNote ?? selectionNote)} kind="note">{carryNote ?? selectionNote}</BoxNotice>
+      <BoxNotice open={Boolean(shownNote)} kind="note">{shownNote}</BoxNotice>
       <BoxNotice open={Boolean(goneNote)} kind="note">{goneNote}</BoxNotice>
       <BoxNotice open={Boolean(addProjectError)} kind="problem">{addProjectError}</BoxNotice>
       <ProblemNotice text={error ?? bound} />
@@ -2694,6 +2711,7 @@ function NewChatPage({
                     setPicker(null)
                     setAddingModels(true)
                   }}
+                  onSignIn={openAccounts}
                   onClose={closeModel}
                   place="above"
                   leaving={modelClosing}

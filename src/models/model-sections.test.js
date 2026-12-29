@@ -105,6 +105,22 @@ test('a source that stopped working is one disabled row with its reason', () => 
   assert.equal(pickedModel([row], row.id), null)
 })
 
+test('a signed-out ChatGPT is a row that signs in again, never a model', () => {
+  const plan = server({
+    id: 'gpt', name: 'ChatGPT', kind: 'chatgpt', last_check: { ok: false, failed_step: 'key' },
+    apps: { codex: { enabled: true, state: 'failed', reason: 'ChatGPT needs you to sign in again.' } },
+  })
+  const row = (over) => yours(sections({ app: 'codex', appName: 'Codex', connections: [plan], ...over }))[0]
+  const open = row({ canSignIn: true })
+  assert.equal(open.signIn, true)
+  assert.ok(!open.disabled)
+  assert.equal(open.detail, 'ChatGPT needs you to sign in again.')
+  assert.equal(pickedModel([open], open.id), null)
+  assert.equal(row().disabled, true, 'where nobody can sign in it only says why')
+  const away = { ...plan, last_check: { ok: false, failed_step: 'reach' } }
+  assert.equal(row({ canSignIn: true, connections: [away] }).disabled, true)
+})
+
 test('a source off for this App is not listed, unless this chat is on it', () => {
   const cases = [
     [server({ enabled: false }), 'My server is turned off.'],

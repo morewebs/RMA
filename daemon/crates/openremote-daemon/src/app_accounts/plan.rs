@@ -1,14 +1,17 @@
 use super::{AppAccountView, AppAccounts, account_id, create_private_dir, write_private};
 use crate::siwc::{self, Registration, Tokens};
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::future::Future;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const STORE_ERROR: &str = "Couldn't access this machine's ChatGPT plan credentials.";
 const RECONNECT: &str = "Reconnect the ChatGPT plan account to continue.";
+const RENEW_REFUSED_EVERY: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Default, serde::Deserialize, serde::Serialize)]
 pub(super) struct Profile {
@@ -247,10 +250,39 @@ impl AppAccounts {
     }
 
     pub(crate) async fn lease(&self, account: &str) -> Result<Option<PlanLease>, String> {
-        self.lease_with(account, |registration, tokens| async move {
+        self.lease_with(account, None, |registration, tokens| async move {
             siwc::refresh(&registration, &tokens).await
         })
         .await
+    }
+
+    /// A lease after ChatGPT refused `refused`, a token that had not ended.
+    /// Renewing it finds out whether the whole sign-in ended.
+    pub(crate) async fn lease_after_refusal(
+        &self,
+        account: &str,
+        refused: &openremote_core::EndpointSecret,
+    ) -> Result<Option<PlanLease>, String> {
+        let refused = refused.expose_secret();
+        self.lease_with(account, Some(refused), |registration, tokens| async move {
+            siwc::refresh(&registration, &tokens).await
+        })
+        .await
+    }
+
+    /// Whether a refused token may be renewed now. A console asks for a list
+    /// every few seconds until it has one, which must not renew each time.
+    pub(crate) fn may_renew_refused(&self, account: &str) -> bool {
+        static RENEWED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+        let mut renewed = RENEWED.lock().unwrap_or_else(PoisonError::into_inner);
+        if renewed
+            .get(account)
+            .is_some_and(|at| at.elapsed() < RENEW_REFUSED_EVERY)
+        {
+            return false;
+        }
+        renewed.insert(account.to_string(), Instant::now());
+        true
     }
 
     /// The access token for one request. The account's lock is taken only to
@@ -282,6 +314,7 @@ impl AppAccounts {
     async fn lease_with<F, Fut>(
         &self,
         account: &str,
+        refused: Option<&str>,
         refresh: F,
     ) -> Result<Option<PlanLease>, String>
     where
@@ -302,7 +335,10 @@ impl AppAccounts {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |age| age.as_secs());
-        if tokens.expires_at <= now + Duration::from_secs(180).as_secs() {
+        // Another caller may have replaced the refused token already.
+        if tokens.expires_at <= now + Duration::from_secs(180).as_secs()
+            || refused == Some(tokens.access_token.as_str())
+        {
             match refresh(registration.clone(), tokens.clone()).await {
                 Ok(tokens) if can_infer(&tokens) => {
                     profile.tokens = Some(tokens);
@@ -516,12 +552,12 @@ mod tests {
         };
         let (first, second) = tokio::join!(
             async {
-                let lease = store.lease_with(&id, refresh).await.unwrap().unwrap();
+                let lease = store.lease_with(&id, None, refresh).await.unwrap().unwrap();
                 assert_eq!(lease.token.expose_secret(), "new-bearer");
                 lease.generation
             },
             async {
-                let lease = other.lease_with(&id, refresh).await.unwrap().unwrap();
+                let lease = other.lease_with(&id, None, refresh).await.unwrap().unwrap();
                 assert_eq!(lease.token.expose_secret(), "new-bearer");
                 lease.generation
             }
@@ -531,13 +567,45 @@ mod tests {
         let (view, revoke) = other.disconnect_plan(&id, None).await.unwrap();
         assert_eq!(view.status, "disconnected");
         assert_eq!(revoke.unwrap().1, "fixture-refresh");
-        assert!(store.lease_with(&id, refresh).await.is_err());
+        assert!(store.lease_with(&id, None, refresh).await.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert!(
             store
                 .begin_sign_in(&id, &Uuid::new_v4().to_string())
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_token_is_renewed_once_and_a_refused_renewal_signs_the_account_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let id = store.create("Plan").unwrap().id;
+        let (_pending, epoch) = store.begin_plan(&id).unwrap();
+        store
+            .complete_plan(&id, epoch, registration(), tokens("refused", u64::MAX))
+            .await
+            .unwrap();
+        let calls = AtomicUsize::new(0);
+        let renew = |_: Registration, _: Tokens| async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(tokens("renewed", u64::MAX))
+        };
+        for _ in 0..2 {
+            let lease = store.lease_with(&id, Some("refused"), renew).await;
+            assert_eq!(lease.unwrap().unwrap().token.expose_secret(), "renewed");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let offline = |_: Registration, _: Tokens| async { Err(siwc::Error::Unavailable) };
+        let failed = store.lease_with(&id, Some("renewed"), offline).await;
+        assert!(failed.is_err());
+        assert_eq!(store.list().unwrap()[0].status, "ready");
+        let ended = |_: Registration, _: Tokens| async { Err(siwc::Error::SessionInvalid) };
+        let refused = store.lease_with(&id, Some("renewed"), ended).await;
+        assert!(refused.is_err());
+        assert_eq!(store.list().unwrap()[0].status, "disconnected");
+        assert!(store.may_renew_refused(&id));
+        assert!(!store.may_renew_refused(&id));
     }
 
     #[tokio::test]
