@@ -145,7 +145,7 @@ async fn a_chat_moves_with_its_project_and_goes_on_there() {
     let chat = call(&machine, "GET", &format!("/sessions/{new}"), None).await;
     assert_eq!(chat.body["status"], "stopped", "{}", chat.raw);
     let said = common::sse_collect(&machine, &events, 3).await;
-    assert!(common::dump(&said).contains("fix the tax"));
+    assert!(format!("{said:?}").contains("fix the tax"), "{said:?}");
     let sent = prompt(&machine, &new, "and now the rest").await;
     assert_eq!(sent.status, 200, "{}", sent.raw);
     until_status(&machine, &new, &["idle"]).await;
