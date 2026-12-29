@@ -59,7 +59,7 @@ ruzstd = { version = "0.8.1", default-features = false, features = ["std"] }
 # (sha512, or the older sha1 shasum), and npm version ranges
 sha2 = "0.10"
 sha1 = "0.10"
-base64 = "0.22"
+base64 = "0.23"
 # a release this machine moves to is signed with the updater's key
 minisign-verify = "0.3"
 ring = "0.17"
