@@ -38,9 +38,9 @@ test('the shell builds the seed with the same rule and hands it to New chat', ()
   assert.match(app, /import \{ canSeedChat, chatSetup \} from '\.\/chat-setup\.js'/)
   assert.match(app, /const newChatWithSetup = \(chatId\) => \{/)
   assert.match(app, /chatSetup\(record, \{\s*harnesses: \(caps\?\.harnesses \?\? \[\]\)\.filter\(pickable\),\s*projects: projects \?\? \[\],\s*thisDevice,?\s*\}\)/)
-  for (const shell of [app, read('web/WebShell.jsx')]) {
+  for (const [shell, seed] of [[app, /openSeed\(isMobile \? setup : \{ target: null, \.\.\.setup \}\)/], [read('web/WebShell.jsx'), /openSeed\(setup\)/]]) {
     assert.match(shell, /const known = machine \? lastCapabilities\(machine\) : capabilities/, "a chat's own machine says which Apps it has")
-    assert.match(shell, /if \(canSeedChat\(setup\) \|\| !caps\) openSeed\(isMobile \? setup : \{ target: null, \.\.\.setup \}\)/)
+    assert.match(shell, new RegExp(`if \\(canSeedChat\\(setup\\) \\|\\| !caps\\) ${seed.source}`))
     assert.match(shell, /else if \(setup\?\.workspace\) openSeed\(setup\)/, 'and its project takes the shortcut too')
   }
   assert.match(app, /setSetupSeed\(\{ nonce: Date\.now\(\), \.\.\.setup, leafId:/)
