@@ -425,8 +425,15 @@ async fn the_console_can_detect_reauthentication_while_already_online() {
     assert_eq!(cancelled.body["sign_in_pending"], false);
 
     // Declined in the browser, which is all the page can learn it from.
-    call(&daemon, "POST", "/cloud/signin", None).await;
-    let declined = call(&daemon, "GET", "/cloud/callback?error=access_denied", None).await;
+    let started = call(&daemon, "POST", "/cloud/signin", None).await;
+    let authorize = reqwest::Url::parse(started.body["authorize_url"].as_str().unwrap()).unwrap();
+    let state = authorize
+        .query_pairs()
+        .find(|(key, _)| key == "state")
+        .unwrap()
+        .1;
+    let path = format!("/cloud/callback?error=access_denied&state={state}");
+    let declined = call(&daemon, "GET", &path, None).await;
     assert_eq!(declined.status, 200);
     let after = call(&daemon, "GET", "/cloud", None).await;
     assert_eq!(after.body["sign_in_pending"], false);
