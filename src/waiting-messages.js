@@ -1,0 +1,154 @@
+// Messages written to a chat whose machine is away. Each waits here until the
+// machine is back, then goes out once, in the order it was written. They last
+// through closing RMA (in a browser, as long as the tab), and leave on
+// sign-out. A message that goes out carries
+// the same request id every time it is tried, so the chat gets it once however
+// often the answer is lost and however many windows send it.
+
+import { newRequestId } from './api/daemon.js'
+import { canTryAgain, sendProblem } from './send-problem.js'
+
+const KEY = 'openremote-waiting-messages'
+const NONE = Object.freeze([])
+const word = (value) => typeof value === 'string' && value !== ''
+
+/** How long to leave a machine that just came back before asking again. */
+export const RETRY_MS = [2000, 5000, 15_000, 30_000]
+
+const readRows = (raw) => {
+  try {
+    const rows = JSON.parse(raw)
+    return Array.isArray(rows)
+      ? rows.filter((row) => word(row?.id) && word(row.chat) && word(row.account) && typeof row.text === 'string' && typeof row.words === 'string')
+      : NONE
+  } catch { return NONE }
+}
+
+export function createWaitingMessages({ storage, newId = newRequestId, now = Date.now, watch = null }) {
+  const listeners = new Set()
+  let memory = ''
+  let last = { raw: null, rows: NONE, by: new Map() }
+  const raw = () => {
+    try { return storage().getItem(KEY) ?? '' } catch { return memory }
+  }
+  const view = () => {
+    const text = raw()
+    if (last.raw !== text) last = { raw: text, rows: text ? readRows(text) : NONE, by: new Map() }
+    return last
+  }
+  const tell = () => { for (const listener of listeners) listener() }
+  const save = (rows) => {
+    memory = rows.length ? JSON.stringify(rows) : ''
+    try {
+      if (memory) storage().setItem(KEY, memory)
+      else storage().removeItem(KEY)
+    } catch { /* Kept in memory. */ }
+    tell()
+  }
+  watch?.((key) => { if (key === KEY || key == null) tell() })
+
+  return {
+    /** Every message that waits, oldest first. The same list until one changes. */
+    all: () => view().rows,
+    /** The ones of one chat in one account. */
+    of(chat, account) {
+      const { rows, by } = view()
+      const key = JSON.stringify([chat, account])
+      if (!by.has(key)) {
+        const own = rows.filter((row) => row.chat === chat && row.account === account)
+        by.set(key, own.length ? own : NONE)
+      }
+      return by.get(key)
+    },
+    /** `words` is what was typed, `text` what goes out. */
+    hold({ chat, account, words, text, pointed = [] }) {
+      const row = { id: newId(), chat, account, words, text, pointed, at: now(), why: null, again: false }
+      save([...view().rows, row])
+      return row
+    },
+    note(id, change) {
+      if (view().rows.some((row) => row.id === id)) save(view().rows.map((row) => (row.id === id ? { ...row, ...change } : row)))
+    },
+    drop: (id) => save(view().rows.filter((row) => row.id !== id)),
+    /** `chats` is a set of chat ids that were deleted. */
+    dropChats(chats) {
+      if (view().rows.some((row) => chats.has(row.chat))) save(view().rows.filter((row) => !chats.has(row.chat)))
+    },
+    forget: () => { if (view().rows.length) save([]) },
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+}
+
+/**
+ * Sends what waits, one message of a chat at a time. `reach(row)` says whether
+ * the chat's machine can take it now, `deliver(row)` sends it, and
+ * `failed(row, why)` hears of one that will not go. Call `run` whenever any of
+ * them may have changed.
+ */
+export function createWaitingSender({ waiting, later = setTimeout, stop = clearTimeout }) {
+  const busy = new Set()
+  const tries = new Map()
+  const timers = new Map()
+  let latest = null
+
+  const go = async (row) => {
+    busy.add(row.chat)
+    try {
+      await latest.deliver(row)
+      tries.delete(row.id)
+      waiting.drop(row.id)
+    } catch (err) {
+      // The page left: the message waits for the next one.
+      if (!latest) return
+      const tried = tries.get(row.id) ?? 0
+      const there = latest.reach(row)
+      if (canTryAgain(err) && (!there || tried < RETRY_MS.length)) {
+        // The machine left again, or is still on its way up.
+        if (there) {
+          tries.set(row.id, tried + 1)
+          timers.set(row.chat, later(() => { timers.delete(row.chat); run() }, RETRY_MS[tried]))
+        }
+      } else {
+        tries.delete(row.id)
+        const why = sendProblem(err)
+        waiting.note(row.id, { why, again: canTryAgain(err) })
+        latest.failed?.(row, why)
+      }
+    } finally {
+      busy.delete(row.chat)
+    }
+    run()
+  }
+
+  // The first message of each chat. One that failed holds back the rest: they
+  // may only make sense after it.
+  function run(next = latest) {
+    latest = next
+    if (!latest) return
+    const seen = new Set()
+    for (const row of waiting.all()) {
+      if (seen.has(row.chat)) continue
+      seen.add(row.chat)
+      if (row.why || busy.has(row.chat) || timers.has(row.chat) || !latest.reach(row)) continue
+      void go(row)
+    }
+  }
+  return {
+    run,
+    /** Stop asking: the page is leaving. */
+    end() {
+      latest = null
+      for (const timer of timers.values()) stop(timer)
+      timers.clear()
+    },
+  }
+}
+
+export const waitingMessages = createWaitingMessages({
+  // A browser can be anyone's: there they last as long as the tab.
+  storage: () => (globalThis.window?.__OPENREMOTE_WEB__ ? sessionStorage : localStorage),
+  watch: typeof window === 'undefined' ? null : (tell) => window.addEventListener('storage', (event) => tell(event.key)),
+})

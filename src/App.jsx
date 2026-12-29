@@ -15,6 +15,7 @@ import { isNativeChatId, nativeChatIndex } from './state/native-chats.js'
 import PluginsView from './PluginsView.jsx'
 import PluginSettings from './PluginSettings.jsx'
 import { usePluginUpdateChecks } from './PluginUpdates.jsx'
+import { useWaitingMessages } from './use-waiting-messages.js'
 import AutomationsView from './AutomationsView.jsx'
 import { jobWaiting } from './chat-to-job.js'
 import { ruleRequest } from './rule-run.js'
@@ -245,6 +246,7 @@ function Shell() {
   const pluginMachineId = resolveScopeMachine(mobileMachines, mobilePluginTarget ?? activeMobileMachine ?? 'local', true)
   const phonePluginMachine = mobileMachines.find((m) => m.id === pluginMachineId) ?? null
   usePluginUpdateChecks(phonePluginMachine)
+  useWaitingMessages()
   const chooseMobileMachine = useCallback((id) => {
     setMobileMachinePref(id)
     try {

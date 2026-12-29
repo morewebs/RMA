@@ -27,6 +27,7 @@ import { connectedApps } from '../features/connected-apps/apps.js'
 import { sharedChatsChanged } from '../share-chat.js'
 import { machineProjectsChanged } from '../use-machine-projects.js'
 import { useTitling } from '../use-titling.js'
+import { waitingMessages } from '../waiting-messages.js'
 
 export const ConsoleContext = createContext(null)
 
@@ -1425,6 +1426,7 @@ export function ConsoleProvider({ children }) {
   const deleteChat = useCallback(
     async (id) => {
       const forget = (ids) => {
+        waitingMessages.dropChats(ids)
         for (const one of ids) applyArchived(one, false)
         setSessions((current) => current.filter((s) => !ids.has(s.id)))
         setChats((current) => {

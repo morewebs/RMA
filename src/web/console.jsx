@@ -36,6 +36,7 @@ import { useConnections } from '../models/use-connections.js'
 import { relayAppSignIn } from '../app-signin.js'
 import { useTitling } from '../use-titling.js'
 import { machineProjectsChanged } from '../use-machine-projects.js'
+import { waitingMessages } from '../waiting-messages.js'
 import { workspaceMachine, workspaceSummaries } from './workspace-route.js'
 
 const NO_PLUGINS = { builtin: [], installed: [], found: [], global_pending: [] }
@@ -1135,6 +1136,7 @@ export function WebConsoleProvider({
     async (id) => {
       if (pairedMachine) return UNAVAILABLE()
       const forget = (ids) => {
+        waitingMessages.dropChats(ids)
         for (const one of ids) {
           chatPolls.current.get(one)?.stop()
           chatPolls.current.delete(one)

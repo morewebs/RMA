@@ -104,6 +104,8 @@ import ChangesButton from './ChangesButton.jsx'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
 import { hasArrived, outbox, placeIn } from './outbox.js'
+import { waitingMessages } from './waiting-messages.js'
+import { useWaitingFor } from './use-waiting-messages.js'
 import { useEarlyWake } from './early-start.js'
 import { scopedComposerKey } from './composer-scope.js'
 import { offeredSuggestion, suggestionKey } from './prompt-suggestion.js'
@@ -735,9 +737,14 @@ export default function ChatView({
   const placeOf = useGitPlaces(placeApi, placeApi ? [chat.workspace] : [])
   const gitPlace = placeApi ? placeWords(placeOf(chat.workspace)) : null
   const blockedDevice = privacy ? 'The other device' : where
+  // Words for a machine that is away wait for it (waiting-messages.js). A bot's
+  // chat and a teammate's have their own way of sending.
+  const away = access === 'offline' || access === 'cut-off'
+  const canHold = away && Boolean(cloud?.account?.id) && !bot && !shared && !paired && !chat.over && (!['stopped', 'failed'].includes(chat.status) || Boolean(chat.resumable))
+  const goesLater = canHold ? 'Send for later' : 'Read-only until it is back'
   const blocked = {
-    offline: `${blockedDevice} is offline. Read-only until it is back`,
-    'cut-off': 'This device is offline. Read-only until it is back',
+    offline: `${blockedDevice} is offline. ${goesLater}`,
+    'cut-off': `This device is offline. ${goesLater}`,
     unknown: 'Connecting to your Cloud',
     'not-machine': `${blockedDevice} can't run chats for your other devices yet - turn that on to continue here`,
     'signed-out': 'Sign in to Cloud to continue this chat',
@@ -747,6 +754,7 @@ export default function ChatView({
   const [text, setText] = useComposerDraft(composerKey)
   // Sent and not settled: what is written next is another message.
   const held = useOutbox(composerKey)
+  const waiting = useWaitingFor(chat.id, cloud?.account?.id ?? null)
   const sending = held.some((message) => message.state === 'sending')
   const [working, setBusy] = useState(false)
   const busy = working || sending
@@ -1117,6 +1125,7 @@ export default function ChatView({
   // An answer is words. RMA's own commands run whatever the App waits for.
   const canSend = canDeliver && (delivery.send === 'answer' ? !attached.length
     : delivery.send != null || (!shared && onlyCommands(text.trim(), ownCommands({ inChat: true, cloud: cloudReady }))))
+  const canWait = canHold && hasDraft && !bound
   const { runAction, showSend } = chatSendActions(chat, { reachable, hasDraft })
   // A harness that takes a setting while a turn works: the built-ins whose
   // drivers do, and any installed plugin whose own row says its settings are
@@ -1846,7 +1855,22 @@ export default function ChatView({
 
   // The words leave the box with the key press, and are the outbox's from then
   // on: whatever becomes of them, the box is for the next message.
+  const holdMessage = () => {
+    try {
+      const { run, ...message } = readMessage(text, attached)
+      if (run.length) throw new Error(`${blockedDevice} has to be online for a command.`)
+      if (message.attachments.length) throw new Error(`Attachments can be sent once ${blockedDevice} is online.`)
+      waitingMessages.hold({ chat: chat.id, account: cloud.account.id, words: text, text: message.message, pointed: message.pointed })
+    } catch (err) {
+      return setError({ text: sendProblem(err) })
+    }
+    haptic('confirm')
+    setError(null)
+    advanceComposerDraft(composerKey)
+    setText('')
+  }
   const send = async (chosen = null) => {
+    if (canWait) return holdMessage()
     if (!(chosen === 'dismiss' ? canDeliver : canSend)) return
     try {
       readMessage(text, attached)
@@ -1862,6 +1886,13 @@ export default function ChatView({
   const sendAgain = ({ id }) => goOut(outbox.retry(composerKey, id, work))
   const editHeld = ({ id }) => {
     advanceComposerDraft(composerKey)
+    const row = waiting.find((each) => each.id === id)
+    if (row) {
+      setText(row.words)
+      waitingMessages.drop(id)
+      inputRef.current?.focus()
+      return
+    }
     if (outbox.edit(composerKey, id)) inputRef.current?.focus()
   }
 
@@ -2534,6 +2565,14 @@ export default function ChatView({
           <ProblemNotice text={problem} />
           <HeldMessages messages={held} canRetry={canDispatch && delivery.send != null} canEdit={!hasDraft && canCompose}
             onRetry={sendAgain} onEdit={editHeld} onRemove={({ id }) => outbox.drop(composerKey, id)} />
+          <HeldMessages messages={waiting.map((row) => ({ ...row, text: row.words, state: row.why ? 'failed' : reachable ? 'sending' : 'waiting' }))}
+            sendingWords="Sending"
+            waitingWords={access === 'gone' ? `${blockedDevice} left your Cloud, so this cannot be sent.`
+              : access === 'offline' ? `Will be sent when ${blockedDevice} is back and RMA is open.`
+                : 'Will be sent when this device is back online.'}
+            canRetry={canDispatch} canEdit={!hasDraft && canCompose}
+            onRetry={({ id }) => waitingMessages.note(id, { why: null, again: false })} onEdit={editHeld}
+            onRemove={({ id }) => waitingMessages.drop(id)} />
           {/* What stops the next message, in the box it stops. It sits above the
               field, so the field stays level with the panes beside it. */}
           {accountNotice && !error && (
@@ -2715,7 +2754,7 @@ export default function ChatView({
                   : 'This chat never started. Start a new chat to try again.')
               }
               aria-describedby={suggestion && !phone ? `suggestion-${chat.id}` : undefined}
-              disabled={!canCompose || !reachable}
+              disabled={!canCompose || !(reachable || canHold)}
               spellCheck={false}
             />
             {suggestion && (
@@ -2860,9 +2899,9 @@ export default function ChatView({
               <ChatSendActions
                 runAction={runAction}
                 showSend={showSend}
-                canSend={canSend}
-                sendLabel={delivery.send === 'queue' ? 'Queue message' : delivery.send === 'answer' ? 'Send answer' : 'Send message'}
-                sendHint={bound || (delivery.send === 'answer' ? 'Answer the question'
+                canSend={canSend || canWait}
+                sendLabel={canHold ? 'Send when it is back' : delivery.send === 'queue' ? 'Queue message' : delivery.send === 'answer' ? 'Send answer' : 'Send message'}
+                sendHint={bound || (canHold ? `Goes when ${access === 'offline' ? blockedDevice : 'this device'} is back` : delivery.send === 'answer' ? 'Answer the question'
                   : turnOpen ? `Queue (Enter) - ${hintSteer(steerLabel)}` : 'Send')}
                 onSend={() => send()}
                 onInterrupt={interruptReply}

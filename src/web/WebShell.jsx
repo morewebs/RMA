@@ -12,6 +12,7 @@ import NewChat from '../NewChat.jsx'
 import ChatView from '../ChatView.jsx'
 import PluginsView from '../PluginsView.jsx'
 import { usePluginUpdateChecks } from '../PluginUpdates.jsx'
+import { useWaitingMessages } from '../use-waiting-messages.js'
 import AutomationsView from '../AutomationsView.jsx'
 import BoardView from '../BoardView.jsx'
 import { boardStartSeed } from '../board.js'
@@ -216,6 +217,7 @@ function Shell({
   useBotNames({ sessions, apiFor, thisDevice, ready: !paired && sessionsAnswered })
 
   usePluginUpdateChecks()
+  useWaitingMessages()
   const scopedDevice = workspaceMachine(devices, deviceScope)
   const unavailable = devicesAnswered && deviceScope && !scopedDevice?.online
   const activeMachineName =
