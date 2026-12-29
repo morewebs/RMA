@@ -51,10 +51,10 @@ export function chatRights(chat, { access, web, paired = false, cloudReady, canR
     rename: Boolean(canRename),
     newTitle: own && Boolean(canRename && canNewTitle),
     account: reachable && Boolean(canManageAccount && chat.appAccountId),
-    sync: kept && !web && !chat.executor && Boolean(cloudReady),
-    move: own,
+    sync: kept && !web && !chat.executor && !chat.movedTo && Boolean(cloudReady),
+    move: own && !chat.movedTo,
     share: own,
-    archive: kept,
+    archive: kept && !chat.movedTo,
     delete: own,
     machine: !paired && access === 'not-machine',
   }

@@ -106,6 +106,7 @@ import { webAskShare } from './shared-chats.js'
 import { TeamsContext, useTeamsForChats } from '../use-team.js'
 import WebSettingsView from './WebSettingsView.jsx'
 import LeadWorkersModal from '../LeadWorkersModal.jsx'
+import MoveWatcher from '../MoveWatcher.jsx'
 import NotifyWatcher from '../features/notify/NotifyWatcher.jsx'
 import ConnectedAppsWatcher from '../features/connected-apps/Watcher.jsx'
 import { installVisualViewportKeyboardPin } from './pwa.js'
@@ -1737,6 +1738,7 @@ export default function WebShell({
             onWorkspaceChange={switchScope}
           />
           <LeadWorkersModal />
+          {!paired && <MoveWatcher />}
         </PluginProvider>
       </KeyboardProvider>
     </WebConsoleProvider>

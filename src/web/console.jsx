@@ -17,7 +17,7 @@ import {
   rowFromSession,
   titleFrom,
 } from '../state/reducer.js'
-import { loadArchived, saveArchived, withArchived } from '../archive.js'
+import { loadArchived, movedChats, saveArchived, withArchived, withMoved } from '../archive.js'
 import { descendantsOf } from '../team.js'
 import { chatClient, stopTree as stopTreeOn } from '../stop-tree.js'
 import { answeredAsk, archiveTeam, deleteTeam, settledAsk, teardownFailure } from '../team-teardown.js'
@@ -87,6 +87,8 @@ export function WebConsoleProvider({
   const [missingSources, setMissingSources] = useState(0)
   const [chats, setChats] = useState({})
   const [archived, setArchived] = useState(() => (pairedMachine ? new Set() : loadArchived()))
+  const moved = movedChats(sessions)
+  const unlisted = useMemo(() => withMoved(archived, moved), [archived, moved])
   const [teamAsk, setTeamAsk] = useState(null)
   const [capabilities, setCapabilities] = useState(null)
   const [capabilitiesByDevice, setCapabilitiesByDevice] = useState({})
@@ -1661,8 +1663,9 @@ export function WebConsoleProvider({
       removeDevice,
       createEnrollment,
       deleteChat,
-      archived,
+      archived: unlisted,
       setChatArchived,
+      takeSession,
       syncChat: UNAVAILABLE,
       sendPrompt,
       updateChatSettings,
@@ -1785,8 +1788,9 @@ export function WebConsoleProvider({
       removeDevice,
       createEnrollment,
       deleteChat,
-      archived,
+      unlisted,
       setChatArchived,
+      takeSession,
       sendPrompt,
       updateChatSettings,
       answerDecision,

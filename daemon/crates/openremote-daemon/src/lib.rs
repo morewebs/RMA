@@ -68,7 +68,6 @@ pub mod snapshots;
 pub mod supervisor;
 pub mod sync;
 pub mod team;
-pub mod teleport_host;
 pub mod turn_checks;
 
 pub use app::{AppOptions, serve};

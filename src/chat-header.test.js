@@ -42,6 +42,7 @@ test('a chat can be filed away where it is RMA\'s own to file', () => {
     return Object.entries({ rename, move, archive, remove, sync }).filter(([, yes]) => yes).map(([name]) => name)
   }
   assert.deepEqual(can({ id: 'a' }), ['rename', 'move', 'archive', 'remove', 'sync'])
+  assert.deepEqual(can({ id: 'a', movedTo: { device: 'box', chat: 'b' } }), ['rename', 'remove'], 'one that goes on elsewhere is only read here')
   assert.deepEqual(can({ id: 'a', executor: 'elsewhere' }, { access: 'offline' }), ['rename', 'move', 'archive', 'remove'])
   // An App that writes titles is asked for one where the chat can be renamed.
   const newTitle = (chat, options) => chatRights(chat, { access: 'here', canRename: true, canNewTitle: true, ...options }).newTitle

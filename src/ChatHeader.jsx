@@ -22,6 +22,7 @@ import { useConsole } from './state/console.jsx'
 import { useDeleteChat } from './useDeleteChat.jsx'
 import { useMoveChat } from './useMoveChat.jsx'
 import { useChatShare, useShareChat } from './useShareChat.jsx'
+import { useMoveAway } from './use-move-away.js'
 import { useSyncChat } from './useSyncChat.jsx'
 import './chathead.css'
 
@@ -68,6 +69,7 @@ export default function ChatHeader({
   const deletion = useDeleteChat()
   const sharing = useShareChat()
   const syncing = useSyncChat({ onNote })
+  const moveAway = useMoveAway()
   const archiveKey = useKeyLabel('archive')
   const title = chatTitle(chat)
   const writing = Boolean(titling?.has(chat.id))
@@ -105,6 +107,7 @@ export default function ChatHeader({
       onSelect: () => sharing.ask({ id: chat.id, title, executor: chat.executor, harness: chat.harness }),
     },
     sync: rights.sync && syncing.menuItem({ id: chat.id, title }),
+    leave: rights.move && moveAway({ ...chat, title }),
     archive: rights.archive && { label: isArchived ? 'Unarchive' : 'Archive', hint: archiveKey, onSelect: archive },
     delete: rights.delete && { onSelect: () => deletion.ask({ id: chat.id, title, harness: chat.harness, status: chat.status, executor: chat.executor }) },
   }

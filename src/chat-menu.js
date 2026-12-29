@@ -10,6 +10,7 @@ const GROUPS = [
     ['new-title', 'Regenerate title'],
     ['move', 'Move to project'],
     ['sync', 'Move to Cloud'],
+    ['leave', 'Move to another machine'],
     ['refresh', 'Refresh chat'],
     ['revert', 'Revert turn'],
   ],

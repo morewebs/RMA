@@ -9,7 +9,7 @@ globalThis.localStorage = {
   clear: () => store.clear(),
 }
 
-const { loadArchived, saveArchived, withArchived, activeSessions, archivedSessions } = await import(
+const { loadArchived, saveArchived, withArchived, activeSessions, archivedSessions, movedChats, withMoved } = await import(
   './archive.js'
 )
 
@@ -18,6 +18,15 @@ test('archived ids round-trip through storage', () => {
   assert.equal(loadArchived().size, 0)
   assert.equal(saveArchived(new Set(['a', 'b'])), true, 'the write says it landed')
   assert.deepEqual([...loadArchived()].sort(), ['a', 'b'])
+})
+
+test('a chat that goes on on another machine leaves the lists without being archived', () => {
+  const sessions = [{ id: 'b', moved_to: { device: 'box', chat: 'c' } }, { id: 'a' }]
+  const archived = new Set(['z'])
+  const all = withMoved(archived, movedChats(sessions))
+  assert.deepEqual([...all].sort(), ['b', 'z'])
+  assert.deepEqual(activeSessions(sessions, all).map((s) => s.id), ['a'])
+  assert.equal(withMoved(archived, movedChats([{ id: 'a' }])), archived)
 })
 
 test('a refused write says it did not land, instead of failing silently', () => {

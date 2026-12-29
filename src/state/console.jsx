@@ -16,7 +16,7 @@ import { isMobile, openExternal } from '../platform.js'
 import { finishSignInHandoff } from '../cloud-sign-in.js'
 import { loadPrefs } from '../settings.js'
 import { relayAppSignIn } from '../app-signin.js'
-import { loadArchived, saveArchived, withArchived } from '../archive.js'
+import { loadArchived, movedChats, saveArchived, withArchived, withMoved } from '../archive.js'
 import { webFetch } from '../web/transport.js'
 import { descendantsOf } from '../team.js'
 import { isActive } from '../status-words.js'
@@ -167,6 +167,8 @@ export function ConsoleProvider({ children }) {
     })
   }, [])
   const [archived, setArchived] = useState(loadArchived)
+  const moved = movedChats(sessions)
+  const unlisted = useMemo(() => withMoved(archived, moved), [archived, moved])
   const streamsRef = useRef(new Map())
   const chatsRef = useRef({})
   // The events of the frame being gathered, one queue per chat, and the
@@ -1953,8 +1955,9 @@ export function ConsoleProvider({ children }) {
       removeDevice,
       createEnrollment,
       deleteChat,
-      archived,
+      archived: unlisted,
       setChatArchived,
+      takeSession,
       syncChat,
       sendPrompt,
       updateChatSettings,
@@ -2067,8 +2070,9 @@ export function ConsoleProvider({ children }) {
       removeDevice,
       createEnrollment,
       deleteChat,
-      archived,
+      unlisted,
       setChatArchived,
+      takeSession,
       syncChat,
       sendPrompt,
       updateChatSettings,

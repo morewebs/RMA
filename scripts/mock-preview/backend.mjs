@@ -7,6 +7,7 @@ import { botsScenario, createMockBots, eventRoutines } from './bots.mjs'
 import { GITHUB_PROJECTS, gitAnswer, githubAnswer } from './github.mjs'
 import { createConnectedAppsMock } from './connected-apps.mjs'
 import { createMockFiles } from './files.mjs'
+import { createMockMoves } from './moves.mjs'
 import { createMockTerminals } from './terminals.mjs'
 import { createMockMachines, MACHINE_PROJECTS } from './machines.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
@@ -210,6 +211,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   let autoCompact = 400_000
   function reset(next = 'default', options = {}) {
     mockTasks.reset()
+    mockMoves.reset()
     replies.reset()
     mockOutside.reset(next === 'outside')
     mockSearch.reset()
@@ -563,6 +565,20 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     revision += 1
     for (const res of streams.get('workspace') ?? []) res.write(`data: {"rev":${revision}}\n\n`)
   }
+  const mockMoves = createMockMoves({
+    machines: () => mockMachines.devices(),
+    arrive(chat, machine, folder) {
+      const there = Object.assign(session(randomUUID(), chat.title, chat.harness, folder), { machine, executor: machine === DEVICE ? undefined : machine, model: chat.model })
+      there.events = chat.events.map((event) => ({ ...event }))
+      sessions.unshift(there)
+      addEvent(there, { type: 'note.added', text: `This chat came from ${chat.machine ?? 'Preview desktop'}.` })
+      return there
+    },
+    changed(chat) {
+      const { events: _events, ...row } = chat
+      addEvent(chat, { type: 'session.updated', session: row })
+    },
+  })
   function status(chat, value) {
     chat.status = value
     addEvent(chat, { type: 'session.status_changed', status: value })
@@ -689,6 +705,18 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       if (path === '/__preview/terminals') {
         mockTerminals.shape(body)
         return reply(res, { ok: true })
+      }
+      if (path === '/__preview/moves') {
+        mockMoves.shape(body)
+        return reply(res, { ok: true })
+      }
+      if (path === '/__preview/status') {
+        status(sessions.find((chat) => chat.id === body.chat), body.status)
+        return reply(res, { ok: true })
+      }
+      if (path === '/moves/expect') {
+        mockMoves.expect(body)
+        return reply(res, null, 204)
       }
       if (path === '/__preview/cloud') {
         if (method === 'POST') shapeCloud(body)
@@ -924,7 +952,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
             last_prompt_at: chat.last_prompt_at, bot_id: chat.bot_id,
             ...(cloud.older ? {} : { harness: chat.harness, title: chat.title ?? undefined, workspace: chat.workspace ?? undefined, status: chat.status,
               parent: chat.parent, started_by: chat.started_by, rule_id: chat.rule_id, brief_mode: chat.brief_mode,
-              participant_bot_ids: chat.participant_bot_ids, attention: attention ?? null, attention_head }),
+              participant_bot_ids: chat.participant_bot_ids, moved_to: chat.moved_to, attention: attention ?? null, attention_head }),
           }
         }) })
       }
@@ -1349,8 +1377,14 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         const named = match[2]?.match(/^(app|next-app)\/with-app-account$/)
         const action = named?.[1] ?? match[2]
         if (named && !body.app_account_id) return reply(res, { error: 'choose an App account' }, 400)
-        const chat = sessions.find(s => s.id === id)
+        // A machine answers for its own chats only.
+        const other = scenario === 'machines' && device !== DEVICE && url.pathname.startsWith('/devices/') ? device : null
+        const chat = sessions.find(s => s.id === id && (!other || s.machine === other))
         if (!chat) return reply(res, { error: 'No such preview chat' }, 404)
+        if (action === 'move/look' || action === 'move') {
+          const answer = await mockMoves.answer({ method, chat, action, body, machine: device })
+          return reply(res, answer.body, answer.status)
+        }
         if (action === 'share') {
           if (method === 'GET') return reply(res, { share: sharedChats.view(sharedChats.of(id)) })
           if (method === 'DELETE') {

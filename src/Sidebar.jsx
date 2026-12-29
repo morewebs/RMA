@@ -82,6 +82,7 @@ import { machineMarks } from './machine-marks.js'
 import { aroundMenu, newTitleRow } from './chat-menu.js'
 import { useDeleteChat } from './useDeleteChat.jsx'
 import { useShareChat } from './useShareChat.jsx'
+import { useMoveAway } from './use-move-away.js'
 import { useSyncChat } from './useSyncChat.jsx'
 import { chatRights } from './chat-header.js'
 import { shownTitle, titleWriter } from './rename-chat.js'
@@ -385,6 +386,7 @@ export default function Sidebar({
   const move = useMoveChat({ onNote: setCopyNote })
   const sharing = useShareChat({ onNote: setCopyNote })
   const syncing = useSyncChat({ onNote: setCopyNote })
+  const moveAway = useMoveAway()
   // The chat row being dragged, and the place a drop would move it into (a
   // project's id, or 'flat' for the Chats section): lit only where a drop
   // would actually move it.
@@ -1084,7 +1086,8 @@ export default function Sidebar({
     const added = [...archived].filter((id) => !before.has(id))
     if (added.length !== 1) return
     const row = rowsBefore.current.find((r) => r.id === added[0])
-    if (row) setUndo({ id: row.id, title: row.title })
+    // One that moved to another machine says so itself, and is not archived.
+    if (row && !sessions.find((session) => session.id === row.id)?.moved_to) setUndo({ id: row.id, title: row.title })
   }, [archived])
   useEffect(() => {
     rowsBefore.current = rows
@@ -1445,6 +1448,7 @@ export default function Sidebar({
       // An open App history knows its unsent settings. Closed chats need
       // no mounted header to join Cloud.
       sync: rights.sync && (openChatActions(row.id).sync ?? syncing.menuItem(row)),
+      leave: rights.move && moveAway(row),
       // An open chat knows whether it is shared, and brings Stop sharing.
       share: openChatActions(row.id).share ?? (sharing.allowed(row, !paired && !row.native) && { onSelect: () => sharing.ask(row) }),
       popout: onPopOut && !isMobile && !row.native && { label: poppedOut ? 'Focus separate window' : 'Open in new window', onSelect: () => onPopOut(row.id) },

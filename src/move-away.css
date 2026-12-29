@@ -1,0 +1,140 @@
+/* Moving a chat to another machine: the window that asks and then follows it,
+   and the line that stands where the message box was. */
+
+/* From the top, so that what the machine answers moves nothing above it. */
+.ma-backdrop { align-items: start; padding-top: max(24px, 14vh); }
+
+.ma-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.ma-machines {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  /* Half a row shows that there are more. */
+  max-height: 270px;
+  margin: 0 -10px;
+  padding: 0;
+  border: 0;
+  overflow-y: auto;
+}
+
+.ma-machines label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-compact);
+  color: var(--text-1);
+  font: 500 var(--type-ui) var(--font-sans);
+}
+
+.ma-machines input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+}
+
+.ma-machines label > svg { flex: none; color: var(--text-2); }
+.ma-machines label:hover:not([data-off]) { background: var(--bg-hover); }
+.ma-machines label:has(:checked) { background: var(--surface-selected); }
+.ma-machines label:has(:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.ma-machines :is([data-off], [data-off] > svg) { color: var(--text-3); }
+.ma-machines:disabled label:hover:not(:has(:checked)) { background: none; }
+.ma-machines:disabled label:not(:has(:checked)) { opacity: 0.5; }
+
+.ma-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ma-note { flex: none; color: var(--text-3); font-weight: 400; }
+
+/* The lines a machine usually answers with. */
+.ma-says { min-height: 114px; margin-top: 14px; font: 400 var(--type-ui) var(--font-sans); }
+.ma-says :is(p, dl, dd) { margin: 0; }
+
+.ma-lines > div { display: grid; grid-template-columns: 80px minmax(0, 1fr); padding-block: 3px; }
+.ma-lines dt { color: var(--text-3); }
+.ma-lines dd { color: var(--text-2); overflow-wrap: anywhere; }
+.ma-lines dd[data-tone='attention'] { color: var(--attention); }
+.ma-path { color: var(--text-1); }
+
+.ma-way { display: grid; gap: 8px; justify-items: start; color: var(--text-1); }
+.ma-quiet { color: var(--text-3); }
+.ma-problem { color: var(--red); overflow-wrap: anywhere; }
+
+/* Said only when an answer takes long enough to wonder about. */
+.ma-late { animation: ma-late 1ms 300ms both; }
+@keyframes ma-late { from { visibility: hidden; } }
+
+.ma-bar { width: 100%; height: 3px; border-radius: 2px; background: var(--bg-active); overflow: hidden; }
+.ma-bar > i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; }
+
+.ma-go {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-standard);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--primary-button);
+  color: var(--on-primary-button);
+  font: 600 var(--type-ui) var(--font-sans);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ma-go:hover:not(:disabled) { background: var(--primary-button-hover); }
+.ma-go:disabled { opacity: 0.45; }
+
+/* ---- in the chat ---- */
+
+.ma-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  max-width: var(--cv-measure);
+  min-height: 52px;
+  margin: 0 auto;
+  padding-inline: 6px;
+  color: var(--text-2);
+  font: 400 var(--type-label) var(--font-sans);
+}
+
+.ma-line > p { flex: 1 1 auto; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.ma-line > .ma-problem { flex-basis: 100%; }
+.ma-line > span { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) :is(.ma-line, .ma-lines) { animation: ma-comes 160ms var(--motion-out); }
+  html:not([data-reduce-motion]) .ma-bar > i { transition: scale 900ms linear; }
+}
+@keyframes ma-comes { from { opacity: 0; } }
+
+/* ---- on a phone ---- */
+
+html .ma-modal[data-phone-sheet] .ma-machines { max-height: 264px; }
+html .ma-modal[data-phone-sheet] .ma-machines label { min-height: 48px; border-radius: 14px; font-size: 16px; line-height: 22px; }
+html .ma-modal[data-phone-sheet] .ma-says { min-height: 138px; font-size: 14px; line-height: 20px; }
+html .ma-modal[data-phone-sheet] .ma-go { flex: 1.6; min-height: 48px; border-radius: 24px; font-size: 16px; }
+/* A phone on its side: one list that scrolls, with its buttons in reach. */
+@media (max-height: 480px) {
+  html .ma-modal[data-phone-sheet] .ma-machines { max-height: none; }
+  html .ma-modal[data-phone-sheet] .ma-says { min-height: 0; }
+  html .ma-modal[data-phone-sheet] .ctx-modal-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin-top: 8px;
+    padding-top: 8px;
+    background: var(--surface-raised);
+  }
+}
+.is-mobile .ma-line .pn-btn { min-height: var(--control-touch); }

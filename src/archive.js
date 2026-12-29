@@ -36,6 +36,14 @@ export function withArchived(ids, id, archived) {
   return next
 }
 
+/** The chats that go on on another machine, as one string: it only changes when they do. */
+export const movedChats = (sessions) => (sessions ?? []).filter((s) => s.moved_to).map((s) => s.id).sort().join(' ')
+
+/** The archived chats and those that moved away, which no list shows either. */
+export function withMoved(archived, moved) {
+  return moved ? new Set([...archived, ...moved.split(' ')]) : archived
+}
+
 /** The sessions the sidebar lists: everything not archived. */
 export function activeSessions(sessions, archived) {
   return (sessions ?? []).filter((s) => !archived.has(s.id))

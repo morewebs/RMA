@@ -17,7 +17,6 @@ pub mod oauth;
 pub mod orchestration;
 pub mod registry;
 pub mod rpc;
-pub mod teleport;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};

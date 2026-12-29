@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { deviceName } from '../cloud.js'
 import { harnessName } from '../harness-names.js'
 import { isMobile } from '../platform.js'
 import { chatLabel } from '../bot-names.js'
@@ -9,7 +10,7 @@ import { usePageReport, useShell } from './shell.js'
 
 export default function Archived({ rows, onOpenChat }) {
   const { web } = useShell()
-  const { chats, setChatArchived } = useConsole()
+  const { chats, devices, thisDevice, setChatArchived } = useConsole()
   const deletion = useDeleteChat()
   // A profile that refuses storage leaves the archived flag where it was.
   const [archiveRefused, setArchiveRefused] = useState(false)
@@ -42,10 +43,11 @@ export default function Archived({ rows, onOpenChat }) {
                   <div className="pn-detail">
                     {harnessName(s.harness)}
                     {s.workspace ? <> · <span className="pv">{s.workspace}</span></> : ''}
+                    {s.moved_to ? <> · Continues on <span className="pv">{s.moved_to.device === thisDevice ? 'this computer' : deviceName(devices, s.moved_to.device)}</span></> : ''}
                   </div>
                 </div>
                 <button type="button" className="pn-btn" onClick={() => onOpenChat(s.id)}>Open</button>
-                {!s.nativeArchived && (
+                {!s.nativeArchived && !s.moved_to && (
                   <button
                     type="button"
                     className="pn-btn"

@@ -113,6 +113,7 @@ import { featureOn } from './features/built-in.js'
 import ChatWindowShell from './ChatWindowShell.jsx'
 import NotifyWatcher from './features/notify/NotifyWatcher.jsx'
 import ConnectedAppsWatcher from './features/connected-apps/Watcher.jsx'
+import MoveWatcher from './MoveWatcher.jsx'
 import IslandBridge from './features/island/Bridge.jsx'
 import {
   canPopOutChat,
@@ -2372,6 +2373,7 @@ export default function App() {
             {popout ? <ChatWindowShell initialChatId={popout.chatId} /> : <Shell />}
             {/* What becomes of a lead's workers when it is archived or deleted. */}
             <LeadWorkersModal />
+            <MoveWatcher />
           </div>
         </PluginProvider>
       </KeyboardProvider>

@@ -1,5 +1,7 @@
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import MovedLine from './MovedLine.jsx'
+import { useChatMove } from './use-move-away.js'
 import MotionFold from './MotionFold.jsx'
 import { dockComposer, liftPrompt, motionAllowed } from './workspace-motion.js'
 import { createPortal } from 'react-dom'
@@ -725,7 +727,10 @@ export default function ChatView({
   // Words for a machine that is away wait for it (waiting-messages.js). A bot's
   // chat and a teammate's have their own way of sending.
   const away = access === 'offline' || access === 'cut-off'
-  const canHold = away && Boolean(cloud?.account?.id) && !bot && !shared && !paired && !chat.over && (!['stopped', 'failed'].includes(chat.status) || Boolean(chat.resumable))
+  // One that moves, or moved, takes nothing here.
+  const move = useChatMove(chat.id)
+  const leaves = Boolean(chat.movedTo) || (move != null && !['done', 'failed'].includes(move.step))
+  const canHold = away && Boolean(cloud?.account?.id) && !bot && !shared && !paired && !chat.over && !leaves && (!['stopped', 'failed'].includes(chat.status) || Boolean(chat.resumable))
   // What can be done comes first: a long name is cut at the end of the field.
   const isAway = (name) => (canHold ? `Write for later. ${name} is offline.` : `Read-only while ${name} is offline.`)
   const blocked = {
@@ -1026,7 +1031,7 @@ export default function ChatView({
   // sending into a stopped/failed resumable chat resumes it transparently so
   // the composer never locks behind a separate Resume button.
   const alive = !['stopped', 'failed'].includes(chat.status)
-  const canCompose = alive || Boolean(chat.resumable)
+  const canCompose = !leaves && (alive || Boolean(chat.resumable))
   // A chat that was never sent a message has none to load.
   const loadsMessages = chat.foldedSeq == null && !chat.unstarted
   const wakeEarly = useEarlyWake(chat.id, !alive && canCompose && reachable, wakeChat)
@@ -2561,7 +2566,8 @@ export default function ChatView({
         <ComponentBoundary label="Running tasks" fallback={null}>
           <TaskStrip api={chatApi} chatId={chat.id} status={chat.status} working={turnOpen} prompt={lastPrompt} canAct={reachable} />
         </ComponentBoundary>
-        <div className="cv-box" hidden={bot?.deleted || undefined} ref={composerBoxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
+        {leaves && <MovedLine chat={chat} move={move} reachable={reachable} />}
+        <div className="cv-box" hidden={bot?.deleted || leaves || undefined} ref={composerBoxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
           {menus.element}
           <QuestionNotice question={openQuestion} attached={attached.length > 0} canDismiss={canDeliver}
             onDismiss={() => send('dismiss')} />

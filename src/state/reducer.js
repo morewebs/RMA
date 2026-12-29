@@ -74,7 +74,7 @@ const APP_BINDING_FIELDS = Object.keys(appBinding({}))
 // Session fields the daemon leaves out when they are empty (`skip_serializing_if`).
 const OMITTED_WHEN_EMPTY = ['app_account_id', 'endpoint_id', 'model', 'effort', 'permission_mode',
   'harness_session_ref', 'last_error', 'approved_tools', 'queue', 'queue_paused', 'carry_transcript',
-  'next_app', 'limit']
+  'next_app', 'limit', 'moved_to']
 
 /// A list row after the daemon answers with the whole session. A field it left
 /// out is empty now, so the row's old value goes: a chat that switched Apps
@@ -118,6 +118,8 @@ export function chatFromSession(session, { statusSnapshot = true } = {}) {
     // The chat whose agent started this one, when one did: this chat is a
     // worker in that chat's team ({ chat, depth, role, brief }).
     parent: session.parent ?? null,
+    // The machine and the chat it goes on in, once it moved: { device, chat }.
+    movedTo: session.moved_to ?? null,
     // Messages waiting for the running turn to end (the daemon's queue),
     // and whether an interrupt, a stop or a failure is holding them.
     queue: session.queue ?? [],
@@ -187,6 +189,7 @@ export function mergeSessionIntoChat(existing, session) {
     status: beatIsNewer ? fresh.status : existing.status,
     running: beatIsNewer ? fresh.running : existing.running,
     lastError: beatIsNewer ? fresh.lastError : existing.lastError,
+    movedTo: beatIsNewer ? fresh.movedTo : existing.movedTo ?? null,
     queue: beatIsNewer ? fresh.queue : existing.queue,
     queuePaused: beatIsNewer ? fresh.queuePaused : existing.queuePaused,
     updatedAt: Math.max(existing.updatedAt ?? 0, fresh.updatedAt ?? 0),
@@ -525,6 +528,7 @@ export function foldEvent(chat, event) {
       // A move: the whole session rides along, so an absent folder is the
       // chat leaving every project, never a missing fact.
       chat.workspace = session.workspace ?? null
+      chat.movedTo = session.moved_to ?? null
       chat.project = workspaceName(session.workspace)
       break
     }

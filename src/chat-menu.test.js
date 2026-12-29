@@ -26,6 +26,16 @@ test('Move to Cloud sits beside Move to project and the sidebar supplies it with
   assert.match(read('./ChatView.jsx'), /cloudReady=\{cloudReady\}/)
 })
 
+test('Move to another machine is in both menus, and one that is on its way takes no words', () => {
+  assert.deepEqual(chatMenu({ leave: {}, move: {} }).map((row) => row.label), ['Move to project', 'Move to another machine'])
+  assert.match(read('./Sidebar.jsx'), /leave: rights\.move && moveAway\(row\)/)
+  assert.match(read('./ChatHeader.jsx'), /leave: rights\.move && moveAway\(/)
+  assert.match(read('./ChatMenu.jsx'), /leave: \w+/)
+  assert.match(read('./ChatView.jsx'), /const canCompose = !leaves && /)
+  assert.match(read('./ChatView.jsx'), /hidden=\{bot\?\.deleted \|\| leaves/)
+  for (const shell of ['./App.jsx', './web/WebShell.jsx']) assert.match(read(shell), /<MoveWatcher \/>/)
+})
+
 test('a row brings its own action, and its own words where they differ', () => {
   const seen = []
   const [refresh] = chatMenu({ refresh: { label: 'Refreshing chat…', disabled: true, onSelect: () => seen.push('refresh') } })

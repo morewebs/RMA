@@ -231,6 +231,17 @@ test('session.updated folds the session-scoped grant into the chat', () => {
   assert.equal(chat.running, true)
 })
 
+test('a chat that moved says where it goes on, and an older poll does not take that back', () => {
+  const there = { device: 'box', chat: 'b' }
+  const moved = foldEvents(chatFromSession(session({ updated_at: 1000 })), [{
+    ...event(1, { type: 'session.updated', session: session({ moved_to: there, updated_at: 2000 }) }),
+    at: 2000,
+  }])
+  assert.deepEqual(moved.movedTo, there)
+  assert.deepEqual(mergeSessionIntoChat(moved, session({ updated_at: 1500 })).movedTo, there)
+  assert.equal(mergeSessionIntoChat(moved, session({ updated_at: 2500 })).movedTo, null, 'continued here')
+})
+
 test('a late poll cannot undo a saved next-turn permission', () => {
   const chat = chatFromSession(session({ permission_mode: 'default', updated_at: 1000 }))
   const changed = foldEvents(chat, [{
