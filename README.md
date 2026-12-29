@@ -177,7 +177,7 @@ A Task Board, automations on a schedule or webhook, bots with editable instructi
 - **Work side by side.** Run as many chats as your machines can handle. Follow up to four in one window, or use Race to send the same prompt to multiple Apps.
 - **Review and undo.** See what a chat changed (`/diff`), comment on individual lines and send the comments back together, restore a turn's snapshot, or fork the chat. Agent team workers can each take their own git worktree.
 - **Switch mid-chat.** Change the model, effort, approval mode, or even the App itself. Each App's slash commands pass through.
-- **Teams for people.** One page with People, Apps and Settings, free for up to 3 people. Invite by pasting emails or dropping a CSV, let people join by company domain, and set roles for many at once. ([release notes](release-notes/v0.6.19.md))
+- **Teams for people.** One page with People, Apps and Settings. Starting a team needs an account with Team, [turned on by request](https://rma.sh/pricing#plans); the people you invite need only a free account. Invite by pasting emails or dropping a CSV, let people join by company domain, and set roles for many at once. ([release notes](release-notes/v0.6.19.md))
 - **Work and personal accounts.** Keep two Codex sign-ins on one machine and pick per chat. Sign in to Claude Code, Codex and most other agents on any of your machines from anywhere.
 - **Dictate.** The [Dictation plugin](examples/plugins/dictation) writes what you say into the composer with any speech to text model you connect in Models, including a Whisper server of your own.
 - **Install on a headless machine.** Use **Cloud > Machines > Add a machine** on a Linux host. The Windows [npm launcher](npm/README.md) is not published to npm yet.
@@ -255,7 +255,7 @@ No. RMA is an independent open-source project by [moreweb](https://moreweb.space
 No. RMA runs the Claude Code and Codex you already have, signed in with your Claude or ChatGPT plan. An API key works too. RMA never charges for AI usage.
 
 **Is RMA free?**<br>
-Yes. Free and open source under MPL-2.0. Free includes Cloud for every machine you own and team accounts for up to 3 people. See [pricing](https://rma.sh/pricing).
+Yes. Free and open source under MPL-2.0. Free includes Cloud for every machine you own. Starting a team of people needs an account with Team, which we turn on by request. See [pricing](https://rma.sh/pricing).
 
 **Can I approve Claude Code or Codex commands from my phone?**<br>
 For chats in Cloud mode, yes: on Android 8 or later, or in any browser, after a free moreweb sign-in. Without an account, [QR pairing](docs/guest-pairing.md) can read and send messages but can't approve. Following a whole team from the phone isn't verified yet.

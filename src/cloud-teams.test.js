@@ -32,7 +32,8 @@ test('roles change in place within what each role manages', () => {
 test('the directory carries invitations and joinable teams, and an older Cloud sends only teams', () => {
   assert.throws(() => directoryAnswer(null), /incomplete response/)
   assert.deepEqual(teamAnswer({ teams: [] }), [])
-  assert.deepEqual(directoryAnswer({ teams: [] }), { teams: [], invites: [], joinable: [], email: null, unverified: false })
+  assert.deepEqual(directoryAnswer({ teams: [] }), { teams: [], invites: [], joinable: [], email: null, unverified: false, canCreate: true })
+  assert.equal(directoryAnswer({ teams: [], can_create: false }).canCreate, false)
   // Only a Cloud that says the email is unproven asks for proof.
   assert.equal(directoryAnswer({ teams: [], email: 'a@x.dev', email_verified: false }).unverified, true)
   assert.equal(directoryAnswer({ teams: [], email: 'a@x.dev', email_verified: true }).unverified, false)

@@ -79,6 +79,7 @@ export function useTeams(request, accountId, signIns = null) {
     joinable: current?.joinable ?? [],
     email: current?.email ?? null,
     unverified: current?.unverified === true,
+    canCreate: current?.canCreate !== false,
     offers: offerCount(current),
     // The teams with a chat that is new to this person.
     news: teamsWithNews(teams, mine),

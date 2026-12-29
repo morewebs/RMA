@@ -231,7 +231,7 @@ function RosterSkeleton() {
 // On a phone it stands in the one header.
 const SEARCH_TEAMS = 8
 
-function TeamSwitcher({ team, name, teams, news, onSelect, onStart, headingId }) {
+function TeamSwitcher({ team, name, teams, news, canCreate, onSelect, onStart, headingId }) {
   const phone = usePhoneHeader()
   const [open, setOpen] = useState(false)
   const opener = useRef(null)
@@ -253,7 +253,7 @@ function TeamSwitcher({ team, name, teams, news, onSelect, onStart, headingId })
         <PickerMenu label="Teams" searchPlaceholder={`Search ${teams.length} teams`} portal selectedId={team.id} opener={opener.current}
           items={teams.map((row) => ({ ...row, veiled: true, detail: news.includes(row.id) ? 'New chat' : undefined }))} hideSearch={teams.length <= SEARCH_TEAMS}
           footer={<>
-            <button type="button" onClick={() => start('create')}><Plus size={14} aria-hidden="true" />New team</button>
+            {canCreate && <button type="button" onClick={() => start('create')}><Plus size={14} aria-hidden="true" />New team</button>}
             <button type="button" onClick={() => start('join')}><Ticket size={14} aria-hidden="true" />Join with a code</button>
           </>}
           onClose={() => setOpen(false)} onChoose={(id) => {
@@ -296,6 +296,7 @@ function Team({ team, fresh, request, self, reload, harnesses, renderApps, tab, 
   }
   return (
     <section className="teams-team" aria-label={name}>
+      {(detail ?? team).locked && <p className="teams-hint">This team is locked because its owner’s account does not include Teams.</p>}
       <div className="teams-tabs" role="tablist" aria-label={`${name} sections`} onClickCapture={followSelection}>
         {TABS.map(([key, label], index) => (
           <button key={key} type="button" role="tab" id={`${id}-tab-${key}`} aria-controls={`${id}-panel`}
@@ -378,7 +379,7 @@ export default function TeamsView({ directory, email, signedIn: inCloud, signInE
   const [form, setForm] = useState(null)
   // The team just made here opens on inviting.
   const [made, setMade] = useState(null)
-  const { state, teams, invites, joinable, unverified, request, reload, selected, selectTeam, news, sawShared } = directory
+  const { state, teams, invites, joinable, unverified, canCreate = true, request, reload, selected, selectTeam, news, sawShared } = directory
   const [tabs, setTabs] = useState({})
   const tab = selected ? tabs[selected.id] ?? firstTab(selected, made === selected.id) : null
   // Opening on inviting is a start, not a rule: it stays where it was when the first person joins.
@@ -425,7 +426,7 @@ export default function TeamsView({ directory, email, signedIn: inCloud, signInE
     <div className="panel teams-panel">
       <div className="teams-content">
         {ready && selected
-          ? <TeamSwitcher team={selected} name={selected.name} teams={teams} news={news} onSelect={selectTeam} onStart={setForm} headingId={heading} />
+          ? <TeamSwitcher team={selected} name={selected.name} teams={teams} news={news} canCreate={canCreate} onSelect={selectTeam} onStart={setForm} headingId={heading} />
           : <h1 id={heading} className="teams-title" data-page-head="">Teams</h1>}
 
         {ready && selected && (
@@ -449,10 +450,15 @@ export default function TeamsView({ directory, email, signedIn: inCloud, signInE
           </div>
         ) : !selected ? (
           <div className="teams-first">
-            <StartTeam key={form ?? 'create'} kind={form ?? 'create'} request={request} onDone={joined} asked={Boolean(form)} />
-            <button type="button" className="teams-text-btn" onClick={() => setForm(form === 'join' ? 'create' : 'join')}>
-              {form === 'join' ? 'Start a team instead' : 'Join with a code'}
-            </button>
+            {canCreate ? <>
+              <StartTeam key={form ?? 'create'} kind={form ?? 'create'} request={request} onDone={joined} asked={Boolean(form)} />
+              <button type="button" className="teams-text-btn" onClick={() => setForm(form === 'join' ? 'create' : 'join')}>
+                {form === 'join' ? 'Start a team instead' : 'Join with a code'}
+              </button>
+            </> : <>
+              <p className="teams-hint">Teams is not included with this account. You can join a team you are invited to.</p>
+              <StartTeam key="join" kind="join" request={request} onDone={joined} />
+            </>}
           </div>
         ) : (
           <Team team={selected} fresh={made === selected.id} request={request} self={email} reload={reload}

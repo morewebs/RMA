@@ -201,6 +201,7 @@ impl PendingSignIn {
 
     pub async fn complete(self) -> Result<(Registration, Tokens), Error> {
         let previous = self.previous;
+        let client = http_client()?;
         let (result_tx, result_rx) = oneshot::channel();
         let callback = Arc::new(CallbackState {
             authority: self.authority,
@@ -227,25 +228,25 @@ impl PendingSignIn {
             }
         };
         let _ = stop_tx.send(());
-        // Give the one accepted browser response time to leave the socket.
-        let _ = timeout(Duration::from_millis(300), server).await;
-        let code = code?;
-
-        let client = http_client()?;
-        let keys: Jwks = get_json(&client, jwks_url()).await?;
-        let response = exchange(
-            &client,
-            &[
+        // Nothing may come before the exchange: ChatGPT has refused a code that
+        // waited for the signing keys and the browser page.
+        let exchanged = async {
+            let code = code?;
+            let params = [
                 ("grant_type", "authorization_code"),
-                ("client_id", &code.client_id),
-                ("code", &code.code),
-                ("code_verifier", &self.verifier),
-                ("redirect_uri", &self.redirect_uri),
+                ("client_id", code.client_id.as_str()),
+                ("code", code.code.as_str()),
+                ("code_verifier", self.verifier.as_str()),
+                ("redirect_uri", self.redirect_uri.as_str()),
                 ("resource", RESOURCE),
-            ],
-            false,
-        )
-        .await?;
+            ];
+            let response = exchange(&client, &params, false).await?;
+            Ok::<_, Error>((code, response))
+        };
+        // Give the one accepted browser response time to leave the socket.
+        let (_, exchanged) = tokio::join!(timeout(Duration::from_millis(300), server), exchanged);
+        let (code, response) = exchanged?;
+        let keys: Jwks = get_json(&client, jwks_url()).await?;
         let id_token = response.id_token.as_deref().ok_or(Error::Identity)?;
         let claims = validate_id_token(
             id_token,
@@ -418,6 +419,7 @@ fn valid_secret(value: &str) -> bool {
 
 fn http_client() -> Result<Client, Error> {
     Client::builder()
+        .user_agent(APP_NAME)
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
@@ -552,6 +554,22 @@ async fn exchange(
     let code = oauth_error.map(|error| match error.error {
         OAuthCode::Flat(code) | OAuthCode::Nested { code } => code,
     });
+    // Only the OAuth error name: the rest of the answer may hold credentials.
+    let reason = code
+        .as_deref()
+        .filter(|code| {
+            code.len() <= 64 && code.bytes().all(|c| c.is_ascii_lowercase() || c == b'_')
+        })
+        .unwrap_or("no known reason");
+    eprintln!(
+        "openremote-daemon: ChatGPT refused a {} (HTTP {}): {reason}",
+        if refreshing {
+            "renewal"
+        } else {
+            "sign-in code"
+        },
+        status.as_u16()
+    );
     match code.as_deref() {
         Some("invalid_client") => Err(Error::ClientInvalid),
         Some("invalid_grant") if !refreshing => Err(Error::CodeExpired),

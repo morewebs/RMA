@@ -64,6 +64,19 @@ test('someone on no team names one straight away, or joins with a code', () => {
   assert.match(html, />Join with a code</)
 })
 
+test('an account without Teams joins a team, and starts none', () => {
+  const html = signedIn({ canCreate: false })
+  assert.match(html, /Teams is not included with this account\./)
+  assert.match(html, />Join team</)
+  assert.doesNotMatch(html, /Name your team|Create team|Start a team/)
+})
+
+test('a locked team says why', () => {
+  const team = { id: 'a', name: 'Atlas', role: 'owner', member_count: 3 }
+  assert.match(signedIn({ teams: [team], selected: { ...team, locked: true } }), /This team is locked because/)
+  assert.doesNotMatch(signedIn({ teams: [team], selected: team }), /This team is locked/)
+})
+
 test('the team is the page: its name is the heading and opens the other teams', () => {
   const team = { id: 'a', name: 'Atlas', role: 'owner', member_count: 3 }
   const html = signedIn({ teams: [team], selected: team })

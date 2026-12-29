@@ -52,6 +52,9 @@ export function directoryAnswer(payload) {
     // Cloud says neither, so only a plain false asks for proof.
     email: typeof payload.email === 'string' ? payload.email : null,
     unverified: payload.email_verified === false,
+    // Teams is for accounts that have it. An older Cloud says nothing, and
+    // lets everyone start one.
+    canCreate: payload.can_create !== false,
   }
 }
 

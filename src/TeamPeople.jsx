@@ -219,6 +219,8 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
   const myRole = detail.role
   const inviteAs = teamRoles(myRole)
   const manager = inviteAs.length > 0
+  // A locked team can only lose people.
+  const open = !detail.locked
   const rows = useMemo(() => rosterRows(detail), [detail])
   const counts = useMemo(() => rosterCounts(rows), [rows])
   const owners = counts.owner
@@ -275,9 +277,9 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
   }, [])
 
   const you = (row) => row.kind === 'member' && row.email.toLowerCase() === self?.toLowerCase()
-  const choicesFor = (row) => row.kind === 'member' ? roleChoices(myRole, row.role, owners) : []
+  const choicesFor = (row) => row.kind === 'member' && open ? roleChoices(myRole, row.role, owners) : []
   const removable = (row) => row.kind === 'invite' ? manager && inviteAs.includes(row.role) : mayRemove(self, myRole, row, owners)
-  const invitable = (row) => row.kind === 'invite' && manager && inviteAs.includes(row.role) && row.mail !== 'queued' && (row.mail !== 'off' || row.expired)
+  const invitable = (row) => open && row.kind === 'invite' && manager && inviteAs.includes(row.role) && row.mail !== 'queued' && (row.mail !== 'off' || row.expired)
   const selectable = (row) => manager && !you(row) && (choicesFor(row).length > 0 || removable(row))
   const byKey = useMemo(() => new Map(rows.map((row) => [row.key, row])), [rows])
   // People who left or were removed fall out of the selection.
@@ -498,10 +500,10 @@ export default function TeamPeople({ detail, path, request, self, refresh, reloa
 
   return (
     <div className={['teams-people-tab', big && 'is-big', big && manager && 'is-manager'].filter(Boolean).join(' ')}>
-      {manager && (
+      {manager && open && (
         <InviteForm roles={inviteAs} fresh={fresh} onSend={sendInvites} pending={pending === 'invite'} outcome={outcome} onEdit={() => setOutcome(null)} />
       )}
-      {manager && <TeamLink link={detail.link} domain={detail.domain} pending={Boolean(pending)} onSet={setLink} onOff={turnOffLink} />}
+      {manager && open && <TeamLink link={detail.link} domain={detail.domain} pending={Boolean(pending)} onSet={setLink} onOff={turnOffLink} />}
 
       {/* On a big team the controls stay in reach at row 300: search, then the
           filters or the bulk actions while people are selected, which share
