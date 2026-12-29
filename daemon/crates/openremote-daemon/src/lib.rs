@@ -45,7 +45,6 @@ pub mod link_preview;
 pub mod marketplace;
 pub mod mcp_bridge;
 pub mod mcp_chat;
-pub mod mcp_machines;
 pub mod media;
 mod models;
 mod native_chats;

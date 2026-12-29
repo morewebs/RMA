@@ -14,7 +14,6 @@ mod ios_signin;
 pub mod link;
 pub mod mesh;
 pub mod oauth;
-pub mod orchestration;
 pub mod registry;
 pub mod rpc;
 
