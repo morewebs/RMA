@@ -36,6 +36,7 @@ mod idle_sleep;
 pub mod images;
 pub mod install;
 pub mod instance;
+pub mod keep;
 mod kilo;
 pub mod ledger;
 pub mod lifecycle;

@@ -56,6 +56,14 @@ pub use model::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::{STATE_SCHEMA_VERSION, Store, TrustPolicy};
 
+/// The release of RMA this was built for. Every program of one release says the
+/// same, so a device can tell that another one is behind.
+pub const RELEASE: &str = env!("RMA_RELEASE");
+
+/// The public key RMA's updates are signed with, as the app's own updater holds
+/// it. Empty in a build made without it, which then takes no update.
+pub const UPDATE_KEY: &str = env!("RMA_UPDATE_KEY");
+
 /// This computer's name: COMPUTERNAME on Windows, HOSTNAME when it is
 /// exported, else the kernel's own name. On Linux HOSTNAME is usually a shell
 /// variable that never reaches child processes, so the environment alone

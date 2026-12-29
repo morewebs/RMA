@@ -6,9 +6,12 @@
 //!   gone - the desktop shell owns its lifetime.
 //! - `openremote-daemon serve`: a local standalone daemon for `rma-cli` and
 //!   `rma-mcp` (no Cloud enrollment required, no stdin watchdog).
-//! - `openremote-daemon agent`: a machine's long-running service (systemd
-//!   runs it). No stdin watchdog; exits 78 when this computer isn't in
+//! - `openremote-daemon agent`: a machine's long-running daemon. No stdin
+//!   watchdog; exits 78 when this computer isn't in
 //!   OpenRemote Cloud, so the service manager stops retrying.
+//! - `openremote-daemon keep [--boot]`: what a machine's service manager runs.
+//!   It starts `agent`, starts it again when it ends, and moves it to a newer
+//!   release or back (keep.rs). `--boot` says that it starts with the computer.
 //! - `openremote-daemon enroll <code>`: joins this computer to the account
 //!   that minted the install code.
 //! - `openremote-daemon status`: exits 0 when this computer is in Cloud.
@@ -23,7 +26,7 @@ use std::sync::Arc;
 use openremote_cloud::{Cloud, CloudConfig};
 use openremote_daemon::app::{self, App, AppOptions};
 use openremote_daemon::instance::{self, DaemonMode, InstanceRecord};
-use openremote_daemon::shutdown;
+use openremote_daemon::{keep, shutdown};
 
 /// sysexits' EX_CONFIG (78) for a machine that is not in Cloud: a service
 /// manager stops retrying, because the next start would say the same thing.
@@ -41,7 +44,7 @@ const EX_CONFIG: u8 = 78;
 fn usage_error(why: &str) -> ExitCode {
     eprintln!("openremote-daemon: {why}");
     eprintln!(
-        "usage: openremote-daemon [serve | agent | enroll <code> | status | unenroll | mcp-chat <args> | --version]"
+        "usage: openremote-daemon [serve | agent | keep [--boot] | enroll <code> | status | unenroll | mcp-chat <args> | --version]"
     );
     ExitCode::from(2)
 }
@@ -98,7 +101,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if matches!(
         args.first().map(String::as_str),
-        None | Some("serve" | "agent")
+        None | Some("serve" | "agent" | "keep")
     ) {
         complete_path();
     }
@@ -109,6 +112,9 @@ fn main() -> ExitCode {
         } else {
             ExitCode::FAILURE
         };
+    }
+    if args.first().is_some_and(|command| command == "keep") {
+        return keep::run(&args[1..], &app::default_data_dir());
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -152,7 +158,7 @@ fn main() -> ExitCode {
         Some(version @ ("--version" | "-V")) => match no_arguments(&args, version) {
             Some(refused) => refused,
             None => {
-                println!("openremote-daemon {}", env!("CARGO_PKG_VERSION"));
+                println!("openremote-daemon {}", openremote_core::RELEASE);
                 ExitCode::SUCCESS
             }
         },
@@ -164,7 +170,7 @@ fn main() -> ExitCode {
             Some(refused) => refused,
             None => {
                 println!(
-                    "usage: openremote-daemon [serve | agent | enroll <code> | status | unenroll | mcp-chat <args> | --version]"
+                    "usage: openremote-daemon [serve | agent | keep [--boot] | enroll <code> | status | unenroll | mcp-chat <args> | --version]"
                 );
                 ExitCode::SUCCESS
             }
@@ -286,6 +292,11 @@ async fn serve(mode: DaemonMode) -> ExitCode {
         // fix: exit runs no destructors, so without it every harness child
         // outlives the daemon (opencode serve children have null stdin and
         // never see EOF). Bounded - a wedged child never hangs the exit.
+        // A kept daemon also goes when its keeper is gone, or the next keeper
+        // would start a second one beside it.
+        if keep::kept().is_some() {
+            shutdown::watch_parent(Arc::clone(&app), data_dir.clone());
+        }
         let app = Arc::clone(&app);
         let dir = data_dir.clone();
         tokio::spawn(async move {

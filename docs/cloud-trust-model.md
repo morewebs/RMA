@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-291 rows: 5 Sync, 234 Machine, 48 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+297 rows: 5 Sync, 240 Machine, 48 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier
@@ -79,6 +79,12 @@ sessions.
 | `GET /capabilities` | Machine | learn this machine's daemon version, harnesses (with a plugin App's mark as an image), platforms, and what the daemon can do | change anything |
 | `GET /app-usage` | Machine | read App account labels, plan names, remaining percentages, reset times and credit balances from this machine's Codex, Claude Code and Grok sign-ins | see local-only ChatGPT plan accounts, read credentials or raw billing responses, choose a destination, or run a model turn (Claude Code may be started to ask it for its limits) |
 | `GET /machines` | Machine | see the machines this daemon knows, with their synced chats | see a private chat: `for_peer` filters each machine's session list to chats that run here (`http.rs`) |
+| `GET /machine/status` | Machine | read this computer's name, system, processor type, RMA release, free disk space, whether it is short of memory or processor, how RMA is kept running, and what would take it offline (sleep, sign-out, FileVault) | read a file, a chat or a program's name. The first read in an hour also has this computer ask GitHub which release is the newest |
+| `POST /machine/update` | Machine | move RMA here to a newer release, at once, which stops the chats that work here, or once none does | choose what is installed: the program comes from RMA's own releases, its signature must be made with the updater's key for exactly that file and version, and an older or equal release is refused. A release that does not come online within two minutes is taken back. 409 where RMA runs with its app or nothing would start it again |
+| `DELETE /machine/update` | Machine | drop an update that waits or downloads, or the word of one that failed | stop one that is already restarting (409) |
+| `POST /machine/restart` | Machine | start RMA here again, which stops the chats that work here | restart the computer or another program. 409 where nothing would start RMA again |
+| `GET /machine/log` | Machine | read the last 64 KB of what RMA wrote to its own log here, with known secrets taken out | read any other file. Private chats' ids are taken out, as in the other logs |
+| `PUT /machine/name` | Machine | change this computer's name in the account, 1 to 64 characters | change its system's host name, or another device |
 | `GET /harnesses/{id}/models` | Machine | make this machine probe a harness for its model list (the probe starts the harness CLI briefly) | choose a model, or talk to a harness that is not installed |
 | `POST /harnesses/{id}/catalog/refresh` | Machine | refresh a plugin harness's model catalog on this machine | refresh a harness that is not installed |
 | `GET /harnesses/{id}/settings` | Machine | read an App's native configuration (providers, models, compaction, permissions) and sanitized auth metadata | read API keys, OAuth tokens, or sensitive headers (returned as redacted placeholders) |

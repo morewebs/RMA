@@ -324,7 +324,6 @@ pub(super) fn machine_view(
         sessions: Vec::new(),
         presence: Vec::new(),
         installable: Vec::new(),
-        install_command: None,
     };
     if machine.this_machine {
         view.harnesses = harnesses.to_vec();
@@ -339,11 +338,6 @@ pub(super) fn machine_view(
         for spec in &mut view.installable {
             spec.installing = installing.contains(&spec.harness_id);
         }
-    } else {
-        view.install_command = Some(match machine.platform.as_str() {
-            "windows" => "irm openremote.space/install.ps1 | iex".to_string(),
-            _ => "curl -fsSL openremote.space/install | sh".to_string(),
-        });
     }
     view
 }

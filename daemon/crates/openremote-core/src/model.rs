@@ -1455,10 +1455,6 @@ pub struct MachineView {
     /// agent was present (the daemon runs, or the check-in arrived).
     pub presence: Vec<bool>,
     pub installable: Vec<InstallSpec>,
-    /// The waiting machine's install command, per its OS - the enrollment
-    /// credential rides beside it (the check-in consumes both).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub install_command: Option<String>,
 }
 
 /// Coarse turn outcome for grid-at-a-glance; the harness's own string rides

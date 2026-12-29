@@ -80,7 +80,7 @@ async fn this_machine_is_real_from_the_first_boot() {
 }
 
 #[tokio::test]
-async fn added_machines_wait_and_carry_their_install_command() {
+async fn added_machines_wait() {
     let daemon = start_daemon(&[]).await;
 
     let added = call(
@@ -103,8 +103,6 @@ async fn added_machines_wait_and_carry_their_install_command() {
             .is_some_and(|t| !t.is_empty())
     );
 
-    // The waiting machine's view carries the install command for its OS
-    // (the enrollment token rides beside it - the check-in consumes both).
     let machines = call(&daemon, "GET", "/machines", None).await;
     let waiting = machines
         .body
@@ -114,10 +112,6 @@ async fn added_machines_wait_and_carry_their_install_command() {
         .find(|m| m["machine"]["name"] == "build-box")
         .cloned()
         .expect("waiting machine");
-    assert_eq!(
-        waiting["install_command"],
-        json!("curl -fsSL openremote.space/install | sh")
-    );
     // Nothing is real on it yet: no inventory, no sessions, no presence.
     assert_eq!(waiting["harnesses"].as_array().map(Vec::len), Some(0));
     assert_eq!(waiting["sessions"].as_array().map(Vec::len), Some(0));

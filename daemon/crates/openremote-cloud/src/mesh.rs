@@ -1167,6 +1167,20 @@ pub fn start(
     Some((mesh, relay, refresher))
 }
 
+/// Joining told the account which release this device runs, and an update may
+/// have changed it since. True once the account has the right one.
+async fn tell_release(cloud: &Cloud, mesh: &Mesh, credential: &str) -> bool {
+    let me = mesh.me();
+    let known = mesh.peer(me).and_then(|device| device.app_version);
+    if known.as_deref() == Some(openremote_core::RELEASE) {
+        return true;
+    }
+    let body = json!({"app_version": openremote_core::RELEASE});
+    let me = me.to_string();
+    let told = cloud.registry().patch(credential, &me, &body).await;
+    told.is_ok()
+}
+
 /// Keeps the device list current: at start, when the relay says it
 /// changed, when an unknown device knocks, and every few minutes. A
 /// fetch that keeps failing is surfaced instead of swallowed: after
@@ -1179,6 +1193,7 @@ pub fn start(
 /// slot back here.
 async fn refresh_devices(cloud: Arc<Cloud>, mesh: Arc<Mesh>) {
     let mut surfacer = Surfacer::default();
+    let mut release_told = false;
     loop {
         if let Some(credential) = cloud.device_credential() {
             let ok = match cloud.registry().devices(&credential).await {
@@ -1189,6 +1204,9 @@ async fn refresh_devices(cloud: Arc<Cloud>, mesh: Arc<Mesh>) {
                 }
                 Err(_) => false,
             };
+            if ok && !release_told {
+                release_told = tell_release(&cloud, &mesh, &credential).await;
+            }
             let (phase, error) = cloud.phase_and_error();
             let write = if ok {
                 surfacer
