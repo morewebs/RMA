@@ -100,13 +100,19 @@ test('effort rides the model, and the approval word must still be listed', () =>
   )
 })
 
-test('a folder from another computer does not seed this one', () => {
+test('a chat from another computer names that computer and its folder there', () => {
   const elsewhere = { ...fullChat, executor: 'laptop' }
   assert.deepEqual(chatSetup(elsewhere, { harnesses: HARNESSES, projects: PROJECTS, thisDevice: 'here' }), {
     harness: 'claude',
     model: 'opus-4.5',
     effort: 'high',
     permission: 'acceptEdits',
+    target: 'laptop',
+    workspace: 'C:\\work\\parser',
+  }, 'never as a project of this one, even where a folder has the same path')
+  assert.deepEqual(chatSetup({ harness: 'codex', executor: 'laptop' }, { harnesses: HARNESSES, thisDevice: 'here' }), {
+    harness: 'codex',
+    target: 'laptop',
   })
   // A folder no project holds is not invented into one.
   assert.deepEqual(

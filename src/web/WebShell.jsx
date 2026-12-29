@@ -188,6 +188,8 @@ function Shell({
     archived,
     automations,
     capabilities,
+    capabilitiesFor,
+    lastCapabilities,
     projects,
     thisDevice,
     ensureChat,
@@ -648,11 +650,8 @@ function Shell({
   // The same from a computer's heading in the sidebar: the page stays on the
   // computer it is looking at.
   const newChatOnMachine = (id, { addProject = false } = {}) => {
-    setPresetProject(null)
-    setSetupSeed({ nonce: Date.now(), target: id, leafId: primaryLeafId })
     if (addProject) setAddProjectOpen({ target: id })
-    if (!singlePane) focusPrimary()
-    go('new')
+    openSeed({ target: id })
   }
   const openMachine = (id) => {
     setOpenDevice({ id, nonce: Date.now() })
@@ -929,13 +928,25 @@ function Shell({
 
   const newChatWithSetup = (chatId) => {
     const record = chats?.[chatId] ?? (sessions ?? []).find((s) => s.id === chatId) ?? null
-    const setup = chatSetup(record, {
-      harnesses: (capabilities?.harnesses ?? []).filter(pickable),
-      projects: projects ?? [],
-      thisDevice: machineId ?? thisDevice,
-    })
-    if (!canSeedChat(setup)) return
-    setSetupSeed({ nonce: Date.now(), ...setup, target: record?.executor ?? machineId, leafId: primaryLeafId })
+    const open = (caps) => {
+      const setup = chatSetup(record, {
+        harnesses: (caps?.harnesses ?? []).filter(pickable),
+        projects: projects ?? [],
+        thisDevice: machineId ?? thisDevice,
+      })
+      // A machine that did not answer still opens, where the page says so.
+      if (canSeedChat(setup) || !caps) openSeed(setup)
+    }
+    // The Apps are the chat's own machine's.
+    const machine = record?.executor && record.executor !== machineId ? record.executor : null
+    const known = machine ? lastCapabilities(machine) : capabilities
+    if (known || !machine) open(known)
+    else void capabilitiesFor(machine).then(open)
+  }
+  // A New chat that opens with what `setup` names, on this machine unless it names another.
+  const openSeed = (setup) => {
+    setPresetProject(null)
+    setSetupSeed({ nonce: Date.now(), target: machineId, ...setup, leafId: primaryLeafId })
     if (!singlePane) focusPrimary()
     go('new')
   }
@@ -1008,6 +1019,7 @@ function Shell({
       const record = focusedChatId ? (chats?.[focusedChatId] ?? (sessions ?? []).find((s) => s.id === focusedChatId)) : null
       const setup = record ? chatSetup(record, { projects: projects ?? [], thisDevice: machineId ?? thisDevice }) : null
       if (setup?.projectId) openProject(setup.projectId, record?.executor ?? machineId)
+      else if (setup?.workspace) openSeed(setup)
       else openInFocus('new')
     },
     full,

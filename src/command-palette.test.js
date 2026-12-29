@@ -62,7 +62,7 @@ test('a token event does not rebuild the palette rows', () => {
   // The setup row is the one that reads a chat's own fields, and it is built in
   // a memo keyed on those fields: the record is read per render, but a token
   // that grows the timeline rebuilds nothing (chat-setup.js answers the setup).
-  assert.match(palette, /\[setupFields, capabilities, projects, thisDevice\],/)
+  assert.match(palette, /\[setupFields, setupApps, projects, thisDevice\],/)
   assert.doesNotMatch(palette, /\}, \[kb, sessions, chats,/)
   assert.doesNotMatch(palette, /machinesAnswered, tabs\]\)/, 'the tabs are not a dependency of every row')
   // The two timeline-reading rows are built apart and stabilised by their own

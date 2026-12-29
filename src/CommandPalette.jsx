@@ -189,7 +189,7 @@ export default function CommandPalette({
   // One line on purpose: the stop-everything wiring test reads this call to
   // prove the palette stops teams through the console's one team stop. New
   // names sit before `stopTree`, which stays last.
-  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, api, apiFor, sessionsAnswered, lastCapabilities, stopTree } = useConsole()
+  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, api, apiFor, sessionsAnswered, lastCapabilities, capabilitiesFor, stopTree } = useConsole()
   const sessions = useMemo(() => {
     if (!includeChats) return NO_ROWS
     return cloudChatsOnly ? sessionsForMode(consoleSessions, 'cloud', thisDevice) : consoleSessions
@@ -369,17 +369,27 @@ export default function CommandPalette({
         setupRecord.appAccountId ?? setupRecord.app_account_id,
       ].join('|')
     : ''
+  // Its Apps are those of the machine it runs on.
+  const setupMachine = setupRecord?.executor && setupRecord.executor !== thisDevice ? setupRecord.executor : null
+  const [askedApps, setAskedApps] = useState(null)
+  useEffect(() => {
+    if (!setupMachine || lastCapabilities(setupMachine)) return
+    let left = false
+    void capabilitiesFor(setupMachine).then((caps) => { if (!left) setAskedApps(caps) })
+    return () => { left = true }
+  }, [setupMachine, capabilitiesFor, lastCapabilities])
+  const setupApps = setupMachine ? lastCapabilities(setupMachine) ?? askedApps : capabilities
   const rowSetup = useMemo(
     () =>
       setupRecord
         ? chatSetup(setupRecord, {
-            harnesses: (capabilities?.harnesses ?? []).filter(pickable),
+            harnesses: (setupApps?.harnesses ?? []).filter(pickable),
             projects: projects ?? [],
             thisDevice,
           })
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [setupFields, capabilities, projects, thisDevice],
+    [setupFields, setupApps, projects, thisDevice],
   )
 
   const everything = useMemo(() => {

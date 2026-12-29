@@ -207,6 +207,7 @@ function Shell() {
     firstNameFor,
     capabilities,
     capabilitiesFor,
+    lastCapabilities,
     projects,
     thisDevice,
     refreshConnections,
@@ -1304,39 +1305,28 @@ function Shell() {
     if (addProject) setAddProjectOpen({ target: id })
     if (isMobile) chooseMobileMachine(id)
     else if (id) keepMode('cloud')
-    setPresetProject(null)
-    setSetupSeed({ nonce: Date.now(), leafId: leaves(layout.root).find(p => p.view === null).id, target: id })
-    focusPrimary()
-    navigate('new')
-    closeSidebarOverlay()
+    openSeed({ target: id })
   }
   const newChatWithSetup = (chatId) => {
     const record = chats?.[chatId] ?? (sessions ?? []).find((s) => s.id === chatId) ?? null
-    const openSeed = (setup, extra = null) => {
-      if (!canSeedChat(setup)) return
-      setSetupSeed({ nonce: Date.now(), ...setup, leafId: leaves(layout.root).find(p => p.view === null).id, ...extra })
-      focusPrimary()
-      navigate('new')
-      closeSidebarOverlay()
+    const open = (caps) => {
+      const setup = chatSetup(record, {
+        harnesses: (caps?.harnesses ?? []).filter(pickable),
+        projects: projects ?? [],
+        thisDevice,
+      })
+      // A machine that did not answer still opens, where the page says so.
+      if (canSeedChat(setup) || !caps) openSeed(setup)
     }
-    if (record?.executor && record.executor !== thisDevice) {
-      void capabilitiesFor(record.executor).then((caps) => {
-        if (!caps) return
-        const remoteSetup = chatSetup(record, {
-          harnesses: (caps?.harnesses ?? []).filter(pickable),
-          projects: projects ?? [],
-          thisDevice,
-        })
-        openSeed(remoteSetup, { target: record.executor })
-      }).catch(() => {})
-      return
-    }
-    const setup = chatSetup(record, {
-      harnesses: (capabilities?.harnesses ?? []).filter(pickable),
-      projects: projects ?? [],
-      thisDevice,
-    })
-    if (!canSeedChat(setup)) return
+    // The Apps are the chat's own machine's.
+    const machine = record?.executor && record.executor !== thisDevice ? record.executor : null
+    const known = machine ? lastCapabilities(machine) : capabilities
+    if (known || !machine) open(known)
+    else void capabilitiesFor(machine).then(open)
+  }
+  // A New chat that opens with what `setup` names.
+  const openSeed = (setup) => {
+    setPresetProject(null)
     setSetupSeed({ nonce: Date.now(), ...setup, leafId: leaves(layout.root).find(p => p.view === null).id })
     focusPrimary()
     navigate('new')
@@ -1354,6 +1344,7 @@ function Shell() {
       const record = focusedChatId ? (chats?.[focusedChatId] ?? (sessions ?? []).find((s) => s.id === focusedChatId)) : null
       const setup = record ? chatSetup(record, { projects: projects ?? [], thisDevice }) : null
       if (setup?.projectId) newChatIn(setup.projectId)
+      else if (setup?.workspace) openSeed(setup)
       else openInFocus('new')
     },
     activeKeys,

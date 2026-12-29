@@ -8,7 +8,7 @@
 // race.js, and this only renders them, so a refusal is decided before a
 // single chat is created.
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { workspaceName } from './state/reducer.js'
@@ -22,7 +22,7 @@ import {
   RACE_MAX,
   racePlan,
   raceSummary,
-  raceWorkspace,
+  racePlace,
   racerBusy,
   lateCreate,
   putAwayLateChat,
@@ -69,7 +69,7 @@ function stateWords(racer) {
 }
 
 export default function RaceModal({ free, focusChat = null, onClose, onStarted }) {
-  const { api, capabilities, createChat, sendPrompt, stopChat, setChatArchived, chats, sessions, thisDevice } =
+  const { apiFor, capabilities, capabilitiesFor, lastCapabilities, devices, createChat, sendPrompt, stopChat, setChatArchived, chats, sessions, thisDevice } =
     useConsole()
   const panelRef = useRef(null)
   const [prompt, setPrompt] = useState('')
@@ -83,6 +83,8 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
   const runRef = useRef(null)
   // The prompt the race started with: a retry sends exactly that.
   const textRef = useRef('')
+  // Where it started: a retry goes to the same place.
+  const placeRef = useRef(null)
   // Called off: a chat that comes up after this is stopped, not shown.
   const cancelledRef = useRef(false)
   // The chats whose panes the shell has opened, so none is opened twice.
@@ -107,7 +109,7 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
   // A create whose answer never came back may still bring its chat up once
   // the dialog is gone, so leaving asks after it a little longer.
   const putAwayLate = (requestId) => {
-    void putAwayLateChat(requestId, { receipt: (id) => api.receipt(id), discard })
+    void putAwayLateChat(requestId, { receipt: (id) => apiFor(placeRef.current?.machine ?? null).receipt(id), discard })
   }
   const leave = () => {
     for (const racer of runRef.current ?? []) {
@@ -124,8 +126,29 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
     if (!busy) leave()
   })
 
+  // Where every race chat starts: beside the chat in focus, in its folder and
+  // on its machine, said out loud so the answer is never a surprise. It is
+  // fixed when the race starts: the race's own panes take the focus as they
+  // open, and a retry must start where the others did.
+  const record = focusChat
+    ? (chats?.[focusChat] ?? (sessions ?? []).find((session) => session.id === focusChat) ?? null)
+    : null
+  const focusPlace = racePlace(record, thisDevice)
+  const { workspace, machine } = placeRef.current ?? focusPlace
+  const machineName = machine ? devices?.find(({ id }) => id === machine)?.name ?? 'its machine' : null
+  // Another machine's Apps: what it answered last, until it answers now.
+  const [asked, setAsked] = useState({ machine: null, caps: null })
+  useEffect(() => {
+    if (!machine) return
+    let left = false
+    void capabilitiesFor(machine).then((caps) => { if (!left) setAsked({ machine, caps }) })
+    return () => { left = true }
+  }, [machine, capabilitiesFor])
+  const answered = !machine || asked.machine === machine
+  const apps = (machine ? (answered && asked.caps) || lastCapabilities(machine) : capabilities)?.harnesses ?? null
+
   const plan = racePlan({
-    offerable: capabilities?.harnesses ?? [],
+    offerable: apps ?? [],
     chosen,
     // The shell passes the window's free panes; with no number the roomiest
     // answer is assumed, and the plan still refuses on every other ground.
@@ -138,17 +161,6 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
   // Retrying every App that failed needs a pane for each one without a chat.
   const panesWanted = failed.filter((racer) => racer.id == null).length
   const canRetryAll = !busy && failed.length > 0 && panesWanted <= (free ?? RACE_MAX)
-
-  // The folder every race chat starts in: the one the chat in focus runs in,
-  // or the home folder, said out loud so the answer is never a surprise. It is
-  // fixed when the race starts: the race's own panes take the focus as they
-  // open, and a retry must start where the others did.
-  const record = focusChat
-    ? (chats?.[focusChat] ?? (sessions ?? []).find((session) => session.id === focusChat) ?? null)
-    : null
-  const focusPlace = raceWorkspace(record, thisDevice)
-  const placeRef = useRef(null)
-  const { workspace, elsewhere } = placeRef.current ?? focusPlace
 
   const commit = (next) => {
     runRef.current = next
@@ -176,7 +188,9 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
     // screen with nothing in it.
     create: async (harness, requestId) => {
       try {
-        return await createChat('', placeRef.current?.workspace ?? null, harness, null, false, null, null, { requestId })
+        return await createChat('', placeRef.current?.workspace ?? null, harness, null, false, null, null, {
+          requestId, deviceId: placeRef.current?.machine ?? null, synced: Boolean(placeRef.current?.machine),
+        })
       } catch (err) {
         // Called off while it booted, and no answer: nobody is left to retry it.
         if (cancelledRef.current && err?.requestId) putAwayLate(err.requestId)
@@ -267,11 +281,9 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
         </div>
         <p className="dv-modal-hint">
           One prompt, one chat per app, side by side, so the answers compare at a glance.
-          {elsewhere
-            ? ' The chat in focus runs on another computer, so each starts in your home folder here.'
-            : workspace
-              ? ` Each starts in ${workspaceName(workspace)}.`
-              : ' Each starts in your home folder.'}
+          {' Each starts in '}
+          {workspace ? <span className="pv">{workspaceName(workspace)}</span> : machine ? 'the home folder' : 'your home folder'}
+          {machine && <> on <span className="pv">{machineName}</span></>}.
         </p>
 
         <label className="race-field">
@@ -296,7 +308,11 @@ export default function RaceModal({ free, focusChat = null, onClose, onStarted }
         </div>
         <div className="race-list">
           {plan.offerable.length === 0 && (
-            <p className="race-empty">No app is installed on this machine yet.</p>
+            <p className="race-empty" role="status">
+              {apps ? 'No app is installed on this machine yet.'
+                : answered ? <><span className="pv">{machineName}</span> did not answer.</>
+                  : <>Asking <span className="pv">{machineName}</span> which apps it has</>}
+            </p>
           )}
           {plan.offerable.map((harness) => {
             const racer = run?.find((one) => one.harness === harness.id) ?? null
