@@ -9,19 +9,46 @@ const NOT_A_PROJECT = /^(\/|[a-z]:[\\/]?|\/root|\/(home|users)\/[^/]+|[a-z]:[\\/
 const ABSOLUTE = /^(\/|[a-z]:[\\/]|\\\\)/i
 const trimmed = (path) => String(path ?? '').trim().replace(/(?<=[^\\/:])[\\/]+$/, '')
 
-/** Last used first, then this Machine's chat folders newest first, then the rest. */
-export function recentProjects({ last = null, sessions = [], recents = [], projects = [] } = {}) {
-  const chats = sessions.filter((s) => !s.executor).sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))
+/**
+ * A place is a folder and the Machine it is on, null for this one. Its key is
+ * what the menu and the last choice name it by: the path alone on this Machine.
+ */
+export const placeKey = (place) => (!place ? null : place.machine ? JSON.stringify([place.machine, place.path]) : place.path)
+export function placeOf(key) {
+  if (!key?.startsWith('[')) return key ? { path: key, machine: null } : null
+  try {
+    const [machine, path] = JSON.parse(key)
+    return typeof machine === 'string' && typeof path === 'string' ? { path, machine } : null
+  } catch { return null }
+}
+
+/**
+ * Last used first, then the folders of chats newest first, then the rest.
+ * `machines` are the other Machines a chat can start on now: a folder on any
+ * other is left out.
+ */
+export function recentPlaces({ last = null, sessions = [], recents = [], projects = [], machines = [] } = {}) {
+  const here = (path) => ({ path, machine: null })
+  const chats = [...sessions].sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))
+    .map((s) => ({ path: s.workspace, machine: s.executor ?? null }))
   const found = []
-  for (const raw of [last, ...chats.map((s) => s.workspace), ...recents, ...projects.flatMap((p) => p.folders ?? [])]) {
-    const path = trimmed(raw)
+  for (const place of [last, ...chats, ...recents.map(here), ...projects.flatMap((p) => p.folders ?? []).map(here)]) {
+    const path = trimmed(place?.path)
+    const machine = place?.machine ?? null
     if (!ABSOLUTE.test(path) || NOT_A_PROJECT.test(path)) continue
-    if (!found.some((other) => samePath(other, path))) found.push(path)
+    if (machine && !machines.some(({ id }) => id === machine)) continue
+    if (!found.some((other) => other.machine === machine && samePath(other.path, path))) found.push({ path, machine })
   }
   return found.slice(0, MAX_PROJECTS)
 }
 
 export const projectName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 
-/** A folder menu's rows. `veiled` and the path's own line are what Privacy mode blurs. */
-export const folderItems = (folders) => folders.map((path) => ({ id: path, name: projectName(path), veiled: true, path }))
+/**
+ * A folder menu's rows, each naming its Machine when that is another one.
+ * `veiled` and the path's own line are what Privacy mode blurs.
+ */
+export const folderItems = (places, machines = []) => places.map((place) => {
+  const machine = place.machine && machines.find(({ id }) => id === place.machine)?.name
+  return { id: placeKey(place), name: projectName(place.path), veiled: true, path: machine ? `${machine}  ${place.path}` : place.path }
+})

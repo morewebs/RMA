@@ -32,7 +32,9 @@ test('keyboard.jsx registers palette sources and hardware shortcuts on mobile', 
 
 test('NewChat guards addProjectOpen against missing or offline machines', () => {
   const compose = read('./NewChat.jsx')
-  assert.match(compose, /if \(missingMachine \|\| targetOffline \|\| connection\.state !== 'connected'\)/)
+  // The machine is the one the + belongs to, or the one the page is on.
+  assert.match(compose, /const missing = cloudMode && !item && \(needsMachine \|\| Boolean\(at\)\)/)
+  assert.match(compose, /if \(missing \|\| \(at && item && !item\.online\) \|\| connection\.state !== 'connected'\)/)
   assert.match(compose, /picking && !missingMachine && !targetOffline && createPortal\(/)
 })
 

@@ -534,7 +534,7 @@
 
 .sb-machine > .sb-project-new:disabled {
   color: var(--text-4, var(--text-3));
-  cursor: default;
+  cursor: auto;
 }
 
 .sb-machine-head:focus-visible {
