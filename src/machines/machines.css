@@ -325,6 +325,8 @@
 .mc-who .mc-title { font: 600 20px/28px var(--font-sans); overflow-wrap: anywhere; }
 .mc-title:focus { outline: none; }
 .mc-menu { position: relative; flex: none; }
+/* Its rows say what stops, which is never cut off. */
+.nc-menu.ca-add-menu.mc-choice:not(.is-phone) { width: max-content; }
 
 .mc-back {
   display: inline-flex;

@@ -46,13 +46,13 @@ function UpdateChoice({ label, many = false, chats, terminals, busy, onChoose })
         <PickerMenu
           label={label}
           presentation="actions"
+          className="mc-choice"
           hideSearch
           align="right"
           items={[
             ...(chats > 0 ? [{
               id: 'idle',
-              name: `When ${many ? 'their' : 'its'} ${chats === 1 ? 'chat finishes' : 'chats finish'}`,
-              detail: terminals > 0 ? `Stops ${endsWords(0, terminals)}` : undefined,
+              name: `When ${many ? 'their' : 'its'} ${chats === 1 ? 'chat finishes' : 'chats finish'}${terminals > 0 ? `, stops ${endsWords(0, terminals)}` : ''}`,
             }] : []),
             { id: 'now', name: `Now, stops ${ends}` },
           ]}
