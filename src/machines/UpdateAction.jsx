@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { ArrowCircleUp } from '@phosphor-icons/react'
 import PickerMenu from '../PickerMenu.jsx'
-import { errorCopy } from '../error-copy.js'
+import { consoleError, errorCopy } from '../error-copy.js'
 import { useConsole } from '../state/console.jsx'
 import { endsWords, updateFor, updatesLater } from './machine-line.js'
 import { Row } from './parts.jsx'
@@ -135,11 +135,14 @@ export function UpdateAll({ rows, refresh, children = null }) {
           terminals={terminals}
           busy={busy}
           onChoose={(when) => run(async () => {
-            const failed = (await Promise.allSettled(behind.map(async ({ device, version }) => {
-              await startUpdate(apiFor(device.id === thisDevice ? null : device.id), version, when)
-              await refresh(device.id)
-            }))).find((result) => result.status === 'rejected')
-            if (failed) throw failed.reason
+            const failed = (await Promise.all(behind.map(async ({ device, version }) => {
+              try {
+                await startUpdate(apiFor(device.id === thisDevice ? null : device.id), version, when)
+                await refresh(device.id)
+                return null
+              } catch (err) { return `${device.name}: ${errorCopy(err)}` }
+            }))).filter(Boolean)
+            if (failed.length) throw consoleError(failed.join(' '))
           })}
         />
       </>}

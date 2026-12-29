@@ -3,7 +3,7 @@
 //
 // A toast is { title, body, from, tone, key, duration, sticky, urgent, group,
 // groupLimit } plus whatever its sender wants back (chatId, actions, render).
-// `key` replaces a toast in place. `urgent` marks a request: it makes room in
+// `onGone` hears when it left, or never came. `key` replaces a toast in place. `urgent` marks a request: it makes room in
 // a full stack and waits ahead of everything else.
 
 export const MAX_VISIBLE = 4
@@ -64,13 +64,16 @@ export function createToastStore({
   }
 
   function dismiss(id) {
+    const waited = queue.find((toast) => toast.id === id)
     queue = queue.filter((toast) => toast.id !== id)
+    waited?.onGone?.()
     const found = list.find((toast) => toast.id === id)
     if (!found || found.leaving) return
     stop(id)
     publish(list.map((toast) => (toast.id === id ? Object.freeze({ ...toast, leaving: true }) : toast)))
     setTimer(() => publish(list.filter((toast) => toast.id !== id)), EXIT_MS)
     promote()
+    found.onGone?.()
   }
 
   function wait(toast) {
@@ -79,7 +82,8 @@ export function createToastStore({
     else queue.splice(at, 0, toast)
     if (queue.length <= MAX_QUEUED) return
     const spare = queue.findIndex((other) => !other.urgent)
-    queue.splice(spare < 0 ? queue.length - 1 : spare, 1)
+    const [left] = queue.splice(spare < 0 ? queue.length - 1 : spare, 1)
+    left.onGone?.()
   }
 
   function push(input) {
@@ -99,6 +103,7 @@ export function createToastStore({
         publish(list.map((other) => (other === same ? toast : other)))
         start(toast)
       }
+      if (same.onGone !== toast.onGone) same.onGone?.()
       return toast.id
     }
     if (toast.group && toast.groupLimit) {
@@ -124,8 +129,7 @@ export function createToastStore({
   }
 
   function clear(which = () => true) {
-    queue = queue.filter((toast) => !which(toast))
-    for (const toast of [...list]) if (which(toast)) dismiss(toast.id)
+    for (const toast of [...queue, ...list]) if (which(toast)) dismiss(toast.id)
   }
 
   // Countdowns stop while anything holds them: the pointer, the focus, a

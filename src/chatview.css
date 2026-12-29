@@ -1400,7 +1400,7 @@ html[data-reduce-motion] .cv-caret {
   color: var(--text-1);
 }
 
-.cv-dev-chip:disabled { opacity: .6; }
+.cv-dev-chip[aria-disabled] { opacity: .6; }
 .cv-dev-chip svg {
   color: var(--text-3);
 }

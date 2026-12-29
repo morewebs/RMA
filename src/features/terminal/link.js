@@ -10,7 +10,9 @@ const POLL_MS = 250
 const IN_FLIGHT = 3
 const PART = 64 * 1024
 /** Typed this long ago and never confirmed, it is not typed any more: by now it could do harm. */
-const STALE_MS = 8000
+export const STALE_MS = 8000
+/** Typing that gets no answer for this long goes into silence, and the screen says so. */
+const SILENT_MS = 4000
 /** Shorter gaps than this are nobody's business. */
 const AWAY_MS = 700
 const SIZE_MS = 80
@@ -43,7 +45,7 @@ const sameSize = (a, b) => Boolean(a && b) && a.cols === b.cols && a.rows === b.
 export function createLink({ client, id, screen, opened = null, onChange = () => {}, turns = longWaits, now = Date.now, later = setTimeout, cancel = clearTimeout }) {
   const stop = new AbortController()
   const { signal } = stop
-  let state = Object.freeze({ phase: opened ? 'live' : 'opening', title: null, ended: null, mine: Boolean(opened), size: opened })
+  let state = Object.freeze({ phase: opened ? 'live' : 'opening', title: null, ended: null, mine: Boolean(opened), size: opened, lost: false })
   let place = opened ? 0 : null
   let about = null
   let replays = 0
@@ -123,11 +125,12 @@ export function createLink({ client, id, screen, opened = null, onChange = () =>
     failingSince = null
     if (state.phase !== 'gone') set({ phase: 'live' })
   }
-  const failed = (err) => {
+  // Silence began when the request left, not when it was given up.
+  const failed = (err, since = now()) => {
     if (signal.aborted) return false
     if (err?.code === 'gone') { set({ phase: 'gone' }); return false }
     if (tooOld(err)) { set({ phase: 'old' }); return false }
-    failingSince ??= now()
+    failingSince ??= since
     if (now() - failingSince >= AWAY_MS || !isAway(err)) set({ phase: 'away' })
     return true
   }
@@ -174,6 +177,8 @@ export function createLink({ client, id, screen, opened = null, onChange = () =>
   }
   async function post(part) {
     while (flying.has(part) && !signal.aborted) {
+      const sent = now()
+      const silence = later(() => { if (!signal.aborted && state.phase === 'live') { failingSince ??= sent; set({ phase: 'away' }) } }, SILENT_MS)
       try {
         const answer = await client.input(id, { writer: part.writer, number: part.number, from: place, about }, part.bytes, signal)
         if (!flying.delete(part)) return
@@ -182,10 +187,14 @@ export function createLink({ client, id, screen, opened = null, onChange = () =>
         pump()
         return
       } catch (err) {
-        if (!failed(err)) return forget()
-        if (now() - part.at > STALE_MS || !isAway(err)) return forget()
+        if (!failed(err, sent)) return forget()
+        if (now() - part.at > STALE_MS || !isAway(err)) {
+          // Another part may have said so already.
+          if (flying.has(part)) { forget(); set({ phase: 'away', lost: true }) }
+          return
+        }
         await new Promise((resolve) => later(resolve, 400))
-      }
+      } finally { cancel(silence) }
     }
   }
   function pump() {
@@ -207,6 +216,7 @@ export function createLink({ client, id, screen, opened = null, onChange = () =>
     type(bytes) {
       if (state.phase !== 'live' || state.ended !== null) return false
       this.claim()
+      set({ lost: false })
       waiting.push(bytes)
       pump()
       return true

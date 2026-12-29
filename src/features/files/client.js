@@ -20,8 +20,14 @@ export function tooOld(err) {
 const LOST_FILE = ['AbortError', 'NotReadableError', 'NotFoundError']
 export const isAway = (err) => !LOST_FILE.includes(err?.name) && !err?.code && (!err?.status || [408, 425, 429, 502, 503, 504].includes(err.status))
 
+/** The daemon's words when this device itself has no connection. */
+const CUT_OFF = /^this device is offline$/i
+
 /** What went wrong, for a person. A coded answer is already a sentence about their files. */
 export function fileProblem(err, machineName = null) {
+  if (err?.code === 'key-changed') return `${machineName ?? 'That machine'} has a new key, so nothing connects to it.`
+  if (err?.code === 'not-yours') return `${machineName ?? 'That machine'} is no longer in your account.`
+  if (CUT_OFF.test(err?.message ?? '')) return 'This device is not connected to your machines.'
   if (err?.code && err?.status && err.message) return err.message
   // A machine's own name stays as it is written; `this computer` begins a sentence here.
   if (machineName && isAway(err)) return `${machineName.replace(/^(this|its) /, (word) => word[0].toUpperCase() + word.slice(1))} does not answer.`

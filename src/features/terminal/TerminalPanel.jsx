@@ -11,12 +11,14 @@ import { PhoneAction, usePhoneHeader } from '../../phone/PhoneHeader.jsx'
 import { actionForCombo, comboFromEvent } from '../../shortcuts.js'
 import { toastStore } from '../../toasts.js'
 import { visit } from '../../visit-site.js'
+import { fileProblem } from '../files/client.js'
 import Said from '../files/Said.jsx'
 import { isInside, nameOf, samePath } from '../files/paths.js'
 import { useStore } from '../files/use-store.js'
 import '../files/files.css'
 import Keys from './Keys.jsx'
 import { terminalsClient } from './client.js'
+import { typesElsewhere } from './focus.js'
 import { frontOf, keepLetterSize, letterSize, setFront, terminalsOf } from './kept.js'
 import Screen, { pasteable } from './Screen.jsx'
 import { takeTerminal } from './open-terminal.js'
@@ -37,7 +39,7 @@ const OWN_KEYS = new Set(['terminal-new', 'terminal-next', 'terminal-previous'])
 export default function TerminalPanel({ api, machine, only = null, place, phone, dense = false, picker = null, request = null, chatId = null, onClose = null, onReopen = null }) {
   const client = useMemo(() => terminalsClient(api), [api])
   const terminals = useMemo(() => terminalsOf(machine.key, client), [machine.key, client])
-  const { phase, seen, tabs: all, shells } = useStore(terminals, terminals.get)
+  const { phase, why, seen, tabs: all, shells } = useStore(terminals, terminals.get)
   const tabs = useMemo(() => (only ? all.filter((tab) => tab.folder && isInside(only, tab.folder)) : all), [all, only])
   const words = useMemo(() => tabWords(tabs), [tabs])
   const [chosen, setChosen] = useState(() => frontOf(place))
@@ -50,6 +52,7 @@ export default function TerminalPanel({ api, machine, only = null, place, phone,
   const screens = useRef(new Map())
   const visited = useRef([])
   const strip = useRef(null)
+  const root = useRef(null)
   const header = usePhoneHeader()
   const { bindings } = useKeyboard()
 
@@ -74,7 +77,7 @@ export default function TerminalPanel({ api, machine, only = null, place, phone,
     if (phone) screens.current.get(next)?.focus()
   }
   const bringBack = (tab, undo) => {
-    if (!undo()) return
+    if (!undo()) { toastStore.push({ title: 'That terminal has ended already' }); return }
     choose(tab.key)
     if (only) onReopen?.()
   }
@@ -82,9 +85,9 @@ export default function TerminalPanel({ api, machine, only = null, place, phone,
     const i = tabs.indexOf(tab)
     if (tab.key === key) choose((tabs[i + 1] ?? tabs[i - 1])?.key ?? null)
     const last = Boolean(only) && tabs.length === 1
-    void terminals.close(tab.key, (undo, { away }) => {
+    void terminals.close(tab.key, (undo, { away, over }) => {
       const title = away ? `${words[i]} closes when ${machine.name} is back` : `Closed ${words[i]}`
-      const note = { title, key: `terminal:${tab.key}`, duration: UNDO_MS, actions: [{ label: 'Undo', run: () => bringBack(tab, undo) }] }
+      const note = { title, key: `terminal:${tab.key}`, duration: UNDO_MS, onGone: over, actions: [{ label: 'Undo', run: () => bringBack(tab, undo) }] }
       // The panel is gone with the last one, and what it would say with it.
       if (phone && !last) setSaid(note)
       else toastStore.push(note)
@@ -112,22 +115,44 @@ export default function TerminalPanel({ api, machine, only = null, place, phone,
   useEffect(() => { if (phase === 'ready' && machine.online) arrive() }, [phase, machine.online, request])
   // One that ended well leaves by itself, as in any other terminal.
   const over = tabs.find((tab) => tab.ended === 0)
-  const leave = useEffectEvent((tab) => close(tab))
+  const aside = useRef(false)
+  const leave = useEffectEvent((tab) => {
+    const at = document.activeElement
+    aside.current = tab.key === key && at !== document.body && !root.current?.contains(at)
+    close(tab)
+  })
   useEffect(() => { if (over) leave(over) }, [over])
 
   // ---- the keyboard
   const tabButton = () => strip.current?.querySelector('[aria-selected="true"]')
   const onTabs = () => Boolean(strip.current?.contains(document.activeElement))
-  // Whoever goes through the tabs with the arrow keys stays on the tabs.
+  // Whoever goes through the tabs with the arrow keys stays on the tabs, and
+  // whoever is elsewhere stays there when a terminal ends by itself.
+  const walking = useRef(false)
   const focusFront = useEffectEvent(() => {
     if (phone) return
-    const stay = onTabs()
-    requestAnimationFrame(() => { if (stay) tabButton()?.focus(); else screen()?.focus() })
+    const stay = walking.current && onTabs()
+    const leaveIt = aside.current
+    walking.current = false
+    aside.current = false
+    requestAnimationFrame(() => {
+      if (leaveIt || typesElsewhere(root.current)) return
+      if (stay) tabButton()?.focus()
+      else screen()?.focus()
+    })
   })
   useLayoutEffect(() => { if (key) focusFront() }, [key])
   // Its name grows once the shell says where it is.
   const name = front ? words[at] : null
-  useLayoutEffect(() => { if (name) tabButton()?.closest('.tm-tab').scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [key, name])
+  const inView = () => tabButton()?.closest('.tm-tab').scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  useLayoutEffect(() => { if (name) inView() }, [key, name])
+  const onStrip = useEffectEvent(inView)
+  useEffect(() => {
+    if (!strip.current) return undefined
+    const watch = new ResizeObserver(() => onStrip())
+    watch.observe(strip.current)
+    return () => watch.disconnect()
+  }, [phone])
   const step = (by) => { if (tabs.length > 1) choose(tabs[(at + by + tabs.length) % tabs.length].key) }
   const actionOf = (event) => { const combo = comboFromEvent(event, isMac); return combo && actionForCombo(bindings, combo) }
   // Ctrl belongs to the shell. The app keeps the keys of its terminals and the
@@ -156,6 +181,10 @@ export default function TerminalPanel({ api, machine, only = null, place, phone,
     const timer = setTimeout(() => setCopied(false), COPIED_MS)
     return () => clearTimeout(timer)
   }, [copied])
+
+  // On a phone a card would cover which machine this is and whether it answers.
+  const say = (note) => setSaid((now) => (note ? { ...note, site: true } : now?.site ? null : now))
+  useEffect(() => () => said?.onGone?.(), [said])
 
   // ---- the menus
   const shellItems = () => shells.map((shell) => ({ label: shell.name, onSelect: () => open(shell.id) }))
@@ -213,7 +242,7 @@ export default function TerminalPanel({ api, machine, only = null, place, phone,
               onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); close(tab) } }}
               onKeyDown={(event) => {
                 const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
-                if (by) { event.preventDefault(); step(by) } else if (event.key === 'Delete') { event.preventDefault(); close(tab) }
+                if (by) { event.preventDefault(); walking.current = true; step(by) } else if (event.key === 'Delete') { event.preventDefault(); walking.current = true; close(tab) }
               }}><span className="pv">{words[i]}</span></button>
             <button type="button" className="tm-tab-x" tabIndex={-1} aria-label={`Close ${words[i]}`} title="Close" onClick={() => close(tab)}><X size={12} /></button>
           </span>
@@ -229,6 +258,8 @@ export default function TerminalPanel({ api, machine, only = null, place, phone,
   let note = null
   if (phase === 'old') {
     note = <div className="fm-note"><p>A terminal on <span className="pv">{machine.name}</span> needs a newer RMA there.</p><button type="button" className="fm-act" onClick={() => requestApp('machine', { id: machine.id })}>Update it in Machines</button></div>
+  } else if (why) {
+    note = <div className="fm-note" role="alert"><p>{fileProblem(why, machine.name)}</p><button type="button" className="fm-act" onClick={() => requestApp('machine', { id: machine.id })}>Look at it in Machines</button></div>
   } else if (!machine.online ? !tabs.length : phase === 'away') {
     note = <div className="fm-note" role="status"><p><span className="pv">{machine.name}</span> does not answer.</p><p className="fm-quiet">Its terminals open here as soon as it is back.</p></div>
   } else if (phase === 'loading') {
@@ -238,7 +269,7 @@ export default function TerminalPanel({ api, machine, only = null, place, phone,
   }
 
   return (
-    <div className={`fm tm${phone ? ' fm--phone' : ''}${dense ? ' fm--dense' : ''}`} onKeyDown={onKeyDown}>
+    <div className={`fm tm${phone ? ' fm--phone' : ''}${dense ? ' fm--dense' : ''}`} ref={root} onKeyDown={onKeyDown}>
       {bar}
       <div className="tm-body" data-swipe-ignore="" data-sheet-ignore="">
         {note ?? drawn.map((tab) => (
@@ -246,7 +277,7 @@ export default function TerminalPanel({ api, machine, only = null, place, phone,
             client={client} terminals={terminals} tab={tab} active={tab.key === key} online={machine.online} seen={seen} phone={phone} machineName={machine.name}
             size={size} onSize={(next) => { setSize(next); keepLetterSize(next) }} ctrl={ctrl} onCtrl={setCtrl} onPicked={setPicked} keeps={keeps}
             onAgain={() => again(tab)} onHome={only ? null : () => terminals.patch(tab.key, { folder: null, asked: { ...tab.asked, folder: null } })} onClose={() => close(tab)} onMenu={screenMenu}
-            onLink={(url) => void visit(url, { machine: machine.id, name: machine.name, chatId })} />
+            onLink={(url) => void visit(url, { machine: machine.id, name: machine.name, chatId, ...(phone ? { say } : {}) })} />
         ))}
       </div>
       {phone && <Said said={said} onDone={() => setSaid(null)} />}

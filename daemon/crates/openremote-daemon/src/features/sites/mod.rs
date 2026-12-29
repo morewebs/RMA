@@ -106,8 +106,14 @@ impl Sites {
 enum Trouble {
     #[error("{0}")]
     Unknown(String),
+    /// Its key is not the one this account knew.
+    #[error("{0}")]
+    KeyChanged(String),
     #[error("{0}")]
     Offline(String),
+    /// This computer itself has no connection.
+    #[error("{0}")]
+    CutOff(String),
     #[error("{0}")]
     TooOld(String),
     #[error("nothing answers on port {0} there")]
@@ -126,7 +132,9 @@ impl Trouble {
     fn code(&self) -> &'static str {
         match self {
             Self::Unknown(_) => "unknown",
+            Self::KeyChanged(_) => "key-changed",
             Self::Offline(_) => "offline",
+            Self::CutOff(_) => "cut-off",
             Self::TooOld(_) => "too-old",
             Self::Silent(_) => "silent",
             Self::Refused(_) => "refused",
@@ -141,11 +149,11 @@ impl From<MeshError> for Trouble {
     fn from(error: MeshError) -> Self {
         let words = error.to_string();
         match error {
-            MeshError::Unknown | MeshError::KeyChanged(_) => Self::Unknown(words),
+            MeshError::Unknown => Self::Unknown(words),
+            MeshError::KeyChanged(_) => Self::KeyChanged(words),
+            MeshError::CutOff | MeshError::NotConnected => Self::CutOff(words),
             MeshError::TooOld(_) => Self::TooOld(words),
-            MeshError::Offline(_) | MeshError::CutOff | MeshError::Unreachable(_) => {
-                Self::Offline(words)
-            }
+            MeshError::Offline(_) | MeshError::Unreachable(_) => Self::Offline(words),
             _ => Self::Failed(words),
         }
     }
@@ -155,8 +163,10 @@ impl IntoResponse for Trouble {
     fn into_response(self) -> Response {
         let status = match self {
             Self::Unknown(_) => StatusCode::NOT_FOUND,
-            Self::Offline(_) => StatusCode::SERVICE_UNAVAILABLE,
-            Self::TooOld(_) | Self::Taken(_) | Self::TooMany => StatusCode::CONFLICT,
+            Self::Offline(_) | Self::CutOff(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::KeyChanged(_) | Self::TooOld(_) | Self::Taken(_) | Self::TooMany => {
+                StatusCode::CONFLICT
+            }
             Self::Refused(_) => StatusCode::FORBIDDEN,
             Self::Silent(_) | Self::Failed(_) => StatusCode::BAD_GATEWAY,
         };
@@ -224,7 +234,7 @@ async fn open(State(app): State<Arc<App>>, Json(body): Json<OpenBody>) -> Respon
 async fn opened(app: &Arc<App>, body: OpenBody) -> Result<Site, Trouble> {
     let OpenBody { machine, port, at } = body;
     let mesh = app.cloud.mesh().ok_or_else(|| {
-        Trouble::Offline("this computer is not connected to your other machines".into())
+        Trouble::CutOff("this computer is not connected to your other machines".into())
     })?;
     knock(&mesh, machine, port).await?;
     let _turn = app.sites.turn.lock().await;

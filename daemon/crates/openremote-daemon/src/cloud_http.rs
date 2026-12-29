@@ -625,7 +625,13 @@ pub async fn passthrough(
             json_error(StatusCode::SERVICE_UNAVAILABLE, &e.to_string())
         }
         Err(e @ (MeshError::Unknown | MeshError::KeyChanged(_))) => {
-            json_error(StatusCode::NOT_FOUND, &e.to_string())
+            // Told apart from a route the machine's RMA does not have yet.
+            let code = match e {
+                MeshError::Unknown => "not-yours",
+                _ => "key-changed",
+            };
+            let body = json!({"error": e.to_string(), "code": code});
+            (StatusCode::NOT_FOUND, Json(body)).into_response()
         }
         Err(e) => json_error(StatusCode::BAD_GATEWAY, &e.to_string()),
     }

@@ -146,6 +146,23 @@ test('nothing is typed into a machine that is away, and it goes on when it is ba
   })
 })
 
+test('typing that goes into silence is called off, and the screen says so', async () => {
+  const there = machine()
+  const { input } = there.client
+  let clock = 0
+  await linked(there, { opened: { cols: 80, rows: 24 }, now: () => clock }, async (link) => {
+    there.client.input = async () => { clock += 10_000; throw lost() }
+    link.type(bytes('echo LOST\r'))
+    await until(() => link.get().lost)
+    there.client.input = input
+    await until(() => link.get().phase === 'live')
+    assert.equal(link.get().lost, true, 'it still says so once the machine is back')
+    assert.equal(link.type(bytes('ls')), true)
+    assert.equal(link.get().lost, false)
+    await until(() => there.typed === 'ls')
+  })
+})
+
 test('a closed terminal and its end are told', async () => {
   const there = machine()
   await linked(there, { opened: { cols: 80, rows: 24 } }, async (link) => {
