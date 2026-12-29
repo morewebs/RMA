@@ -501,7 +501,7 @@ export default function BotsView({
   return (
     <div className="bots-view bp-view" data-own-head="">
       {(!phone || !inTalk) && (phone || sidebarTarget) && list}
-      {away ? (!phone || inTalk) && page('Bots', <MachineAway name={atMachine.name} />)
+      {away ? (!phone || inTalk) && page('Bots', <div className="bp-screen"><MachineAway name={atMachine.name} /></div>)
         : creating ? page('New bot', (
         <BotCreate key={`${place}:${template?.id ?? ''}`} existingIds={existingIds} apps={allHarnesses} machine={machine} template={template} phone={phone}
           onCreate={saveBundle} onTemplates={() => onNavigate(screenView('templates'))} onImport={openImport} />
