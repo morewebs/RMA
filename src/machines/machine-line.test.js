@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  UPDATE_AWAY_MS, chatsOn, diskLow, handUpdate, machineLine, riskLines, size, splitDevices, updateFor, windowsCommand,
+  UPDATE_AWAY_MS, chatsOn, diskLow, endsWords, handUpdate, machineLine, riskLines, size, splitDevices, updateFor, windowsCommand,
 } from './machine-line.js'
 
 const GB = 1024 ** 3
@@ -82,6 +82,13 @@ test('a chat counts on the machine that runs it', () => {
   assert.deepEqual(chatsOn(sessions, {}, 's', 'me').map((row) => row.session.id), ['a'])
   assert.deepEqual(chatsOn(sessions, {}, 'me', 'me').map((row) => row.session.id), ['b'])
   assert.deepEqual(chatsOn(sessions, { a: { status: 'idle' } }, 's', 'me'), [], 'what the open chat says is newer')
+})
+
+test('a restart says what it ends', () => {
+  assert.equal(endsWords(2, 1), '2 chats and 1 terminal')
+  assert.equal(endsWords(1, 0), '1 chat')
+  assert.equal(endsWords(0, 3), '3 terminals')
+  assert.equal(endsWords(0, undefined), null, 'an older machine does not count its terminals')
 })
 
 test('disk space', () => {

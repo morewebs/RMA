@@ -44,6 +44,13 @@ test('iPhone Cloud sign-in uses AuthenticationServices, not the generic browser 
   assert.match(session, /returned\(callbackURL\.absoluteString\.UTF8String\)/)
 })
 
+test('a site of a machine opens over the iPhone app, which has to go on carrying it', () => {
+  assert.ok(ios.bundle.iOS.frameworks.includes('SafariServices'))
+  assert.match(read('../src-tauri/src/mobile.rs'), /#\[cfg\(target_os = "ios"\)\]\s*if is_here\(&url\) \{\s*return ios::show_page\(&app, url\)\.await/)
+  assert.match(read('../src-tauri/build.rs'), /\.file\("apple\/SafariPage\.m"\)/)
+  assert.match(read('../src-tauri/apple/SafariPage.m'), /\[\[SFSafariViewController alloc\] initWithURL:url\]/)
+})
+
 test('the iPhone sign-in sheet uses the remaining monotonic deadline without timer leeway', () => {
   const session = read('../src-tauri/apple/WebAuthentication.m')
   assert.match(session, /dispatch_time\(DISPATCH_TIME_NOW,\s*\(int64_t\)\(remainingSeconds \* NSEC_PER_SEC\)\)/)

@@ -108,12 +108,15 @@ fn commands() -> &'static [&'static str] {
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
         println!("cargo:rerun-if-changed=apple/WebAuthentication.m");
+        println!("cargo:rerun-if-changed=apple/SafariPage.m");
         cc::Build::new()
             .file("apple/WebAuthentication.m")
+            .file("apple/SafariPage.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("rma_web_authentication");
         println!("cargo:rustc-link-lib=framework=AuthenticationServices");
+        println!("cargo:rustc-link-lib=framework=SafariServices");
     }
 
     tauri_build::try_build(

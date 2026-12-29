@@ -48,6 +48,12 @@ export function chatsOn(sessions, chats, id, thisDevice) {
 
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`
 
+/** What a restart puts an end to, "2 chats and 1 terminal", or null. */
+export function endsWords(chats, terminals) {
+  const parts = [chats > 0 && count(chats, 'chat', 'chats'), terminals > 0 && count(terminals, 'terminal', 'terminals')].filter(Boolean)
+  return parts.join(' and ') || null
+}
+
 export function size(bytes) {
   const gb = bytes / GB
   return gb >= 10 ? `${Math.round(gb)} GB` : gb >= 1 ? `${Math.round(gb * 10) / 10} GB` : `${Math.max(0, Math.round(gb * 1024))} MB`

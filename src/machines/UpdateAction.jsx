@@ -3,11 +3,10 @@ import { ArrowCircleUp } from '@phosphor-icons/react'
 import PickerMenu from '../PickerMenu.jsx'
 import { errorCopy } from '../error-copy.js'
 import { useConsole } from '../state/console.jsx'
-import { updateFor, updatesLater } from './machine-line.js'
+import { endsWords, updateFor, updatesLater } from './machine-line.js'
 import { Row } from './parts.jsx'
 import { cancelUpdate, startUpdate } from './use-machines.js'
 
-const chatsWord = (n) => `${n} ${n === 1 ? 'chat' : 'chats'}`
 /** The second tap of a double tap is not an answer to a question it could not have read. */
 const READ_MS = 500
 
@@ -28,29 +27,34 @@ function useRun() {
   return { busy, error, run }
 }
 
-/** Asks only where the update would stop chats. */
-function UpdateChoice({ label, many = false, working, busy, onChoose }) {
+/** Asks only where the update would stop chats or terminals. */
+function UpdateChoice({ label, many = false, chats, terminals, busy, onChoose }) {
   const [asking, setAsking] = useState(false)
   const askedAt = useRef(0)
   const close = useCallback(() => setAsking(false), [])
+  const ends = endsWords(chats, terminals)
   const press = () => {
-    if (!working) { onChoose('now'); return }
+    if (!ends) { onChoose('now'); return }
     askedAt.current = performance.now()
     setAsking((now) => !now)
   }
   return (
     <span className="mc-menu">
       <button type="button" className="dv-act" disabled={busy} data-picker="machine-update" onClick={press}
-        {...(working ? { 'aria-haspopup': 'menu', 'aria-expanded': asking } : {})}>{label}</button>
-      {asking && working > 0 && (
+        {...(ends ? { 'aria-haspopup': 'menu', 'aria-expanded': asking } : {})}>{label}</button>
+      {asking && ends && (
         <PickerMenu
           label={label}
           presentation="actions"
           hideSearch
           align="right"
           items={[
-            { id: 'idle', name: `When ${many ? 'their' : 'its'} ${working === 1 ? 'chat finishes' : 'chats finish'}` },
-            { id: 'now', name: `Now, stops ${chatsWord(working)}` },
+            ...(chats > 0 ? [{
+              id: 'idle',
+              name: `When ${many ? 'their' : 'its'} ${chats === 1 ? 'chat finishes' : 'chats finish'}`,
+              detail: terminals > 0 ? `Stops ${endsWords(0, terminals)}` : undefined,
+            }] : []),
+            { id: 'now', name: `Now, stops ${ends}` },
           ]}
           onChoose={(when) => {
             if (performance.now() - askedAt.current < READ_MS) return
@@ -74,6 +78,8 @@ export function UpdateRow({ device, entry, chats, refresh, onLog }) {
   const failed = status?.update?.state === 'failed'
   const waits = device.online && status?.update?.state === 'waiting'
   const asks = chats.filter((row) => row.attention).length
+  const terminals = status?.terminals ?? 0
+  const ends = endsWords(chats.length, terminals)
   const go = (to, when) => run(async () => {
     await startUpdate(api, to, when)
     await refresh(device.id)
@@ -93,11 +99,11 @@ export function UpdateRow({ device, entry, chats, refresh, onLog }) {
           await refresh(device.id)
         })}>Do not update</button>
         <button type="button" className="dv-act" disabled={busy} onClick={() => go(status.update.version, 'now')}>
-          {chats.length ? `Now, stops ${chatsWord(chats.length)}` : 'Update now'}
+          {ends ? `Now, stops ${ends}` : 'Update now'}
         </button>
       </> : <>
         {failed && <button type="button" className="dv-act" onClick={onLog}>Show log</button>}
-        <UpdateChoice label={failed ? 'Try again' : 'Update'} working={chats.length} busy={busy} onChoose={(when) => go(version, when)} />
+        <UpdateChoice label={failed ? 'Try again' : 'Update'} chats={chats.length} terminals={terminals} busy={busy} onChoose={(when) => go(version, when)} />
       </>}
     </Row>
   )
@@ -114,6 +120,7 @@ export function UpdateAll({ rows, refresh, children = null }) {
   const held = later.reduce((sum, row) => sum + row.chats.filter((chat) => chat.attention).length, 0)
   const versions = [...new Set(behind.map((row) => row.version))]
   const working = behind.reduce((sum, row) => sum + row.chats.length, 0)
+  const terminals = behind.reduce((sum, row) => sum + (row.entry.status.terminals ?? 0), 0)
   const name = (row) => <span className="pv">{row.device.name}</span>
   return (
     <div className="mc-update">
@@ -124,7 +131,8 @@ export function UpdateAll({ rows, refresh, children = null }) {
         <UpdateChoice
           label={behind.length === 1 ? 'Update' : behind.length === 2 ? 'Update both' : 'Update all'}
           many={behind.length > 1}
-          working={working}
+          chats={working}
+          terminals={terminals}
           busy={busy}
           onChoose={(when) => run(async () => {
             const failed = (await Promise.allSettled(behind.map(async ({ device, version }) => {

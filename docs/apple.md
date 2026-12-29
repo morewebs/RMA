@@ -88,6 +88,11 @@ dismisses the session and returns the callback to the in-app daemon. The
 registered URI scheme also supports the copy-link fallback in the phone's
 browser. Ordinary links do not use the authentication session.
 
+Ordinary links open in Safari. A site that runs on one of the user's machines
+(`localhost` in the app) opens over the app instead, in an
+`SFSafariViewController` (`src-tauri/apple/SafariPage.m`): the app carries that
+page itself, and iOS would put it to sleep behind Safari.
+
 ### Check it without a phone
 
 ```sh

@@ -70,11 +70,13 @@ grep -q 'TARGETED_DEVICE_FAMILY: "1"' "$spec" \
 
 # New projects get this from tauri.ios.conf.json. Update existing projects
 # in place too: the Rust static library cannot link an SDK framework itself.
-if ! grep -q 'sdk: AuthenticationServices.framework' "$spec"; then
-  perl -0pi -e 's/^([ \t]+- sdk: )UIKit\.framework$/$&\n$1AuthenticationServices.framework/m' "$spec"
-fi
-grep -q 'sdk: AuthenticationServices.framework' "$spec" \
-  || die "could not add AuthenticationServices to $spec (the Tauri template changed?)"
+for framework in AuthenticationServices SafariServices; do
+  if ! grep -q "sdk: $framework.framework" "$spec"; then
+    FRAMEWORK="$framework" perl -0pi -e 's/^([ \t]+- sdk: )UIKit\.framework$/$&\n$1$ENV{FRAMEWORK}.framework/m' "$spec"
+  fi
+  grep -q "sdk: $framework.framework" "$spec" \
+    || die "could not add $framework to $spec (the Tauri template changed?)"
+done
 
 # The project file is made from project.yml: make it again so the manifest
 # (a file in the *_iOS folder, which project.yml lists as sources) and the
@@ -90,7 +92,9 @@ say "xcodegen"
 pbx="$(find "$GEN" -maxdepth 2 -name project.pbxproj -path '*.xcodeproj/*' | head -n 1)"
 [ -n "$pbx" ] || die "no project.pbxproj under $GEN"
 grep -q 'PrivacyInfo.xcprivacy in Resources' "$pbx" || die "the privacy manifest is not in the app's resources ($pbx)"
-grep -q 'AuthenticationServices.framework in Frameworks' "$pbx" || die "AuthenticationServices is not linked ($pbx)"
+for framework in AuthenticationServices SafariServices; do
+  grep -q "$framework.framework in Frameworks" "$pbx" || die "$framework is not linked ($pbx)"
+done
 grep -Eq 'TARGETED_DEVICE_FAMILY = "?1"?;' "$pbx" || die "the project is not iPhone only ($pbx)"
 if grep -Eq 'TARGETED_DEVICE_FAMILY = "1,2";' "$pbx"; then die "a build setting still targets iPad ($pbx)"; fi
 

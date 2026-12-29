@@ -23,7 +23,7 @@ import MachineSites from './MachineSites.jsx'
 import { Part, Row, SystemMark } from './parts.jsx'
 import { onEscape, useKeptFocus } from './keep-focus.js'
 import { UpdateRow } from './UpdateAction.jsx'
-import { LINUX_RESTART, diskLow, handUpdate, machineLine, machineName, isBrowser, offlineHelp, riskLines, size, systemName } from './machine-line.js'
+import { LINUX_RESTART, diskLow, endsWords, handUpdate, machineLine, machineName, isBrowser, offlineHelp, riskLines, size, systemName } from './machine-line.js'
 import { canKeep } from './this-computer.js'
 import { readLog, renameMachine, restartMachine } from './use-machines.js'
 
@@ -133,6 +133,7 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
   const online = here || away || (device.online && device.problem !== 'key_changed')
   const line = away ? { tone: 'quiet', text: 'Restarting RMA', kind: 'updating' } : says ?? machineLine({ device, entry, chats, here, kept })
   const risks = riskLines(status)
+  const ends = endsWords(chats.length, status?.terminals)
   const canRestart = online && !here && status?.updates === 'here'
   const release = status?.release ?? (entry?.state === 'old' ? null : device.app_version)
   const facts = [status?.system_name ?? (isBrowser(device) ? 'Browser' : isPhone(device) ? platformLabel(device.platform) : systemName(device.platform)), release && release !== 'web' ? `RMA ${release}` : null].filter(Boolean)
@@ -190,7 +191,7 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
     setAsked(null)
     setRestarting((now) => (now?.state === 'ask' ? null : now))
     if (id === 'rename') setRenaming(true)
-    else if (id === 'restart') { if (chats.length) setRestarting({ state: 'ask' }); else restart() }
+    else if (id === 'restart') { if (ends) setRestarting({ state: 'ask' }); else restart() }
     else if (id === 'log') { if (log) setLog(null); else goToLog() }
     else setAsked(id)
   }
@@ -319,7 +320,7 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
       )}
       {restarting?.state === 'ask' && (
         <Ask title="Restart RMA" onClose={leave(() => setRestarting(null))}>
-          <p className="dv-actions-note">This stops {chats.length} {chats.length === 1 ? 'chat' : 'chats'} on <span className="pv">{machineName(device)}</span>.</p>
+          <p className="dv-actions-note">This stops {ends ?? 'nothing'} on <span className="pv">{machineName(device)}</span>.</p>
           <button type="button" className="dv-act" data-dialog-initial="" onClick={leave(() => setRestarting(null))}>Keep running</button>
           <button type="button" className="dv-act" onClick={() => { leave(() => setRestarting(null))(); restart() }}>Restart</button>
         </Ask>

@@ -115,10 +115,12 @@ screenshot() {
     xcrun simctl io "$udid" screenshot "$1" > /dev/null
 }
 
-# Whether AXe says that no touch was sent: the simulator refused it, or AXe
-# never got a connection to its input, as on a slow Mac just after boot.
+# Whether AXe says that no touch was sent: the simulator refused it, AXe
+# never got a connection to its input, as on a slow Mac just after boot, or
+# it could not read the screen it looks for the button on.
 nothing_sent() {
   grep -q '"code":"rejectedBeforeInput"' "$1" ||
+    grep -q 'No translation object returned for simulator' "$1" ||
     grep -q 'AXe could not establish simulator input' "$1"
 }
 

@@ -32,8 +32,8 @@ function sample(now) {
     ],
     statuses: {
       'preview-desktop': status({ system: 'windows', system_name: 'Windows 11', updates: 'app', keeps: 'app', disk: { free: 214 * GB, total: 930 * GB } }),
-      'hetzner-1': status({ release: OLD }),
-      'gpu-box': status({ release: OLD, disk: { free: 3 * GB, total: 480 * GB } }),
+      'hetzner-1': status({ release: OLD, terminals: 2 }),
+      'gpu-box': status({ release: OLD, terminals: 1, disk: { free: 3 * GB, total: 480 * GB } }),
       studio: status({ system: 'macos', system_name: 'macOS 26.1', arch: 'arm64', keeps: 'login', risks: ['sleep', 'login', 'filevault'] }),
       'win-build': status({ system: 'windows', system_name: 'Windows Server 2025', release: OLD, update: { state: 'failed', version: NEW, back_on: OLD } }),
     },

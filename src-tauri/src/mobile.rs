@@ -299,11 +299,27 @@ async fn open_url(app: tauri::AppHandle, url: String, sign_in: Option<bool>) -> 
         #[cfg(target_os = "ios")]
         return ios::start_sign_in(&app, url).await;
     }
+    // A site of one of the user's machines, which this app itself carries.
+    #[cfg(target_os = "ios")]
+    if is_here(&url) {
+        return ios::show_page(&app, url).await;
+    }
     #[cfg(target_os = "android")]
     let with = sign_in.unwrap_or(false).then_some("inAppBrowser");
     #[cfg(target_os = "ios")]
     let with = None::<&str>;
     app.opener().open_url(url, with).map_err(|e| e.to_string())
+}
+
+/// Whether an address is on this phone itself.
+#[cfg(target_os = "ios")]
+fn is_here(url: &str) -> bool {
+    let Ok(url) = tauri::Url::parse(url) else {
+        return false;
+    };
+    url.host_str().is_some_and(|host| {
+        host == "localhost" || host == "127.0.0.1" || host.ends_with(".localhost")
+    })
 }
 
 /// What only the iPhone's shell does, on the console's WKWebView and its
@@ -326,11 +342,33 @@ mod ios {
             returned: extern "C" fn(*const c_char),
             cancelled: extern "C" fn(*const c_char),
         ) -> bool;
+        fn rma_show_page(view: *mut c_void, address: *const c_char) -> bool;
     }
 
     pub fn log_sign_in_return(accepted: bool) {
         // SAFETY: the bridge logs only this boolean and can run on any thread.
         unsafe { rma_log_sign_in_return(accepted) };
+    }
+
+    /// Shows a page over the app, which goes on running beneath it.
+    pub async fn show_page(app: &tauri::AppHandle, url: String) -> Result<(), String> {
+        let window = app.get_webview_window("main").ok_or("no window")?;
+        let address = CString::new(url).map_err(|_| "invalid address")?;
+        let (send, receive) = tokio::sync::oneshot::channel();
+        window
+            .with_webview(move |platform| {
+                let view = platform.inner();
+                // SAFETY: with_webview supplies a live WKWebView on the main
+                // thread. The bridge copies the address before returning.
+                let shown = !view.is_null() && unsafe { rma_show_page(view, address.as_ptr()) };
+                let _ = send.send(shown);
+            })
+            .map_err(|e| e.to_string())?;
+        if receive.await.unwrap_or(false) {
+            Ok(())
+        } else {
+            Err("iOS could not show the page".into())
+        }
     }
 
     pub async fn start_sign_in(app: &tauri::AppHandle, url: String) -> Result<(), String> {
