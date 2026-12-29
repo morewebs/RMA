@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use openremote_core::{RELEASE, fsx, now_ms};
 use serde::{Deserialize, Serialize};
 
-use crate::app_updates::parse_stable_version;
+use crate::app_updates::{is_newer_version, parse_stable_version};
 use crate::shutdown::{self, note};
 
 /// The daemon's exit code for "start me again now": a restart that was asked
@@ -211,7 +211,11 @@ impl Place {
             .flatten()
             .flatten()
         {
-            if entry.file_name() != trying.version.as_str() {
+            let name = entry.file_name();
+            let release = name.to_string_lossy();
+            // A newer one is on its way here: the next update may already
+            // have begun.
+            if release != trying.version && !is_newer_version(&trying.version, &release) {
                 let _ = fs::remove_dir_all(entry.path());
             }
         }
@@ -443,6 +447,12 @@ fn watch(mut child: Child, place: &Place, run: &Run, trial: Duration) -> Ended {
     let mut sign = run.trial.as_deref();
     loop {
         if let Ok(Some(status)) = child.try_wait() {
+            // It came online and left for the next release between two looks.
+            if status.code() == Some(i32::from(HAND_OVER))
+                && sign.is_some_and(|sign| place.came_online(sign))
+            {
+                place.keep_new();
+            }
             // A computer going down tells the daemon and us at once, and the
             // daemon may hear it first. That says nothing about its release.
             let going_down =
@@ -715,6 +725,21 @@ mod tests {
         assert!(!place.program("9.0.0").exists());
         assert!(!place.program("8.0.0").exists());
         assert_eq!(place.record().failed, None);
+    }
+
+    #[test]
+    fn a_release_that_comes_online_leaves_the_next_download_alone() {
+        let home = Home::new();
+        let place = &home.place;
+        home.download("9.0.0");
+        place.change_to("9.0.0").unwrap();
+        place.next_run(&home.data());
+        home.download("8.0.0");
+        home.download("9.0.1");
+        place.keep_new();
+        assert!(place.program("9.0.0").exists());
+        assert!(place.program("9.0.1").exists());
+        assert!(!place.program("8.0.0").exists());
     }
 
     #[test]

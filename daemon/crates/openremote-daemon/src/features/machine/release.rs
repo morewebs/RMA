@@ -19,6 +19,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::app_updates::parse_stable_version;
 use crate::keep::Place;
+use crate::shutdown::note;
 
 const RELEASES: &str = "https://github.com/morewebs/RMA/releases";
 const MAX_SIGNATURE: usize = 4 * 1024;
@@ -176,8 +177,13 @@ pub(super) async fn fetch(place: &Place, version: &str) -> Result<(), Refused> {
     got
 }
 
-fn disk(_: io::Error) -> Refused {
-    Refused::Space
+/// What went wrong with a file. Only a full disk is one for the user to clear.
+pub(super) fn disk(e: io::Error) -> Refused {
+    note(&format!("rma: could not write a release: {e}"));
+    match e.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Refused::Space,
+        _ => Refused::Download,
+    }
 }
 
 async fn download(
@@ -290,6 +296,12 @@ mod tests {
         let text = decoded(SIGNATURE).unwrap().replace("\tversion:0.6.99", "");
         assert!(signed(&BASE64.encode(text)).is_none());
         assert!(signed("nothing").is_none());
+    }
+
+    #[test]
+    fn only_a_full_disk_is_called_one() {
+        assert_eq!(disk(io::ErrorKind::StorageFull.into()), Refused::Space);
+        assert_eq!(disk(io::ErrorKind::NotFound.into()), Refused::Download);
     }
 
     #[test]

@@ -206,8 +206,7 @@ async fn run(
     }
     let Some(here) = app.upgrade() else { return };
     if let Err(e) = kept.place.change_to(&version) {
-        note(&format!("rma: could not change to {version}: {e}"));
-        stage(&here, Stage::Failed(Refused::Space));
+        stage(&here, Stage::Failed(release::disk(e)));
         return forget(&here);
     }
     stage(&here, Stage::Restarting);
