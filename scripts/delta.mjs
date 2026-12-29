@@ -21,6 +21,9 @@
 //       [--base <previous uncompressed.exe> --from <previous version>]
 //       makes <stem>.update.zst, <stem>.patch.zst (with --base), and delta.json
 //       in <dir>, and signs each file with TAURI_SIGNING_PRIVATE_KEY.
+//   node scripts/delta.mjs sign --version <v> <file>...
+//       signs files as they are: the programs that servers update to. Without
+//       a key, as on a manual run, it says so and signs nothing.
 //
 // The signing key comes from the environment, as `tauri signer sign` reads it.
 // Nothing here prints a key or a password.
@@ -91,6 +94,17 @@ function main(argv) {
     const config = uncompressedConfig(JSON.parse(readFileSync(input, 'utf8')))
     writeFileSync(output, `${JSON.stringify(config, null, 2)}\n`)
     process.stdout.write(`wrote ${output} (installer uncompressed)\n`)
+    return
+  }
+  if (command === 'sign') {
+    const version = argValue(rest, '--version')
+    const files = rest.filter((arg, at) => arg !== '--version' && rest[at - 1] !== '--version')
+    if (files.length === 0) throw new Error('nothing to sign')
+    if (!process.env.TAURI_SIGNING_PRIVATE_KEY) {
+      process.stdout.write(`no signing key, so ${files.join(', ')} stays unsigned\n`)
+      return
+    }
+    for (const file of files) sign(file, version)
     return
   }
   if (command === 'make') {

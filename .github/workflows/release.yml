@@ -434,6 +434,13 @@ jobs:
               > SHA256SUMS-cli-windows-x64
           fi
           cat SHA256SUMS-cli-windows-x64
+      # What a machine checks before it takes an update.
+      - name: sign the Windows daemon
+        if: steps.build.outputs.skip != '1'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: node scripts/delta.mjs sign --version "${TAG#v}" openremote-daemon-windows-x64.exe
       # In-app updates also ship a patch and a packed installer, both made from
       # an UNCOMPRESSED build of this same app. An LZMA installer changes almost
       # everywhere when the app changes, so a patch between two of them would be
@@ -464,6 +471,7 @@ jobs:
             OpenRemote-Setup-x64.exe.sig
             OpenRemote-windows-x64.exe
             openremote-daemon-windows-x64.exe
+            openremote-daemon-windows-x64.exe.sig
             SHA256SUMS-portable-windows-x64
             rma-cli-windows-x64.exe
             rma-mcp-windows-x64.exe
@@ -553,6 +561,8 @@ jobs:
           node-version: lts/*
           cache: npm
       - uses: dtolnay/rust-toolchain@d124f86f28ff42855784ff3319f48ac182c248f8 # 1.99.1
+        with:
+          targets: aarch64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # A cache from a newer Ubuntu holds programs this one can't run.
@@ -563,7 +573,7 @@ jobs:
       # Tauri's Linux build dependencies (webkit2gtk 4.1 era).
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       # The machine installer downloads a standalone daemon from the
-      # release (openremote-daemon-linux-x86_64, checked against
+      # release (openremote-daemon-linux-x86_64 or -aarch64, checked against
       # SHA256SUMS). A plain runner build links a glibc newer than old
       # servers have, so the asset is cross-built pinned to glibc 2.28 -
       # the floor the daemon deploys are built to.
@@ -635,8 +645,22 @@ jobs:
           cp daemon/target/x86_64-unknown-linux-gnu/release/openremote-daemon openremote-daemon-linux-x86_64
           cp daemon/target/x86_64-unknown-linux-gnu/release/rma-cli rma-cli-linux-x86_64
           cp daemon/target/x86_64-unknown-linux-gnu/release/rma-mcp rma-mcp-linux-x86_64
-          sha256sum openremote-daemon-linux-x86_64 LICENSE THIRD-PARTY_NOTICES.md > SHA256SUMS
-          sha256sum rma-cli-linux-x86_64 rma-mcp-linux-x86_64 openremote-daemon-linux-x86_64 > SHA256SUMS-cli-linux-x86_64
+          # The same for ARM servers, such as Graviton, Ampere and Raspberry Pi.
+          ( cd daemon && cargo zigbuild -p openremote-daemon -p openremote-cli --locked --release --target aarch64-unknown-linux-gnu.2.28 )
+          cp daemon/target/aarch64-unknown-linux-gnu/release/openremote-daemon openremote-daemon-linux-aarch64
+          cp daemon/target/aarch64-unknown-linux-gnu/release/rma-cli rma-cli-linux-aarch64
+          cp daemon/target/aarch64-unknown-linux-gnu/release/rma-mcp rma-mcp-linux-aarch64
+          file openremote-daemon-linux-aarch64 | grep -q 'ARM aarch64'
+          sha256sum openremote-daemon-linux-x86_64 openremote-daemon-linux-aarch64 LICENSE THIRD-PARTY_NOTICES.md > SHA256SUMS
+          for arch in x86_64 aarch64; do
+            sha256sum "rma-cli-linux-$arch" "rma-mcp-linux-$arch" "openremote-daemon-linux-$arch" > "SHA256SUMS-cli-linux-$arch"
+          done
+      # What a machine checks before it takes an update.
+      - name: sign the Linux daemons
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: node scripts/delta.mjs sign --version "${TAG#v}" openremote-daemon-linux-x86_64 openremote-daemon-linux-aarch64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-installers
@@ -647,12 +671,18 @@ jobs:
             OpenRemote-x86_64.AppImage.sig
             OpenRemote-amd64.deb
             openremote-daemon-linux-x86_64
+            openremote-daemon-linux-x86_64.sig
+            openremote-daemon-linux-aarch64
+            openremote-daemon-linux-aarch64.sig
             rma-cli-linux-x86_64
             rma-mcp-linux-x86_64
+            rma-cli-linux-aarch64
+            rma-mcp-linux-aarch64
             LICENSE
             THIRD-PARTY_NOTICES.md
             SHA256SUMS
             SHA256SUMS-cli-linux-x86_64
+            SHA256SUMS-cli-linux-aarch64
       # The package and the AppImage are installed and used on a virtual
       # screen before anything is published. The package goes over the last
       # one from before the rename, which owns the same files.

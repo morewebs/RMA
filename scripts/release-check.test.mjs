@@ -15,7 +15,7 @@ const tag = 'v0.6.18'
 // Everything a complete stable release carries, built from the same tables the
 // check reads, so a name added there is exercised here.
 function completeRelease({ releaseTag = tag, without = [] } = {}) {
-  const names = [...requiredNames(releaseTag), 'LICENSE', 'SHA256SUMS'].filter((n) => !without.includes(n))
+  const names = [...requiredNames(releaseTag), 'LICENSE'].filter((n) => !without.includes(n))
   const sigs = {}
   for (const name of Object.keys(UPDATE_ASSETS)) {
     if (!without.includes(`${name}.sig`)) sigs[name] = `signature of ${name}`
@@ -32,7 +32,8 @@ test('a release with every platform, alias, update file and feed entry passes', 
 test('a release built without its macOS files names each one that is missing', () => {
   // The shape 0.6.17 shipped in: Windows, Linux and Android, and a feed with
   // no darwin entry.
-  const mac = ['OpenRemote-universal.dmg', 'RMA-universal.dmg', 'OpenRemote-universal.app.tar.gz', 'OpenRemote-universal.app.tar.gz.sig']
+  const mac = ['OpenRemote-universal.dmg', 'RMA-universal.dmg', 'OpenRemote-universal.app.tar.gz', 'OpenRemote-universal.app.tar.gz.sig',
+    'openremote-daemon-macos-universal', 'openremote-daemon-macos-universal.sig', 'SHA256SUMS-cli-macos-universal']
   const { names, manifest } = completeRelease({ without: mac })
   const problems = releaseProblems({ tag, repo, names, manifest })
   for (const name of mac) {
@@ -48,6 +49,15 @@ test('a version-free installer without its RMA- alias is incomplete', () => {
   // The public download links use the RMA- names.
   const { names, manifest } = completeRelease({ without: ['RMA-universal.dmg'] })
   assert.deepEqual(releaseProblems({ tag, repo, names, manifest }), ['macOS: RMA-universal.dmg is missing'])
+})
+
+test('a release without the signature of a server program is incomplete', () => {
+  // A machine takes no update that it cannot check.
+  const { names, manifest } = completeRelease({ without: ['openremote-daemon-linux-aarch64.sig', 'SHA256SUMS-cli-windows-x64'] })
+  assert.deepEqual(releaseProblems({ tag, repo, names, manifest }), [
+    'Windows: SHA256SUMS-cli-windows-x64 is missing',
+    'Linux: openremote-daemon-linux-aarch64.sig is missing',
+  ])
 })
 
 test('a stable release needs latest.json', () => {

@@ -38,7 +38,8 @@ gh() {
       local dir=. prev=
       for a in "$@"; do [[ $prev == --dir ]] && dir="$a"; prev="$a"; done
       if [[ $3 == stable-v0.6.17 ]]; then
-        mkdir -p "$dir"; echo old > "$dir/OpenRemote-universal.dmg"; echo old > "$dir/rma-cli-macos-universal"; return 0
+        mkdir -p "$dir"; echo old > "$dir/OpenRemote-universal.dmg"; echo old > "$dir/rma-cli-macos-universal"
+        echo old > "$dir/openremote-daemon-macos-universal"; echo old > "$dir/openremote-daemon-macos-universal.sig"; return 0
       fi
       if [[ ! -f mock/files/latest.json ]]; then echo 'no assets match the file pattern' >&2; return 1; fi
       mkdir -p "$dir"; cp mock/files/latest.json "$dir/latest.json"; return 0 ;;
@@ -59,7 +60,14 @@ const installers = [
   'OpenRemote-universal.dmg', 'OpenRemote-universal.apk', 'OpenRemote-arm64.apk', 'OpenRemote-armv7.apk',
 ]
 const updates = ['OpenRemote-Setup-x64.exe', 'OpenRemote-x86_64.AppImage', 'OpenRemote-universal.app.tar.gz']
-const mac = ['OpenRemote-universal.dmg', 'OpenRemote-universal.app.tar.gz', 'OpenRemote-universal.app.tar.gz.sig']
+const daemons = [
+  'openremote-daemon-windows-x64.exe', 'openremote-daemon-linux-x86_64', 'openremote-daemon-linux-aarch64',
+  'openremote-daemon-macos-universal',
+]
+const mac = [
+  'OpenRemote-universal.dmg', 'OpenRemote-universal.app.tar.gz', 'OpenRemote-universal.app.tar.gz.sig',
+  'openremote-daemon-macos-universal', 'openremote-daemon-macos-universal.sig', 'SHA256SUMS-cli-macos-universal',
+]
 
 function publish(t, { args = [], tagName = tag, state = 'none', remote = null, without = [], drop = '', latestStays = false, noMac = false } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'publish-stable-'))
@@ -76,7 +84,8 @@ function publish(t, { args = [], tagName = tag, state = 'none', remote = null, w
   const built = [
     ...installers,
     'OpenRemote-universal.app.tar.gz',
-    ...updates.map((name) => `${name}.sig`),
+    ...[...updates, ...daemons].map((name) => `${name}.sig`),
+    ...daemons, 'SHA256SUMS-cli-windows-x64', 'SHA256SUMS-cli-macos-universal',
     'RMA_0.6.18_x64-setup.exe', 'RMA_0.6.18_x64_en-US.msi', 'LICENSE', 'SHA256SUMS',
   ]
   for (const name of built.filter((n) => !without.includes(n))) {
@@ -143,7 +152,8 @@ test('a fresh tag is published from a complete draft and becomes the latest rele
   assert.ok(create !== -1 && edit > create, run.calls.join('\n'))
   for (const name of [
     ...installers.flatMap((n) => [n, n.replace(/^OpenRemote-/, 'RMA-')]),
-    ...updates.map((n) => `${n}.sig`),
+    ...[...updates, ...daemons].map((n) => `${n}.sig`),
+    ...daemons,
     'OpenRemote-universal.app.tar.gz',
   ]) {
     const upload = run.calls.indexOf(`release upload ${tag} --clobber assets/${name}`)
@@ -174,7 +184,7 @@ test('with no Mac to build on, the rest is published and the last Mac downloads 
   assert.equal(run.status, 0, run.stderr)
   assert.equal(run.state, 'published')
   assert.deepEqual(Object.keys(run.feed.platforms).sort(), ['linux-x86_64', 'windows-x86_64'], 'installed Mac apps are offered nothing')
-  for (const name of ['OpenRemote-universal.dmg', 'RMA-universal.dmg', 'rma-cli-macos-universal']) {
+  for (const name of ['OpenRemote-universal.dmg', 'RMA-universal.dmg', 'rma-cli-macos-universal', 'openremote-daemon-macos-universal.sig']) {
     assert.ok(run.writes.includes(`release upload ${tag} --clobber assets/${name}`), name)
   }
   assert.ok(run.writes.some((c) => c.startsWith('release create') && c.endsWith('notes.md')), 'the notes say so')

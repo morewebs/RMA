@@ -85,6 +85,13 @@ jobs:
           cargo clippy --all-targets --locked -- -D warnings
           cargo build -p fixture-agent -p fixture-driver --locked
           cargo test --locked
+      # What machines.yml does on Linux and Windows. Last, because it changes
+      # the Mac it runs on.
+      - name: a Mac joins over SSH and is updated
+        shell: bash
+        run: |
+          scripts/machines-e2e.sh prepare
+          scripts/machines-e2e.sh run || { scripts/machines-e2e.sh logs; exit 1; }
 
   build:
     # One universal .dmg for Apple silicon and Intel. The daemon is built
@@ -147,9 +154,6 @@ jobs:
           lipo -create -output rma-mcp-macos-universal \
             daemon/target/aarch64-apple-darwin/release/rma-mcp \
             daemon/target/x86_64-apple-darwin/release/rma-mcp
-          shasum -a 256 rma-cli-macos-universal rma-mcp-macos-universal openremote-daemon-macos-universal \
-            > SHA256SUMS-cli-macos-universal
-          cat SHA256SUMS-cli-macos-universal
       # The .app as its own bundle too, not only inside the dmg: the check
       # below inspects it.
       - name: tauri build
@@ -222,6 +226,22 @@ jobs:
             cp "$ARCHIVE" OpenRemote-universal.app.tar.gz
             cp "$ARCHIVE.sig" OpenRemote-universal.app.tar.gz.sig
           fi
+          # A Mac without the app gets the daemon alone. It is the app's own
+          # signed one: macOS remembers what the user allowed a program by who
+          # signed it, so the permission survives an update.
+          if [ "${MAC_SIGNED:-0}" = 1 ]; then
+            cp "$APP/Contents/MacOS/openremote-daemon" openremote-daemon-macos-universal
+            codesign --verify --strict openremote-daemon-macos-universal
+          fi
+          shasum -a 256 rma-cli-macos-universal rma-mcp-macos-universal openremote-daemon-macos-universal \
+            > SHA256SUMS-cli-macos-universal
+          cat SHA256SUMS-cli-macos-universal
+      # What a machine checks before it takes an update.
+      - name: sign the Mac daemon
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'workflow_dispatch' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: node scripts/delta.mjs sign --version "${TAG#v}" openremote-daemon-macos-universal
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-dmg
@@ -231,6 +251,7 @@ jobs:
             OpenRemote-universal.app.tar.gz
             OpenRemote-universal.app.tar.gz.sig
             openremote-daemon-macos-universal
+            openremote-daemon-macos-universal.sig
             rma-cli-macos-universal
             rma-mcp-macos-universal
             SHA256SUMS-cli-macos-universal

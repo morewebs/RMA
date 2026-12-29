@@ -21,6 +21,8 @@ https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-arm64.apk
 https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-armv7.apk
 https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-universal.apk
 https://github.com/morewebs/RMA/releases/latest/download/openremote-daemon-linux-x86_64
+https://github.com/morewebs/RMA/releases/latest/download/openremote-daemon-linux-aarch64
+https://github.com/morewebs/RMA/releases/latest/download/openremote-daemon-macos-universal
 https://github.com/morewebs/RMA/releases/latest/download/SHA256SUMS
 https://github.com/morewebs/RMA/releases/latest/download/OpenRemote-windows-x64.exe
 https://github.com/morewebs/RMA/releases/latest/download/openremote-daemon-windows-x64.exe
