@@ -9,7 +9,7 @@ description = "OpenRemote's Noise KK link: the end-to-end frames two of an accou
 [dependencies]
 openremote-core = { path = "../openremote-core" }
 # X25519's public key from a private one, the same curve snow uses.
-curve25519-dalek = { version = "4", default-features = false, features = [
+curve25519-dalek = { version = "5", default-features = false, features = [
     "precomputed-tables",
 ] }
 
