@@ -63,7 +63,7 @@ Without `--remote` the phone can only read. The connection is encrypted and pass
 
 `pair --list` proves the phone connected. Ask the user whether they see the test chat on it; only they can prove that.
 
-The link is a key: whoever opens it can read every chat on this computer, private ones included, and start, stop and instruct its agents. Give it to the user in this conversation and nowhere else. For teammates, the answer is Teams in RMA, with their own accounts. Cancel an unused link with `rma-cli pair --cancel`, and undo a pairing with `rma-cli pair --revoke <id>`.
+The link is a key: whoever opens it can read every chat on this computer, private ones included, and start, stop and instruct its agents. Give it to the user in this conversation and nowhere else. For teammates, the answer is Teams in RMA, with their own accounts. Starting a team needs an account with Team, turned on by request at https://rma.sh/pricing#plans; the people invited need only a free account. Cancel an unused link with `rma-cli pair --cancel`, and undo a pairing with `rma-cli pair --revoke <id>`.
 
 ## Sign in
 
