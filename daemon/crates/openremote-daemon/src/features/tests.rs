@@ -145,6 +145,7 @@ async fn features_route_needs_the_token_and_lists_what_is_mounted() {
             { "id": "files", "loops": [] },
             { "id": "mcp-apps", "loops": [] },
             { "id": "shared-chats", "loops": [] },
+            { "id": "terminals", "loops": [] },
             { "id": "hub-probe", "loops": ["tick"] }
         ] })
     );
