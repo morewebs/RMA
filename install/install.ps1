@@ -84,7 +84,16 @@ function Install-RmaMachine {
         }
     }
 
-    function Test-RmaTask { [bool](Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) }
+    # Over SSH, Windows hides its tasks from a user who is no administrator.
+    # That is not the same as having none.
+    function Get-RmaTask {
+        try { Get-ScheduledTask -TaskName $task -ErrorAction Stop } catch {
+            if ($_.CategoryInfo.Category -ne 'ObjectNotFound') {
+                Stop-Rma 11 'Run the command there once, in a PowerShell opened as administrator'
+            }
+        }
+    }
+    function Test-RmaTask { [bool](Get-RmaTask) }
 
     # Ends the task and every program of this install. Another RMA on this
     # computer, such as the app, runs from a folder of its own and stays.
@@ -133,11 +142,12 @@ function Install-RmaMachine {
     # ---- what it runs on ----
 
     if (-not [Environment]::Is64BitOperatingSystem) { Stop-Rma 10 'RMA needs a 64-bit Windows' }
-    $system = Get-CimInstance Win32_OperatingSystem
+    # From the registry, which every user may read, over SSH too.
+    $system = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     # Windows 10 1809 and Server 2019 are the first with what RMA needs.
-    if ([int]$system.BuildNumber -lt 17763) { Stop-Rma 10 "RMA needs Windows 10 1809 or Windows Server 2019, and this is $($system.Caption)" }
-    # 1 is a workstation. Everything else is a server.
-    $server = $system.ProductType -ne 1
+    if ([int]$system.CurrentBuildNumber -lt 17763) { Stop-Rma 10 "RMA needs Windows 10 1809 or Windows Server 2019, and this is $($system.ProductName)" }
+    # Client on a PC, Server or Server Core on a server.
+    $server = $system.InstallationType -ne 'Client'
     $me = [Security.Principal.WindowsIdentity]::GetCurrent()
     if ($me.IsSystem) { Stop-Rma 1 'Run this as the user that chats should run as' }
     $administrator = (New-Object Security.Principal.WindowsPrincipal $me).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -147,7 +157,7 @@ function Install-RmaMachine {
 
     # ---- when it starts ----
 
-    $known = Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
+    $known = Get-RmaTask
     $atBoot = $server
     if ($known) { $atBoot = [bool]($known.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' }) }
     if ($env:RMA_START) { $atBoot = $env:RMA_START -eq 'boot' }
