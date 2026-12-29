@@ -22,6 +22,7 @@ import { useConsole } from './state/console.jsx'
 import { useDeleteChat } from './useDeleteChat.jsx'
 import { useMoveChat } from './useMoveChat.jsx'
 import { useChatShare, useShareChat } from './useShareChat.jsx'
+import { useSyncChat } from './useSyncChat.jsx'
 import './chathead.css'
 
 function MetaItem({ item, privacy }) {
@@ -51,7 +52,7 @@ export default function ChatHeader({
   chat, app, device, gitPlace, account = null, access, web, paired = false, cloudReady, accountDisconnected,
   onRename, onRetitle = null, onNewTitle = null, onDetails, onCopy, onCopyClean, onAccount,
   onRefresh, canRefresh, refreshing,
-  onSync, onControl, onMakeMachine, error, onClearError,
+  onNote, onControl, onMakeMachine, error,
   onRevert = null, onPopOut = null, ofBot = false, noticesOnly = false,
   tools = null, toolsSlot = null, stacked = false, context = null, onContext = null,
 }) {
@@ -60,12 +61,12 @@ export default function ChatHeader({
   const privacy = usePrivacyMode()
   // Where the menu is open: { anchor } or { x, y }, and the opener's own rows.
   const [menuAt, setMenuAt] = useState(null)
-  const [confirmation, setConfirmation] = useState(null)
-  const [pendingNotice, setPendingNotice] = useState(null)
+  const [makingMachine, setMakingMachine] = useState(false)
   const { archived, setChatArchived, titling } = useConsole()
   const move = useMoveChat()
   const deletion = useDeleteChat()
   const sharing = useShareChat()
+  const syncing = useSyncChat({ onNote })
   const archiveKey = useKeyLabel('archive')
   const title = chatTitle(chat)
   const writing = Boolean(titling?.has(chat.id))
@@ -75,10 +76,6 @@ export default function ChatHeader({
   })
   const canShare = sharing.allowed(chat, rights.share)
   const shared = useChatShare(chat, canShare)
-  const ask = (kind) => {
-    onClearError()
-    setConfirmation(kind)
-  }
   const isArchived = Boolean(archived?.has(chat.id))
   const archive = () => onControl(async () => {
     const done = await setChatArchived(chat.id, !isArchived)
@@ -106,7 +103,7 @@ export default function ChatHeader({
       ...(shared ? { label: 'Sharing...' } : {}),
       onSelect: () => sharing.ask({ id: chat.id, title, executor: chat.executor, harness: chat.harness }),
     },
-    sync: rights.sync && { onSelect: () => ask('sync') },
+    sync: rights.sync && syncing.menuItem({ id: chat.id, title }),
     archive: rights.archive && { label: isArchived ? 'Unarchive' : 'Archive', hint: archiveKey, onSelect: archive },
     delete: rights.delete && { onSelect: () => deletion.ask({ id: chat.id, title, harness: chat.harness, status: chat.status, executor: chat.executor }) },
   }
@@ -130,39 +127,31 @@ export default function ChatHeader({
     actions: () => host.current.actions(),
   }), [chat.id])
 
-  const noticeActions = { machine: onMakeMachine, sync: onSync }
-  const runNotice = async (kind) => {
-    if (pendingNotice) return
-    setPendingNotice(kind)
+  const makeMachine = async () => {
+    if (makingMachine) return
+    setMakingMachine(true)
     try {
-      // Keep the question and the retry target in place when the call fails.
-      if (await noticeActions[kind]()) setConfirmation((current) => current === kind ? null : current)
+      await onMakeMachine()
     } finally {
-      setPendingNotice(null)
+      setMakingMachine(false)
     }
   }
 
-  const activeNotices = notices(chat, rights, { app, confirmation, error })
-  const noticeRows = activeNotices.map(({ kind, text, details, open, action, cancel }) => (
+  const activeNotices = notices(chat, rights, { app, error })
+  const noticeRows = activeNotices.map(({ kind, text, details, open }) => (
     <div key={kind} className={`ch-notice ch-notice--${kind}`}>
       <span className={kind === 'error' ? 'pv' : undefined}
-        role={kind === 'error' ? 'alert' : action || kind === 'failure' ? 'status' : undefined}>{text}</span>
+        role={kind === 'error' ? 'alert' : kind === 'failure' ? 'status' : undefined}>{text}</span>
       {details && (
         <details className="ch-failure-details" open={open}>
           <summary>Error details</summary>
           <pre className="pv">{details}</pre>
         </details>
       )}
-      {kind === 'machine' ? (
-        <button type="button" className="ch-action" disabled={Boolean(pendingNotice)} onClick={() => runNotice(kind)}>
+      {kind === 'machine' && (
+        <button type="button" className="ch-action" disabled={makingMachine} onClick={makeMachine}>
           <span>Let <span className="pv">{device}</span> run chats</span>
         </button>
-      ) : action && (
-        <div className="ch-notice-actions">
-          <button type="button" className="ch-action" disabled={Boolean(pendingNotice)} onClick={() => ask(null)}>{cancel}</button>
-          <button type="button" className="ch-action"
-            disabled={Boolean(pendingNotice)} onClick={() => runNotice(kind)}>{action}</button>
-        </div>
       )}
     </div>
   ))
@@ -176,6 +165,7 @@ export default function ChatHeader({
     {move.modal}
     {deletion.modal}
     {sharing.modal}
+    {syncing.modal}
   </>
 
   if (noticesOnly) {

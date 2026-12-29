@@ -44,9 +44,7 @@ impl Supervisor {
             ));
         }
         if session.executor.is_some() && self.is_plan_account(account) {
-            return Err(SupervisorError::Conflict(
-                "ChatGPT plan chats run locally. Turn off Cloud for this chat.".into(),
-            ));
+            return Err(SupervisorError::Conflict(connections::START_LOCAL.into()));
         }
         // Signed in, as far as RMA knows. The App is asked when it starts.
         self.ready_account(harness, account).map(Some)
@@ -143,7 +141,7 @@ impl Supervisor {
         // Everything that can refuse the account does so before the App stops.
         let chosen = self.on_account(&before, target, account).await?;
         let sign_in = match &chosen.label {
-            // The chat may go to other devices, which never hear of plans.
+            // Synced chats do not need to reveal the local account label.
             Some(_) if account.is_some_and(|id| self.is_plan_account(id)) => {
                 " on your ChatGPT plan".into()
             }

@@ -81,7 +81,7 @@ import {
   sourceProblem, takesConnections, typedModel,
 } from './models/model-sections.js'
 import AddModels from './models/AddModels.jsx'
-import { actionWords, hitPlanLimit, isChatGpt, openingModel, sourceRepair, voiceOnly } from './models/connections.js'
+import { actionWords, hitPlanLimit, openingModel, sourceRepair, voiceOnly } from './models/connections.js'
 import { followCheck } from './models/connect-flow.js'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
 import { hasTauri, isMobile } from './platform.js'
@@ -1098,7 +1098,8 @@ export default function ChatView({
     accounts: accountState.accounts,
     loading: accountState.loading,
     error: accountState.error,
-    readable: !paired && reachable,
+    // A remote Codex catalog omits plan accounts, even for a working chat.
+    readable: !paired && reachable && !(elsewhere && chat.harness === 'codex' && !boundAccount),
   })
   const accountName = chatAccountName(chatAccount)
   // A signed-out account cannot be asked, nor one whose machine did not say it can.
@@ -1155,9 +1156,9 @@ export default function ChatView({
   const sharing = machineModels?.chatgptSharing ?? null
   const sourceId = connections ? connectionOf(chat.endpointId) : null
   const chatSource = sourceId ? connections.find((entry) => entry.id === sourceId) ?? null : null
-  // A source that went away says so here, and never becomes the App's own
-  // provider without a pick.
-  const sourceGone = sourceId && reachable
+  // Only the executor has a complete catalog. A remote list that omits
+  // the chat's plan connection does not mean it was removed.
+  const sourceGone = sourceId && reachable && (!elsewhere || chatSource)
     ? sourceProblem({ app: chat.harness, appName: harnessText, connection: chatSource, sharing, inChat: true })
     : null
   // The catalog row for the chat's model, matched by pick word or by the
@@ -1169,7 +1170,7 @@ export default function ChatView({
   const appModelItems = ownModelRows(models, chat.harness)
   const { items: modelItems } = modelSections({
     app: chat.harness, appName: harnessText, appModels: appModelItems, connections, sharing,
-    selected: { model: chat.model, source: chat.endpointId }, inChat: true,
+    selected: { model: chat.model, source: chat.endpointId }, inChat: true, canConnect: !web && !elsewhere,
   })
   // What the next message runs on. A pick made during a reply shows at once: the
   // App that is replying finishes, and the picked one takes the next message.
@@ -2120,11 +2121,14 @@ export default function ChatView({
     if (!item?.text) return false
     setPressed({ item, element, link })
   })
+  const showNote = (said) => {
+    setSlashNote(said)
+    setTimeout(() => setSlashNote((now) => (now === said ? null : now)), 2000)
+  }
   const copyWords = (words, said) => headerControl(async () => {
     if (!navigator.clipboard?.writeText) throw new Error('Could not copy: this window has no clipboard.')
     await navigator.clipboard.writeText(words)
-    setSlashNote(said)
-    setTimeout(() => setSlashNote((now) => (now === said ? null : now)), 2000)
+    showNote(said)
   })
   const startSelecting = (element) => {
     endSelecting.current?.()
@@ -2349,9 +2353,9 @@ export default function ChatView({
           access={access}
           web={web}
           paired={paired}
-          cloudReady={cloudReady && !planAccount && !isChatGpt(chatSource) && !waitingForBoundAccount}
+          cloudReady={cloudReady}
+          onNote={showNote}
           error={headerError}
-          onClearError={() => setHeaderError(null)}
           onRename={onRename}
           onRetitle={onRetitle}
           onNewTitle={titleWriter(chat, { capabilities, lastCapabilities: () => appCaps, thisDevice })
@@ -2372,7 +2376,6 @@ export default function ChatView({
           onCopyClean={() => headerControl(() => copyConversation({ conversationOnly: true }))}
           onAccount={!paired ? () => setManagingHarnesses(chat.harness) : null}
           accountDisconnected={boundAccount?.status === 'disconnected'}
-          onSync={() => headerControl(() => syncChat(chat.id))}
           onControl={headerControl}
           onMakeMachine={() => headerControl(() => setDeviceKind(chat.executor, 'machine'))}
           onRevert={canRevert ? () => setRevertModal({ turn: null }) : null}

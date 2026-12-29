@@ -151,14 +151,9 @@
 .ch-dot--running { background: var(--green); }
 .ch-dot--failed { background: var(--red); }
 
-.ch-actions,
-.ch-notice-actions {
+.ch-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-}
-
-.ch-actions {
   grid-area: actions;
   gap: 2px;
 }

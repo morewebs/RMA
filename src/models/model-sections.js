@@ -133,10 +133,12 @@ export function modelSections({
     connectionRows({ app, appName, connection, sharing, chosen, inChat, canSignIn }).forEach(add)
   }
   if (source && !connections.some((entry) => entry.id === source)) {
+    // A phone only sees the machine's shareable sources, not its plans.
+    const remote = inChat && !canConnect
     add({
       id: selectedId,
-      name: selected.model ? prettyModelName(selected.model) : 'Removed model',
-      detail: sourceProblem({ app, appName, connection: null }),
+      name: selected.model ? prettyModelName(selected.model) : remote ? 'Current model' : 'Removed model',
+      detail: remote ? 'Managed on the computer running this chat.' : sourceProblem({ app, appName, connection: null }),
       disabled: true,
       group: YOUR_SECTION,
       source,

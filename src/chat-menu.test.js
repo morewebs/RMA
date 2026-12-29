@@ -16,6 +16,16 @@ test('the list keeps its order and drops what a place cannot do, without empty s
   assert.deepEqual(ids({}), [])
 })
 
+test('Move to Cloud sits beside Move to project and the sidebar supplies it without a mounted header', () => {
+  const rows = chatMenu({ move: {}, sync: {}, archive: {} })
+  assert.deepEqual(rows.map((row) => row.label), ['Move to project', 'Move to Cloud', undefined, 'Archive'])
+  assert.match(read('./Sidebar.jsx'), /sync: rights\.sync && \(openChatActions\(row\.id\)\.sync \?\? syncing\.menuItem\(row\)\)/)
+  assert.match(read('./ChatHeader.jsx'), /sync: rights\.sync && syncing\.menuItem/)
+  assert.match(read('./useSyncChat.jsx'), /await syncChat\(chat\.id\)/)
+  assert.doesNotMatch(read('./useSyncChat.jsx'), /localPlan|planAccount/)
+  assert.match(read('./ChatView.jsx'), /cloudReady=\{cloudReady\}/)
+})
+
 test('a row brings its own action, and its own words where they differ', () => {
   const seen = []
   const [refresh] = chatMenu({ refresh: { label: 'Refreshing chat…', disabled: true, onSelect: () => seen.push('refresh') } })

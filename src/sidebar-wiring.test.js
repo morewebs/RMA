@@ -332,7 +332,10 @@ test('a chat row menu offers Move to project, and a refusal keeps the daemon wor
   // place a chat's project changes.
   const at = source.indexOf('const menuItems = (row, at = null) => {')
   assert.ok(at >= 0, 'the row menu takes the position the picker opens at')
-  const menu = source.slice(at, at + 5000)
+  // Read through the end of menuItems even as new actions join the menu.
+  const end = source.indexOf('\n  }', at)
+  assert.ok(end > at, 'the row menu has a closing brace')
+  const menu = source.slice(at, end)
   assert.match(menu, /move: \([^\n]*projectsAnswered\) && !paired && !row\.native && \{/)
   assert.match(menu, /setMoving\(\{ row, at \}\)/)
   assert.match(source, /const moveTargets = \(place\) => place\.list/, 'no destinations until the machine answers')

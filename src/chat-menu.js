@@ -9,6 +9,7 @@ const GROUPS = [
     ['rename', 'Rename'],
     ['new-title', 'Regenerate title'],
     ['move', 'Move to project'],
+    ['sync', 'Move to Cloud'],
     ['refresh', 'Refresh chat'],
     ['revert', 'Revert turn'],
   ],
@@ -22,7 +23,6 @@ const GROUPS = [
   ],
   [
     ['share', 'Share with team'],
-    ['sync', 'Sync to Cloud'],
     ['archive', 'Archive'],
     ['delete', 'Delete chat'],
   ],
