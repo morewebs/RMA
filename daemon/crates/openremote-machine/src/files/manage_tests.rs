@@ -94,13 +94,14 @@ fn a_link_leads_no_way_into_rmas_data_and_is_itself_deleted() {
     std::os::unix::fs::symlink("nowhere", desk.at("work/broken")).unwrap();
     assert_eq!(code(desk.files.list(&desk.at("work/keys"))), "refused");
     assert_eq!(code(desk.files.text(&desk.at("work/keys/key"))), "refused");
-    assert_eq!(desk.names("work"), ["broken", "keys", "link", "real"]);
+    // The link to RMA's data is not shown either.
+    assert_eq!(desk.names("work"), ["broken", "link", "real"]);
     let go = Progress::default();
     desk.files
         .delete(&[desk.at("work/link"), desk.at("work/broken")], &go)
         .unwrap();
     assert_eq!(desk.read("work/real/a.txt"), "a");
-    assert_eq!(desk.names("work"), ["keys", "real"]);
+    assert_eq!(desk.names("work"), ["real"]);
 }
 
 #[test]
