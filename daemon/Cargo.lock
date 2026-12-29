@@ -676,7 +676,7 @@ name = "fake-cloud"
 version = "0.4.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "serde",
  "serde_json",
@@ -1658,7 +1658,7 @@ dependencies = [
 name = "openremote-cloud"
 version = "0.4.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "flate2",
  "fs2",
@@ -1688,7 +1688,7 @@ dependencies = [
 name = "openremote-codex"
 version = "0.4.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "openremote-core",
  "openremote-harness",
  "serde",
@@ -1714,7 +1714,7 @@ name = "openremote-daemon"
 version = "0.4.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "chrono-tz",
  "fake-cloud",
@@ -1807,7 +1807,7 @@ dependencies = [
 name = "openremote-machine"
 version = "0.4.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "encoding_rs",
  "globset",
  "grep-matcher",
@@ -1887,7 +1887,7 @@ name = "openremote-relay"
 version = "0.4.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "serde",
  "serde_json",
