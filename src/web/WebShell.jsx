@@ -633,6 +633,13 @@ function Shell({
     go('new')
   }
 
+  const newChatOn = (id) => {
+    setPopup(null)
+    setPresetProject(null)
+    setSetupSeed(null)
+    if (id) setMachineId(id)
+    go('new')
+  }
   const chooseMachine = (id) => {
     if (!paired) { onWorkspaceChange(id); return }
     setPresetProject(null)
@@ -1136,6 +1143,8 @@ function Shell({
           web
           activeMachineId={machineId}
           onPickMachine={chooseMachine}
+          onOpenChat={openSession}
+          onNewChat={newChatOn}
         />
       )
     }
@@ -1469,7 +1478,7 @@ function Shell({
               onStarted={startRace}
             />
           )}
-          {addingLinuxMachine && !paired && <AddMachineModal linux onClose={() => setAddingLinuxMachine(false)} />}
+          {addingLinuxMachine && !paired && <AddMachineModal web onNewChat={newChatOn} onClose={() => setAddingLinuxMachine(false)} />}
           {savingLayout && !singlePane && (
             <SaveLayoutModal
               layout={layout}
@@ -1529,6 +1538,7 @@ function Shell({
                   onPickMachine={chooseMachine}
                   activeMachineId={deviceScope}
                   openDevice={openDevice}
+                  onNewChat={newChatOn}
                   onOpenTeams={() => {
                     setPopup(null)
                     go('teams')

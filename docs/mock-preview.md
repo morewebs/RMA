@@ -104,6 +104,10 @@ looking for, two of them in Persian. To make the old kiosk chat an archived one,
 for a daemon that has just started and answers in parts, `{"fail": true}` for a
 search that fails, `{"fail": "outside"}` when only other Apps' chats fail, and
 `{}` to put it right.
+Use `machines` for the Machines page: servers that are idle, working, asking, out of
+disk, offline, too old, with a changed key and with an update that failed, and SSH
+hosts that each end differently when they are installed. `"crowd": 40` beside the
+scenario adds 40 more, and `"alone": true` leaves only this computer.
 Set **Settings > Appearance > Color theme** to Light for product captures.
 
 To start in a scenario, set `OPENREMOTE_MOCK_SCENARIO`; to use another port, set

@@ -14,7 +14,7 @@ const source = (file) => readFileSync(new URL(`./${file}`, import.meta.url), 'ut
 const console_ = source('state/console.jsx')
 const machines = source('MachinesView.jsx')
 const mobile = source('MobileView.jsx')
-const modal = source('MachineModal.jsx')
+const modal = source('DeviceActions.jsx')
 const cloud = source('cloud.js')
 
 test('the console answers the device list the way it answers every other list', () => {
@@ -43,16 +43,10 @@ test('a remote chat is unknown until the device list has answered', () => {
 })
 
 test('Machines does not count zero devices, or hide its own row, before an answer', () => {
-  assert.match(machines, /const \{ devices, devicesAnswered, thisDevice, cloud, setDeviceKind \} = useConsole\(\)/)
-  assert.match(machines, /devicesAnswered\s*\n\s*\? `\$\{list\.length\}/)
-  assert.match(machines, /'Checking your devices…'/)
+  assert.match(machines, /!devicesAnswered && <p[^>]*>Checking your devices…/)
+  assert.match(machines, /devicesAnswered && runs\.length === 0 && !rows\.some/)
   // The self row survives an unanswered list through the account view's device.
-  assert.match(machines, /const me = list\.find\(\(d\) => d\.id === thisDevice\) \?\? cloud\?\.device \?\? null/)
-  assert.doesNotMatch(
-    machines,
-    /\{list\.length\} \{list\.length === 1 \? 'device' : 'devices'\} · \{onlineCount\} online/,
-    'the unguarded count is gone',
-  )
+  assert.match(machines, /const me = cloud\?\.device\s+return splitDevices\(me\?\.id && !rows\.some/)
 })
 
 test('Mobile asks the empty question only after an answer', () => {

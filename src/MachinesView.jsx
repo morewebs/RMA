@@ -1,227 +1,183 @@
-// Machines: every computer in the user's Cloud. A machine runs chats for
-// the other devices; a desktop that isn't one only syncs. This computer
-// comes first, with the switch that makes it a machine.
+// Machines: every computer that runs the account's chats, each with the one
+// thing about it that matters now, and under them the devices that only use
+// them. A machine opens as a page of its own.
 
-import { useEffect, useState } from 'react'
-import { CaretRight, Desktop, DeviceMobile, HardDrives, Plus, WarningCircle } from '@phosphor-icons/react'
-import MachineModal from './MachineModal.jsx'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { CaretRight, Plus } from '@phosphor-icons/react'
 import AddMachineModal from './AddMachineModal.jsx'
-import { useConsole } from './state/console.jsx'
-import { usePrivacyMode } from './privacy.js'
+import MachineModal from './MachineModal.jsx'
+import { isPhone, platformLabel, selfLabel } from './cloud.js'
+import MachinePage, { KeepAvailable, PhoneMachinePage } from './features/machines/MachinePage.jsx'
+import { RunLine } from './features/machines/SetupHosts.jsx'
+import { UpdateAll } from './features/machines/UpdateAction.jsx'
+import { chatsOn, isBrowser, machineLine, machineName, sinceWords, splitDevices, systemName } from './features/machines/machine-line.js'
+import { useKept } from './features/machines/this-computer.js'
+import { useMachines } from './features/machines/use-machines.js'
+import { canSetUp, useSetup } from './features/machines/use-setup.js'
 import { joinedLine, useJoined } from './new-devices.js'
-import { isPhone, kindLabel, platformLabel, selfLabel } from './cloud.js'
-import { list as asList, text } from './shape.js'
+import { usePhoneLayout } from './phone-layout.js'
 import { PhoneAction } from './phone/PhoneHeader.jsx'
+import { usePrivacyMode } from './privacy.js'
+import { list as asList, text } from './shape.js'
+import { useConsole } from './state/console.jsx'
 import './devices.css'
-import './machines.css'
-import { errorCopy } from './error-copy.js'
+import './features/machines/machines.css'
 
-function HostDiagram() {
+function MachineRow({ row, isNew, here, active, kept, onKeep, onOpen, privacy, web }) {
+  const { device, entry, chats } = row
+  const name = machineName(device)
+  const line = machineLine({ device, entry, chats, here, kept })
   return (
-    <svg className="machines-host-diagram" viewBox="0 0 184 88" fill="none" aria-hidden="true">
-      <path className="machines-host-link" d="M53 44h37a12 12 0 0 0 12-12v-3a9 9 0 0 1 9-9h25M90 44a12 12 0 0 1 12 12v3a9 9 0 0 0 9 9h25" />
-      <rect x="7" y="21" width="46" height="46" rx="11" fill="currentColor" fillOpacity=".08" />
-      <path d="M19 34h22v7H19zM19 47h22v7H19zM24 37.5h1M24 50.5h1M35 37.5h2M35 50.5h2" />
-      <rect x="136" y="9" width="31" height="20" rx="3" />
-      <path d="M151.5 29v5m-6 0h12" />
-      <rect x="136" y="53" width="19" height="29" rx="4" />
-      <path d="M144 77h3" />
-      <circle cx="90" cy="44" r="3" fill="currentColor" />
-    </svg>
-  )
-}
-
-function DeviceRow({ device, isNew, isSelf, isActiveMachine, privacy, onOpen }) {
-  const name = text(device.name) || 'Unnamed device'
-  const Icon = isPhone(device) ? DeviceMobile : device.kind === 'machine' ? HardDrives : Desktop
-  const platform = platformLabel(text(device.platform)) || 'Unknown platform'
-  const version = text(device.app_version)
-  const keyChanged = device.problem === 'key_changed'
-  return (
-    <li>
-      <button
-        type="button"
-        className="machines-row"
-        aria-haspopup="dialog"
-        title={privacy ? undefined : name}
-        onClick={onOpen}
-      >
-        <span className="machines-row-icon" aria-hidden="true"><Icon size={20} weight="duotone" /></span>
-        <span className="machines-identity">
-          <span className="machines-name">
-            <span className="pv">{name}</span>
-            {isNew && <span className="machines-new">New</span>}
-            {isSelf && <span className="machines-self-label">{selfLabel(device)}</span>}
-            {isActiveMachine && <span className="machines-self-label">Active</span>}
-          </span>
-          <span className="machines-kind">{kindLabel(device)}</span>
-        </span>
-        <span className="machines-spec">
-          <span>{platform === 'web' ? 'Web' : platform}</span>
-          {version && version !== 'web' && <span className="machines-version">{version}</span>}
-        </span>
-        <span className={`machines-status${keyChanged ? ' is-warning' : device.online ? ' is-online' : ''}`}>
-          {keyChanged ? (
-            <><WarningCircle size={14} aria-hidden="true" /> Key changed</>
-          ) : (
-            <><span className="machines-dot" aria-hidden="true" /> {device.online ? 'Online' : 'Offline'}</>
-          )}
-        </span>
+    <li className="machines-item" data-away={line.kind === 'offline' ? '' : undefined}>
+      <button type="button" className="machines-row" data-machine={device.id} title={privacy ? undefined : name} onClick={onOpen}>
+        <span className="machines-name"><span className="pv">{name}</span></span>
+        <span className="machines-system">{here ? 'This computer' : systemName(device.platform)}{active ? ', in use' : isNew ? ', new' : ''}</span>
+        <span className="machines-line" data-tone={line.tone}>{line.text}</span>
         <CaretRight className="machines-chevron" size={14} aria-hidden="true" />
       </button>
+      {here && !web && <KeepAvailable device={device} kept={kept} onKeep={onKeep} quiet />}
     </li>
   )
 }
 
-export default function MachinesView({ openDevice = null, web = false, embedded = false, activeMachineId = null, onPickMachine = null }) {
+function otherLine(device, thisDevice, web) {
+  if (device.problem === 'key_changed') return 'Its key changed, so nothing connects to it'
+  if (device.id === thisDevice) return web ? 'This browser' : selfLabel(device)
+  if (device.online) return 'Online'
+  return device.last_seen_at ? `Last seen ${sinceWords(device.last_seen_at)}` : 'Offline'
+}
+
+export default function MachinesView({ openDevice = null, web = false, activeMachineId = null, onPickMachine = null, onOpenChat = null, onNewChat = null, embedded = false }) {
   const privacy = usePrivacyMode()
-  const { devices, devicesAnswered, thisDevice, cloud, setDeviceKind } = useConsole()
+  const phone = usePhoneLayout()
+  const { devices, devicesAnswered, thisDevice, cloud, connection, sessions, chats, refreshCloud } = useConsole()
   const [adding, setAdding] = useState(false)
   const [openId, setOpenId] = useState(null)
+  const [everyBrowser, setEveryBrowser] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [kept, keep] = useKept()
+  const setup = useSetup(canSetUp({ web }))
   // The command palette's machine row lands here with that machine open.
   useEffect(() => {
     if (openDevice) setOpenId(openDevice.id)
   }, [openDevice?.nonce])
-  const [error, setError] = useState(null)
-  // The same rule the machine picker follows: a device row is daemon data,
-  // so the list can be the wrong shape and a name can be missing. One bad row
-  // must not throw the view that lists every machine.
+
   // What joined since the last look comes first, and keeps its place and its
   // word for this visit. There is nothing to confirm.
   const joined = useJoined({ cloud, devices, thisDevice })
-  const list = asList(devices).sort(
-    (a, b) => Number(joined.has(b.id)) - Number(joined.has(a.id)) || Number(b.id === thisDevice) - Number(a.id === thisDevice) || text(a.name).localeCompare(text(b.name)),
-  )
-  // This device's own row. The account view answers even while the device list
-  // has not, and it carries the same id, name, kind and platform, so the self
-  // row is not withheld from a person just because the list is still coming.
-  // Unknown is not empty: an unanswered list is not an account with no devices,
-  // and it must not hide the way to enrol this computer.
-  const me = list.find((d) => d.id === thisDevice) ?? cloud?.device ?? null
-  const hosting = me?.kind === 'machine'
-  const onlineCount = list.filter((d) => d.online).length
-  const newCount = list.filter((d) => joined.has(d.id)).length
-  const open = list.find((d) => d.id === openId) ?? null
+  // The account view names this computer even before the device list has
+  // answered. Unknown is not empty.
+  const { machines, others } = useMemo(() => {
+    const rows = asList(devices)
+    const me = cloud?.device
+    return splitDevices(me?.id && !rows.some((device) => device.id === me.id) ? [me, ...rows] : rows, thisDevice ?? me?.id, { joined, here: !web })
+  }, [devices, cloud?.device, thisDevice, joined, web])
+  const { entries, refresh } = useMachines(machines)
+  const rows = machines.map((device) => ({ device, entry: entries[device.id] ?? null, chats: chatsOn(sessions, chats, device.id, thisDevice) }))
+  const newCount = asList(devices).filter((device) => joined.has(device.id)).length
+  const open = rows.find((row) => row.device.id === openId) ?? null
+  const openOther = open ? null : others.find((device) => device.id === openId) ?? null
+  // A machine that is ready is in the list itself.
+  const runs = setup.runs.filter((run) => run.state !== 'ready')
 
-  // One flip at a time: the daemon's answer takes a moment, and a second
-  // click while the first is out reads the same stale kind and sends the same
-  // request twice, which is how a toggle ends up flipped back.
-  const [busy, setBusy] = useState(false)
-  const toggleMine = async () => {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      await setDeviceKind(me.id, me.kind === 'machine' ? 'desktop' : 'machine')
-    } catch (err) {
-      setError(errorCopy(err))
-    } finally {
-      setBusy(false)
-    }
+  // Browsers pile up. The old ones wait behind one press, unless one is news.
+  const old = others.filter((device) => isBrowser(device) && !device.online && !device.problem && !joined.has(device.id) && device.id !== thisDevice)
+  const folded = !everyBrowser && old.length > 2 ? old : []
+  const stalled = !devicesAnswered && ['error', 'disconnected'].includes(connection?.state)
+
+  // Back lands on the row that was opened, where the list was left.
+  const view = useRef(null)
+  // In Settings, the settings panel is what scrolls.
+  const scroller = () => (embedded ? view.current?.closest('.wst-content') : view.current)
+  const left = useRef(null)
+  const openMachine = (id) => {
+    left.current = { id, top: scroller()?.scrollTop ?? 0 }
+    setOpenId(id)
+  }
+  const inline = Boolean(open) && !phone
+  useEffect(() => {
+    const box = scroller()
+    if (!box) return
+    if (inline) { box.scrollTop = 0; return }
+    if (!left.current || phone) return
+    const { id, top } = left.current
+    left.current = null
+    box.scrollTop = top
+    view.current.querySelector(`[data-machine="${CSS.escape(id)}"]`)?.focus({ preventScroll: true })
+  }, [inline, phone])
+
+  const me = thisDevice ?? cloud?.device?.id
+  const here = (device) => !web && device.id === me
+  const page = open && {
+    ...open, here: here(open.device), kept, onKeep: keep, refresh, web, embedded, activeMachineId, onPickMachine, onOpenChat, onNewChat,
+    onBack: () => setOpenId(null),
   }
 
+  const Title = embedded ? 'h3' : 'h1'
+  const Section = embedded ? 'h3' : 'h2'
   return (
-    <div className="machines">
+    <div className="machines" data-embedded={embedded || undefined} ref={view}>
       <div className="machines-content">
-        {!embedded && <PhoneAction icon={Plus} label="Add a machine" aria-haspopup="dialog" onClick={() => setAdding(true)} />}
-        <header className="machines-head" data-page-head={embedded ? undefined : ''}>
-          <div>
-            {embedded ? <h2>Linked devices</h2> : <h1>Machines</h1>}
-            <p>A machine runs chats for your other devices in Cloud.</p>
-          </div>
-          <button type="button" className="machines-action machines-add" aria-haspopup="dialog" onClick={() => setAdding(true)}>
-            <Plus size={16} weight="bold" aria-hidden="true" />
-            {embedded ? 'Add a device' : 'Add a machine'}
-          </button>
-        </header>
-        {/* A phone or browser runs no chats, so it is never offered as a machine. */}
-        {me && me.created_via !== 'enrollment' && !isPhone(me) && me.kind !== 'web' && me.platform !== 'web' && !web && (
-          <section className={`machines-host${hosting ? ' is-hosting' : ''}`} aria-labelledby="machines-host-title">
-            <div className="machines-host-copy">
-              <div className="machines-host-heading">
-                <h2 id="machines-host-title">This computer</h2>
-                <span className="machines-host-state" role="status">
-                  <span className="machines-host-badge" aria-hidden="true">
-                    <svg viewBox="0 0 20 20" fill="none">
-                      {hosting ? (
-                        <path d="M7.5 10h2.25a2 2 0 0 0 2-2V7h1.75m-6 3h2.25a2 2 0 0 1 2 2v1h1.75" />
-                      ) : (
-                        <path d="M7.5 10h2m2.25-3h1.75m-1.75 6h1.75" />
-                      )}
-                      <circle className="machines-host-badge-source" cx="5.5" cy="10" r="2" />
-                      <circle cx="15" cy="7" r="1.5" />
-                      <circle cx="15" cy="13" r="1.5" />
-                    </svg>
-                  </span>
-                  {hosting ? 'Hosting on' : 'Hosting off'}
-                </span>
-              </div>
-              <p>
-                {hosting
-                  ? 'Your other devices can start and continue chats here while RMA is open.'
-                  : 'Turn on hosting to let your other devices run chats here while RMA is open.'}
-              </p>
-              {error && <p className="machines-error" role="alert">{error}</p>}
-            </div>
-            <HostDiagram />
-            <button type="button" className="machines-action" disabled={busy} onClick={toggleMine}>
-              {hosting ? 'Stop hosting' : 'Start hosting'}
-            </button>
+        <PhoneAction icon={Plus} label="Add a machine" aria-haspopup="dialog" onClick={() => setAdding(true)} />
+        {inline ? <MachinePage key={open.device.id} {...page} /> : <>
+          <header className="machines-head" data-page-head="">
+            <Title className="mc-title">Machines</Title>
+            <button type="button" className="mc-main" aria-haspopup="dialog" onClick={() => setAdding(true)}>Add a machine</button>
+          </header>
+          <UpdateAll rows={rows} refresh={refresh} />
+          {newCount > 0 && <p className="machines-note">{joinedLine(newCount)}</p>}
+          <section className="machines-directory" aria-label="Machines">
+            {stalled ? (
+              <p className="machines-note" role="alert">Your devices could not be read. <button type="button" className="mc-do" disabled={asking} onClick={async () => {
+                setAsking(true)
+                try { await refreshCloud() } catch { /* the line stays */ } finally { setAsking(false) }
+              }}>Try again</button></p>
+            ) : !devicesAnswered && <p className="machines-note mc-late" role="status">Checking your devices…</p>}
+            <ul className="machines-list">
+              {rows.map((row) => (
+                <MachineRow
+                  key={row.device.id}
+                  row={row}
+                  isNew={joined.has(row.device.id)}
+                  here={here(row.device)}
+                  active={Boolean(activeMachineId && row.device.id === activeMachineId)}
+                  kept={kept}
+                  onKeep={keep}
+                  web={web}
+                  privacy={privacy}
+                  onOpen={() => openMachine(row.device.id)}
+                />
+              ))}
+              {runs.map((run) => <li key={run.id} className="machines-run"><RunLine run={run} onAct={setup.act} onPaste={() => setAdding(true)} /></li>)}
+            </ul>
+            {devicesAnswered && runs.length === 0 && !rows.some((row) => !here(row.device)) && (
+              <p className="machines-note">Add a server or another computer to run chats there and follow them from here and your phone.</p>
+            )}
           </section>
-        )}
-        <section className="machines-directory" aria-labelledby="machines-directory-title">
-          <div className="machines-directory-head">
-            <h2 id="machines-directory-title">Cloud devices</h2>
-            {(!devicesAnswered || list.length > 0) && <p className="machines-count" role="status">
-              {devicesAnswered
-                ? `${list.length} ${list.length === 1 ? 'device' : 'devices'}`
-                : 'Checking your devices…'}
-              {devicesAnswered && (
-                <span className={`machines-count-online${onlineCount > 0 ? ' is-online' : ''}`}>
-                  <span className="machines-dot" aria-hidden="true" /> {onlineCount} online
-                </span>
-              )}
-            </p>}
-          </div>
-          {newCount > 0 && (
-            <p className="machines-joined">{joinedLine(newCount)}</p>
-          )}
-          {list.length > 0 && (
-            <div className="machines-roster">
-              <div className="machines-columns" aria-hidden="true">
-                <span>Device</span>
-                <span>Platform</span>
-                <span>Status</span>
-              </div>
-              <ul className="machines-list" aria-labelledby="machines-directory-title">
-                {list.map((device) => (
-                  <DeviceRow
-                    key={device.id}
-                    device={device}
-                    isNew={joined.has(device.id)}
-                    isSelf={device.id === thisDevice}
-                    isActiveMachine={Boolean(activeMachineId && device.id === activeMachineId)}
-                    privacy={privacy}
-                    onOpen={() => setOpenId(device.id)}
-                  />
+          {others.length > 0 && (
+            <section className="machines-others" aria-labelledby="machines-others-title">
+              <Section id="machines-others-title">Other devices</Section>
+              <ul className="machines-list">
+                {others.filter((device) => !folded.includes(device)).map((device) => (
+                  <li className="machines-item" key={device.id}>
+                    <button type="button" className="machines-row" aria-haspopup="dialog" title={privacy ? undefined : text(device.name)} onClick={() => setOpenId(device.id)}>
+                      <span className="machines-name"><span className="pv">{text(device.name) || 'Unnamed device'}</span></span>
+                      <span className="machines-system">{isBrowser(device) || (web && device.id === me) ? 'Browser' : isPhone(device) ? platformLabel(text(device.platform)) : systemName(device.platform)}{joined.has(device.id) ? ', new' : ''}</span>
+                      <span className="machines-line" data-tone={device.problem === 'key_changed' ? 'bad' : device.online ? 'quiet' : 'away'}>{otherLine(device, me, web)}</span>
+                      <CaretRight className="machines-chevron" size={14} aria-hidden="true" />
+                    </button>
+                  </li>
                 ))}
               </ul>
-            </div>
+              {folded.length > 0 && <button type="button" className="mc-do is-quiet" onClick={() => setEveryBrowser(true)}>Show {folded.length} older browsers</button>}
+            </section>
           )}
-          {devicesAnswered && list.length === 0 && (
-            <p className="machines-empty">No Cloud devices yet. Add a machine to run chats from your other devices.</p>
-          )}
-        </section>
+        </>}
       </div>
-      {adding && <AddMachineModal onClose={() => setAdding(false)} />}
-      {open && (
-        <MachineModal
-          device={open}
-          web={web}
-          activeMachineId={activeMachineId}
-          onPickMachine={onPickMachine}
-          onClose={() => setOpenId(null)}
-        />
+      {open && phone && <PhoneMachinePage key={open.device.id} {...page} />}
+      {adding && <AddMachineModal web={web} onNewChat={onNewChat} onClose={() => setAdding(false)} />}
+      {openOther && (
+        <MachineModal device={openOther} web={web} activeMachineId={activeMachineId} onPickMachine={onPickMachine} onClose={() => setOpenId(null)} />
       )}
     </div>
   )

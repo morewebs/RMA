@@ -29,10 +29,13 @@ const webConsole = `
 const DESKTOP_ONLY = /\bhasTauri && (?=!isMobile && !(?:props\.)?web\b)/g
 // The Focus timer runs in the desktop shell. A stand-in keeps its time here.
 const FOCUS_SHELL = new URL('./mock-preview/focus-shell.js', import.meta.url)
+// So do the switches that keep RMA running on this computer.
+const THIS_COMPUTER = new URL('./mock-preview/this-computer.js', import.meta.url)
 const OPEN_PAGE = 'export async function openAppSignInPage(address) {'
 function previewSignIn(code, id) {
   const file = id.split('?')[0].replaceAll('\\', '/')
   if (file.endsWith('/src/features/focus/focus-ipc.js')) return readFileSync(FOCUS_SHELL, 'utf8')
+  if (file.endsWith('/src/features/machines/this-computer.js')) return readFileSync(THIS_COMPUTER, 'utf8')
   if (file.endsWith('/src/app-signin.js')) {
     if (!code.includes(OPEN_PAGE)) throw new Error('The mock preview can no longer replace openAppSignInPage. Update scripts/mock-preview.mjs.')
     return code.replace(OPEN_PAGE, `${OPEN_PAGE}\n  address = location.origin + '/__mock/__preview/signin'`)

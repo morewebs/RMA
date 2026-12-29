@@ -82,6 +82,7 @@ export default function WebSettingsView({
   onPickMachine = null,
   activeMachineId = null,
   openDevice = null,
+  onNewChat = null,
 }) {
   if (!paired) {
     const preferences = (selection, onSelectEmbeddedSection) => (
@@ -102,6 +103,7 @@ export default function WebSettingsView({
     return gateway ? <WorkspaceSettings
       target={target} onClose={onClose} onOpenTeams={onOpenTeams}
       gateway={gateway} activeMachineId={activeMachineId} onPickMachine={onPickMachine} openDevice={openDevice}
+      onOpenChat={onOpenChat} onNewChat={onNewChat}
       renderPreference={preferences}
     /> : preferences()
   }

@@ -1292,6 +1292,16 @@ function Shell() {
   }
   useEffect(() => onAppRequest((kind, payload) => appRequestRef.current?.(kind, payload)), [])
 
+  // A new chat on a machine chosen in Machines: `null` is this computer.
+  const newChatOn = (id) => {
+    if (isMobile) chooseMobileMachine(id)
+    else if (id) keepMode('cloud')
+    setPresetProject(null)
+    setSetupSeed({ nonce: Date.now(), leafId: leaves(layout.root).find(p => p.view === null).id, target: id })
+    focusPrimary()
+    navigate('new')
+    closeSidebarOverlay()
+  }
   const newChatWithSetup = (chatId) => {
     const record = chats?.[chatId] ?? (sessions ?? []).find((s) => s.id === chatId) ?? null
     const openSeed = (setup, extra = null) => {
@@ -1755,6 +1765,8 @@ function Shell() {
             openDevice={openDevice}
             activeMachineId={isMobile ? activeMobileMachine : null}
             onPickMachine={isMobile ? chooseMobileMachine : null}
+            onOpenChat={openSession}
+            onNewChat={newChatOn}
           />
         )}
         {!STATIC_VIEWS.includes(view) &&

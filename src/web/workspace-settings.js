@@ -1,5 +1,4 @@
 import { dynamicEntries, SETTINGS_ENTRIES, settingTarget, visibleSections, visibleSettingGroups } from '../settings-search.js'
-import { text } from '../shape.js'
 
 export const accountSettings = [
   { id: 'workspace-general', label: 'Account', detail: 'Sign-in, teams, updates and account policies', terms: ['email', 'sign out', 'legal', 'privacy policy', 'auto update'] },
@@ -47,17 +46,4 @@ const dashboardPanels = { 'workspace-security': 'security', 'workspace-integrati
 /** Where the account's dashboard keeps what this settings page used to hold. */
 export function dashboardUrl(section) {
   return `https://rma.sh/dashboard/#${dashboardPanels[section] ?? 'overview'}`
-}
-
-export function linkedDeviceGroups(devices, thisDevice) {
-  const rows = (Array.isArray(devices) ? devices : []).filter(device => typeof device?.id === 'string' && device.id)
-  const isBrowser = device => device.kind === 'web' || device.platform === 'web'
-  const machine = rows.filter(device => device.kind === 'machine')
-  const currentBrowser = rows.find(device => device.id === thisDevice && isBrowser(device)) ?? null
-  const other = rows.filter(device => device.kind !== 'machine' && !isBrowser(device))
-  const browsers = rows.filter(device => isBrowser(device) && device.kind !== 'machine' && device !== currentBrowser)
-  for (const group of [machine, other, browsers]) {
-    group.sort((a, b) => Number(Boolean(b.online)) - Number(Boolean(a.online)) || text(a.name).localeCompare(text(b.name)))
-  }
-  return { machine, currentBrowser, other, browsers }
 }

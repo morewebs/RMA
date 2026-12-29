@@ -17,7 +17,7 @@ import { usePlugins } from '../plugins-host.jsx'
 import { archivedSessions } from '../archive.js'
 import { isMobile } from '../platform.js'
 import { DashboardPage, useAccountSettings } from './WorkspaceAccountSettings.jsx'
-import WorkspaceDevices from './WorkspaceDevices.jsx'
+import MachinesView from '../MachinesView.jsx'
 import { workspaceSettingGroups, workspaceSettingIndex, workspaceSettingTarget } from './workspace-settings.js'
 import './workspace-settings.css'
 
@@ -76,7 +76,7 @@ function AccountPage({ settings, onSignOut, onOpenTeams, cloud }) {
   </>
 }
 
-export default function WorkspaceSettings({ target, gateway, onClose, onOpenTeams = null, activeMachineId, onPickMachine, openDevice, renderPreference }) {
+export default function WorkspaceSettings({ target, gateway, onClose, onOpenTeams = null, activeMachineId, onPickMachine, openDevice, onOpenChat = null, onNewChat = null, renderPreference }) {
   const phone = usePhoneLayout()
   const groups = workspaceSettingGroups(isMobile)
   const available = groups.flatMap(group => group.sections)
@@ -226,7 +226,7 @@ export default function WorkspaceSettings({ target, gateway, onClose, onOpenTeam
             </header>
             <div className="wst-page-body">
             {setting.id === 'workspace-general' && <AccountPage settings={settings} cloud={cloud} onSignOut={signOutCloud} onOpenTeams={onOpenTeams} />}
-            {setting.id === 'workspace-devices' && <WorkspaceDevices activeMachineId={activeMachineId} onPickMachine={onPickMachine} openDevice={openDevice} />}
+            {setting.id === 'workspace-devices' && <MachinesView embedded web activeMachineId={activeMachineId} onPickMachine={onPickMachine} openDevice={openDevice} onOpenChat={onOpenChat} onNewChat={onNewChat} />}
             {(setting.id === 'workspace-security' || setting.id === 'workspace-integrations') && <DashboardPage section={setting.id} />}
             </div>
           </div> : <ComponentBoundary key={setting.id} label={setting.label}>{renderPreference(selection, show)}</ComponentBoundary>}

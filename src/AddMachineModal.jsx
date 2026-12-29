@@ -1,305 +1,152 @@
-// How a computer joins Cloud. Windows and Mac install the app; the one-time
-// command installs RMA on a Linux computer and joins it.
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
-import { ArrowLeft, ArrowSquareOut, CaretDown, Check, Copy, SignIn, Terminal, X } from '@phosphor-icons/react'
+// Adding a machine: this computer installs RMA over SSH, or one command does it
+// on the machine itself. One window from the first press to the first chat.
+
+import { useId, useRef, useState } from 'react'
+import { CaretLeft, X } from '@phosphor-icons/react'
+import { useDialog } from './dialog-focus.js'
+import { errorCopy } from './error-copy.js'
+import MachineApps from './features/machines/MachineApps.jsx'
+import PasteCommand from './features/machines/PasteCommand.jsx'
+import { AddressField, HostList, RunList, lastApps } from './features/machines/SetupHosts.jsx'
+import { machineName } from './features/machines/machine-line.js'
+import { canSetUp, isMoving, useSetup } from './features/machines/use-setup.js'
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
-import { useDialog } from './dialog-focus.js'
-import { consoleError, errorCopy } from './error-copy.js'
-import { copySignInLink } from './cloud-sign-in.js'
-import { openExternal, webLink } from './platform.js'
-import MachinePaths from './MachinePaths.jsx'
-import './add-machine.css'
+import './devices.css'
+import './features/machines/machines.css'
 
-// `linux` opens on the command, for a person who chose it already.
-export default function AddMachineModal({ onClose, linux: startsOnLinux = false }) {
-  const [linux, setLinux] = useState(startsOnLinux)
-  useBack(true, onClose)
+const DOWNLOAD = 'https://rma.sh/#download'
+
+export default function AddMachineModal({ onClose, web = false, onNewChat = null }) {
   const panelRef = useRef(null)
   const titleId = useId()
-  const commandId = useId()
-  const linkHelpId = useId()
+  useBack(true, onClose)
   useDialog(panelRef, onClose)
-  const { cloud, createEnrollment, devices, refreshCloud, signInCloud } = useConsole()
-  const [enrollment, setEnrollment] = useState(null)
-  const [error, setError] = useState(null)
-  const [needsAccount, setNeedsAccount] = useState(false)
-  const [signInPage, setSignInPage] = useState(null)
-  const [startingSignIn, setStartingSignIn] = useState(false)
-  const [linkCopy, setLinkCopy] = useState(null)
-  const [copyState, setCopyState] = useState('idle')
-  const [showCommand, setShowCommand] = useState(false)
-  const [now, setNow] = useState(() => Date.now())
-  const known = useRef(null)
-  // StrictMode replays the mount effect. Never mint a second working command for it.
-  const minted = useRef(false)
-  const minting = useRef(false)
-  const currentCommand = useRef(null)
+  const { devices } = useConsole()
+  const ssh = canSetUp({ web })
+  const setup = useSetup(ssh)
+  const [step, setStep] = useState(null)
+  const [hosts, setHosts] = useState([])
+  const [reading, setReading] = useState(false)
+  const [problem, setProblem] = useState(null)
+  const [ticked, setTicked] = useState(() => new Set())
+  const [joinedId, setJoinedId] = useState(null)
 
-  const mint = async () => {
-    if (minting.current) return
-    minting.current = true
-    known.current = new Set((devices ?? []).map((d) => d.id))
-    currentCommand.current = null
-    setError(null)
-    setNeedsAccount(false)
-    setEnrollment(null)
-    setCopyState('idle')
-    setShowCommand(false)
-    try {
-      const result = await createEnrollment()
-      if (typeof result?.install_command !== 'string' || !result.install_command.trim()) {
-        throw consoleError('The daemon did not return an install command.')
-      }
-      currentCommand.current = result
-      setSignInPage(null)
-      setNow(Date.now())
-      setEnrollment(result)
-    } catch (err) {
-      if (err?.code === 'cloud_sign_in_required') {
-        setNeedsAccount(true)
-        setSignInPage(null)
-        setError(signInPage
-          ? 'Cloud didn’t accept the new sign-in. Sign in again to get an install command.'
-          : 'Sign in to RMA Cloud to get an install command.')
-      } else {
-        setError(errorCopy(err))
-      }
-    } finally {
-      minting.current = false
-    }
-  }
-
-  const mintFromEffect = useEffectEvent(mint)
-  useEffect(() => {
-    if (!linux || minted.current) return
-    minted.current = true
-    mintFromEffect()
-  }, [linux])
-  // The button that was pressed leaves with its step.
-  const showStep = (next) => {
-    setLinux(next)
+  // Work that is still going is what somebody comes back for.
+  const at = step ?? (setup.runs.some((run) => run.state !== 'ready') ? 'runs' : 'start')
+  const go = (next) => {
+    setStep(next)
     panelRef.current?.focus({ preventScroll: true })
   }
 
-  // The relay can stay online while the account credential needs renewal.
-  // Only a completed browser callback advances this revision.
-  const signInRevision = cloud?.sign_in_revision
-  const signInBaseline = signInPage?.revision
-  useEffect(() => {
-    if (needsAccount && Number.isSafeInteger(signInBaseline) && signInRevision > signInBaseline) {
-      mintFromEffect()
-    }
-  }, [needsAccount, signInBaseline, signInRevision])
-
-  const startSignIn = async () => {
-    setStartingSignIn(true)
-    setSignInPage(null)
-    setLinkCopy(null)
-    setError(null)
+  const showHosts = async () => {
+    go('hosts')
+    setReading(true)
+    setProblem(null)
     try {
-      const started = await signInCloud()
-      if (!started) return
-      if (started.completed) {
-        await mint()
-        return
-      }
-      const url = webLink(started?.authorize_url)
-      if (!url) throw consoleError('No Cloud sign-in link was returned.')
-      setSignInPage({ url, opened: Boolean(started.opened), revision: started.sign_in_revision })
-      if (!Number.isSafeInteger(started.sign_in_revision)) {
-        setError('Update or restart RMA to finish adding a machine automatically.')
-      }
+      const found = (await setup.hosts())?.hosts ?? []
+      setHosts((typed) => [...typed.filter((host) => !found.some((one) => one.name === host.name)), ...found])
     } catch (err) {
-      setError(errorCopy(err))
+      setProblem(errorCopy(err))
     } finally {
-      setStartingSignIn(false)
+      setReading(false)
     }
   }
-
-  const openSignInPage = async () => {
-    const page = signInPage
-    let opened = false
-    try {
-      opened = await openExternal(page.url, { signIn: true })
-    } catch {
-      // The same link remains available to copy.
-    }
-    setSignInPage((current) => current?.url === page.url ? { ...current, opened } : current)
+  const addAddress = (address) => {
+    setHosts((before) => (before.some((host) => host.name === address) ? before : [{ name: address, address }, ...before]))
+    setTicked((before) => new Set([...before, address]))
+    if (at !== 'hosts') go('hosts')
   }
+  const tick = (name) => setTicked((before) => {
+    const next = new Set(before)
+    if (!next.delete(name)) next.add(name)
+    return next
+  })
 
-  const copyLink = async () => {
-    const { url } = signInPage
-    const copied = await copySignInLink(url, navigator.clipboard)
-    setLinkCopy({ url, copied })
-  }
-
-  const joined = enrollment && (devices ?? []).find((d) => !known.current.has(d.id) && d.created_via === 'enrollment')
-  const expired = enrollment && enrollment.expires_at > 0 && now / 1000 >= enrollment.expires_at
-  const ready = enrollment && !expired
-
-  // Check for arrivals more often than the console's normal poll while setting up.
-  useEffect(() => {
-    if (joined || (!enrollment && !signInPage)) return
-    const tick = setInterval(() => {
-      setNow(Date.now())
-      refreshCloud()
-    }, 2000)
-    return () => clearInterval(tick)
-  }, [enrollment, joined, refreshCloud, signInPage])
-
-  const copy = async () => {
-    if (enrollment.expires_at > 0 && Date.now() / 1000 >= enrollment.expires_at) {
-      setNow(Date.now())
-      return
-    }
-    try {
-      await navigator.clipboard.writeText(enrollment.install_command)
-      if (currentCommand.current === enrollment) setCopyState('copied')
-    } catch {
-      if (currentCommand.current === enrollment) {
-        setCopyState('failed')
-        setShowCommand(true)
-      }
-    }
-  }
+  const joined = (devices ?? []).find((device) => device.id === joinedId) ?? null
+  const ready = setup.runs.filter((run) => run.state === 'ready')
+  const moving = setup.runs.some(isMoving)
+  const first = at === 'joined' ? (joined?.online ? joined.id : null) : ready[0]?.device_id
+  const chat = (id) => () => { onNewChat(id); onClose() }
+  const title = at === 'joined' && joined
+    ? joined.online ? `${machineName(joined)} is ready` : `${machineName(joined)} joined`
+    : at === 'runs' && !moving && ready.length === 1 && setup.runs.length === 1 ? `${ready[0].host} is ready`
+      : at === 'hosts' ? 'Choose machines' : 'Add a machine'
 
   return (
-    <div
-      className="dv-modal-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
-      <div
-        className="dv-modal enroll-machine"
-        ref={panelRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-      >
-        <header className="enroll-machine-head">
-          {linux && !startsOnLinux && !joined && (
-            <button type="button" className="dv-modal-close" onClick={() => showStep(false)} aria-label="Back">
-              <ArrowLeft size={16} aria-hidden="true" />
-            </button>
-          )}
-          <h2 className="dv-modal-title" id={titleId}>{joined ? 'Machine added' : linux ? 'Add a Linux machine' : 'Add a machine'}</h2>
-          <button type="button" className="dv-modal-close" onClick={onClose} aria-label="Close">
-            <X size={16} aria-hidden="true" />
-          </button>
+    <div className="dv-modal-backdrop mc-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <div className="dv-modal enroll-machine" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+        <header className="mc-dialog-head">
+          {at === 'hosts' && <button type="button" className="dv-modal-close screen-back" aria-label="Back" onClick={() => go('start')}><CaretLeft aria-hidden="true" /></button>}
+          <h2 id={titleId}>{title}</h2>
+          <button type="button" className="dv-modal-close" aria-label="Close" onClick={onClose}><X aria-hidden="true" /></button>
         </header>
-        {joined ? (
-          <>
-            <p className="enroll-machine-description" role="status">
-              <span className="pv">{joined.name}</span> joined your Cloud and can now run chats for your other devices.
-            </p>
-            <footer className="enroll-machine-actions">
-              <button type="button" className="enroll-machine-action" onClick={onClose}>Done</button>
-            </footer>
-          </>
-        ) : !linux ? (
-          <MachinePaths onSetupLinux={() => showStep(true)} />
-        ) : (
-          <>
-            {needsAccount ? (
-              <>
-                <p className="enroll-machine-description" role={error ? 'alert' : 'status'}>
-                  {error || (startingSignIn
-                    ? 'Getting the sign-in link…'
-                    : signInPage?.opened
-                      ? 'Finish signing in in your browser. The install command will appear here automatically.'
-                      : 'Open the sign-in page or copy the link. The install command will appear here after you sign in.')}
-                </p>
-                <div className="enroll-machine-actions">
-                  {signInPage ? (
-                    <>
-                      <button type="button" className={signInPage.opened ? 'enroll-machine-reveal' : 'enroll-machine-action'} onClick={openSignInPage}>
-                        <ArrowSquareOut size={14} aria-hidden="true" /> Open browser
-                      </button>
-                      <button type="button" className="enroll-machine-reveal" onClick={copyLink}>
-                        <Copy size={14} aria-hidden="true" /> Copy link
-                      </button>
-                      <button type="button" className="enroll-machine-reveal" onClick={startSignIn}>New sign-in link</button>
-                    </>
-                  ) : (
-                    <button type="button" className="enroll-machine-action" onClick={startSignIn} disabled={startingSignIn}>
-                      <SignIn size={15} aria-hidden="true" /> Sign in to Cloud
-                    </button>
-                  )}
+
+        {at === 'start' && (
+          <div className="mc-dialog-body">
+            {ssh && setup.supported !== false && (
+              <section className="mc-way">
+                <h3>From this computer, over SSH</h3>
+                <p>RMA reads the host names, users and ports in your SSH config. It does not read your keys or save the list.</p>
+                <div className="mc-ssh">
+                  <button type="button" className="mc-main" onClick={showHosts}>Show my SSH hosts</button>
+                  <span>or type an address</span>
+                  <AddressField onAdd={addAddress} />
                 </div>
-                {signInPage && linkCopy?.url === signInPage.url && (
-                  linkCopy.copied ? <p className="enroll-machine-status" role="status">Link copied.</p> : (
-                    <div className="enroll-machine-link">
-                      <p id={linkHelpId} role="alert">Couldn’t copy automatically. Select the link to copy it.</p>
-                      <input aria-describedby={linkHelpId} aria-label="Cloud sign-in link" value={signInPage.url} readOnly />
-                    </div>
-                  )
-                )}
-              </>
-            ) : (
-              <>
-                <p className="enroll-machine-description">Run the install command in a terminal on the Linux computer you want to add.</p>
-                {ready && (
-                  <div className="enroll-machine-terminal">
-                    <div className="enroll-machine-terminal-head">
-                      <Terminal size={20} className="enroll-machine-terminal-icon" aria-hidden="true" />
-                      <div>
-                        <strong>Install command</strong>
-                        <p>Single use · Expires after one hour</p>
-                      </div>
-                      <button
-                        type="button"
-                        className="enroll-machine-reveal"
-                        aria-label={showCommand ? 'Hide install command' : 'View install command'}
-                        aria-expanded={showCommand}
-                        aria-controls={commandId}
-                        onClick={() => setShowCommand((shown) => !shown)}
-                      >
-                        {showCommand ? 'Hide' : 'View'}
-                        <CaretDown size={12} aria-hidden="true" />
-                      </button>
-                    </div>
-                    <div className="enroll-machine-command" id={commandId} hidden={!showCommand}>
-                      <textarea
-                        aria-label="Install command"
-                        readOnly
-                        spellCheck={false}
-                        rows={4}
-                        value={enrollment.install_command}
-                      />
-                      <p>Keep this command private.</p>
-                    </div>
-                  </div>
-                )}
-                <div className="enroll-machine-actions">
-                  {ready ? (
-                    <button type="button" className="enroll-machine-action" onClick={copy}>
-                      {copyState === 'copied' ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
-                      {copyState === 'copied' ? 'Copied' : 'Copy command'}
-                    </button>
-                  ) : (expired || error) && (
-                    <button type="button" className="enroll-machine-action" onClick={mint}>
-                      {expired ? 'Get a new command' : 'Try again'}
-                    </button>
-                  )}
-                </div>
-                <p className={`enroll-machine-status${ready && copyState !== 'failed' ? ' is-waiting' : ''}`} role={error ? 'alert' : 'status'}>
-                  {error || (expired
-                    ? 'The command expired.'
-                    : !ready
-                      ? 'Preparing your install command…'
-                      : copyState === 'failed'
-                        ? 'Couldn’t copy automatically. You can copy the command manually.'
-                        : copyState === 'copied'
-                          ? 'Command copied. Waiting for the machine to join.'
-                          : 'Waiting for the machine to join.')}
-                </p>
-              </>
+              </section>
             )}
-          </>
+            <section className="mc-way">
+              <h3>On the machine itself</h3>
+              <p>One command installs RMA there and adds it to your account.</p>
+              <PasteCommand onJoined={(id) => { setJoinedId(id); go('joined') }} />
+            </section>
+            <p className="mc-quiet">On a computer you sit at, <a href={DOWNLOAD} target="_blank" rel="noreferrer">install the RMA app</a> and sign in instead.</p>
+          </div>
         )}
+
+        {at === 'hosts' && (
+          <HostList
+            hosts={hosts}
+            reading={reading}
+            problem={problem}
+            ticked={ticked}
+            onTick={tick}
+            onAdd={addAddress}
+            onInstall={async (names, apps) => {
+              await setup.start(names, apps)
+              setTicked(new Set())
+              go('runs')
+            }}
+          />
+        )}
+
+        {at === 'runs' && <>
+          <div className="mc-dialog-body">
+            <RunList runs={setup.runs} onAct={setup.act} onJoined={(id) => { setJoinedId(id); go('joined') }} />
+            {setup.runs.length === 0 && <p className="mc-quiet">Nothing is being installed.</p>}
+          </div>
+          <footer className="mc-dialog-foot">
+            {moving && <p>You can close this. It goes on, and Machines shows it.</p>}
+            <button type="button" className="mc-do" onClick={() => go('start')}>Add another</button>
+            {first && onNewChat
+              ? <button type="button" className="mc-main" onClick={chat(first)}>New chat on {ready[0].host}</button>
+              : <button type="button" className="mc-do" onClick={onClose}>Close</button>}
+          </footer>
+        </>}
+
+        {at === 'joined' && joined && <>
+          <div className="mc-dialog-body">
+            {joined.online
+              ? <><p>Install and sign in to the Apps you want on it.</p><MachineApps device={joined} wanted={lastApps() ?? ['claude', 'codex']} manage web={web} /></>
+              : <p role="status">It has your account now. Waiting for it to come online.</p>}
+          </div>
+          <footer className="mc-dialog-foot">
+            <button type="button" className="mc-do" onClick={() => { setJoinedId(null); go('start') }}>Add another</button>
+            {first && onNewChat
+              ? <button type="button" className="mc-main" onClick={chat(first)}>New chat</button>
+              : <button type="button" className="mc-do" onClick={onClose}>Close</button>}
+          </footer>
+        </>}
       </div>
     </div>
   )
