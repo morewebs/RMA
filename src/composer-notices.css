@@ -20,16 +20,6 @@
 .is-mobile .cv-strip { margin-inline: -12px; }
 .is-mobile .cv-strip .cv-notice { margin: -6px 0 8px; padding-top: 0; }
 
-/* A line that slides up from behind the message box and goes back. */
-.cv-passing { max-width: var(--cv-measure); margin: 0 auto; }
-.cv-passing p {
-  margin: 0;
-  padding: 0 15px 8px;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 18px;
-}
-
 /* What /copy and /export did: said in the line under the box, whose height is
    kept for it. */
 .cv-under-note {

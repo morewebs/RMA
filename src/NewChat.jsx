@@ -29,7 +29,8 @@ import { useConsole } from './state/console.jsx'
 import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
-import { BoxNotice, HeldMessages, PassingNote, ProblemNotice } from './ComposerNotices.jsx'
+import { BoxNotice, HeldMessages, ProblemNotice } from './ComposerNotices.jsx'
+import { usePassingPlaceholder } from './passing-placeholder.js'
 import { relativeTime } from './relative-time.js'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
@@ -710,6 +711,7 @@ function NewChatPage({
   const signedOutPlan = signedOut?.auth_kind === CHATGPT_PLAN
   const managedAccountId = providerAccounts ? chosenAccount.accountId : null
   const planSelected = Boolean(managedAccountId && chosenAccount.selected?.auth_kind === CHATGPT_PLAN)
+  const placeholder = usePassingPlaceholder('Describe the task', 'Using your ChatGPT plan', planSelected ? managedAccountId : null)
   // The machine runs a plan chat with Codex's tools, unless using ChatGPT
   // through RMA was turned off. Then it only talks.
   const planOnlyTalks = planSelected && sharing?.on === false
@@ -2632,7 +2634,6 @@ function NewChatPage({
             <ContextMenu anchor={moreRef.current} anchorSide="above" label="More choices for this chat" items={moreItems} onClose={() => setMoreOpen(false)} />
           )}
         </div>
-        <PassingNote when={planSelected ? managedAccountId : null}>Using your ChatGPT plan</PassingNote>
         <div className="cv-box nc-box" ref={boxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
           {menus.element}
           {notices}
@@ -2664,7 +2665,7 @@ function NewChatPage({
                 }
               }}
               ref={inputRef}
-              placeholder="Describe the task"
+              {...placeholder}
               aria-label="Describe the task"
               dir="auto"
               rows={1}
