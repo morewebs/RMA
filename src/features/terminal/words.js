@@ -3,7 +3,8 @@
 
 import { nameOf } from '../files/paths.js'
 
-const WHERE = /^[\w.-]+@[\w.-]+:\s*/
+// `ada@box: /srv`, or `MINGW64:/c/work` from Git Bash.
+const WHERE = /^([\w.-]+@[\w.-]+|MSYS|MINGW\d+|UCRT\d+|CLANG\w+):\s*/
 const PROGRAM = /\.exe\s*$/i
 const PATH = /^(~|\/|[a-z]:[\\/])/i
 

@@ -8,6 +8,8 @@ test('a tab is called by the folder its shell is in, or the program in it', () =
   assert.equal(bash('deploy@hetzner-1: /srv/shop-api'), 'shop-api')
   assert.equal(bash('deploy@hetzner-1:~/notes'), 'notes')
   assert.equal(bash('deploy@hetzner-1: ~'), 'Home')
+  assert.equal(bash('MINGW64:/c/Users/ada/shop'), 'shop')
+  assert.equal(bash('UCRT64:C:/Users/ada'), 'ada')
   assert.equal(bash('/'), '/')
   assert.equal(bash('vim tax.ts'), 'vim tax.ts')
   assert.equal(tabWord({ title: 'C:\\Users\\ada\\shop', shell: 'PowerShell' }), 'shop')
