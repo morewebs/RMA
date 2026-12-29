@@ -217,5 +217,6 @@ async fn a_chat_moves_with_its_project_and_goes_on_there() {
     let not_a_row = format!("/devices/{machine_id}/moves/expect");
     let refused = json!({"from": desk_id, "chat": id, "for": "move"});
     let refused = call(&desk, "POST", &not_a_row, Some(refused)).await;
-    assert_eq!(refused.status, 404, "{}", refused.raw);
+    assert_eq!(refused.status, 403, "{}", refused.raw);
+    assert_eq!(refused.body["error"], "not available to your other devices");
 }
