@@ -753,6 +753,12 @@ async fn a_site_of_a_machine_opens_here_and_only_here() {
                 let mut start = [0u8; 5];
                 stream.read_exact(&mut start).await.unwrap();
                 if &start == b"GET /" {
+                    // Closing with some of the request unread resets the
+                    // connection, and what was sent is lost.
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        request.push(stream.read_u8().await.unwrap());
+                    }
                     let body = vec![b'x'; LONG];
                     let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {LONG}\r\n\r\n");
                     stream.write_all(head.as_bytes()).await.unwrap();
