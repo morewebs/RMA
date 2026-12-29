@@ -15,6 +15,9 @@ Copy-Item -LiteralPath $PublicKey -Destination $keys -Force
 # Only the system and administrators may change it, or sshd does not read it.
 & icacls $keys /inheritance:r /grant 'SYSTEM:F' /grant 'BUILTIN\Administrators:F' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'icacls failed' }
+# Owned by a user, it would count for that user only.
+& icacls $keys /setowner 'BUILTIN\Administrators' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'icacls failed' }
 
 @"
 Port 22
