@@ -55,8 +55,8 @@ test('one device is named, several are counted', () => {
   assert.match(joinedLine(1), /^1 device joined/)
 })
 
-test('both pages of devices settle what they list, and the sidebar only counts', () => {
-  for (const page of ['./MachinesView.jsx', './web/WorkspaceDevices.jsx']) assert.match(read(page), /useJoined\(\{ cloud, devices, thisDevice \}\)/)
+test('the page of devices settles what it lists, and the sidebar only counts', () => {
+  assert.match(read('./MachinesView.jsx'), /useJoined\(\{ cloud, devices, thisDevice \}\)/)
   assert.match(read('./Sidebar.jsx'), /<MachinesBadge \/>/)
   assert.doesNotMatch(read('./MachinesBadge.jsx'), /deviceNews|useJoined/)
 })

@@ -99,6 +99,7 @@ pub struct App {
     /// Abort handle for the background Bot routine/cron/webhook scheduler task.
     bot_scheduler: OnceLock<tokio::task::AbortHandle>,
     /// Machine MCP: the switch, the tools and what agents did with them.
+    pub(crate) machine: crate::features::machine::ThisMachine,
     pub(crate) machine_mcp: crate::features::machine_mcp::MachineMcp,
     /// The chats this computer shares with a team.
     pub(crate) shared_chats: Arc<crate::features::shared_chats::SharedChats>,
@@ -975,6 +976,9 @@ impl App {
             crate::features::FeatureContext::new(crate::features::machine_mcp::ID, &parts),
             &options.data_dir,
         );
+        let machine = crate::features::machine::ThisMachine::new(
+            crate::features::FeatureContext::new(crate::features::machine::ID, &parts),
+        );
         let shared_chats = crate::features::shared_chats::SharedChats::new(
             crate::features::FeatureContext::new(crate::features::shared_chats::ID, &parts),
         );
@@ -986,6 +990,7 @@ impl App {
         let features = crate::features::Features::new(parts);
         let app = Arc::new(Self {
             features,
+            machine,
             machine_mcp,
             shared_chats,
             limits,
@@ -1065,6 +1070,7 @@ impl App {
             crate::idle_sleep::start(&app);
             app.limits.start();
             crate::features::shared_chats::SharedChats::start(&app);
+            crate::features::machine::ThisMachine::start(&app);
             crate::plugin_runtime::updates::start(&app);
             app.start_cloud();
         }

@@ -141,7 +141,7 @@
 /* ---- nothing sits in a box ---- */
 
 .is-mobile > .app-sheet :is(.bs-card, .bs-list, .bs-empty-box, .bs-standalone-canvas, .op-empty-box, .op-row-detail,
-  .machines-roster, .am-overview, .am-empty, .am-rule-detail, .bd-col, .bd-card, .bd-editor, .bd-empty-results,
+  .am-overview, .am-empty, .am-rule-detail, .bd-col, .bd-card, .bd-editor, .bd-empty-results,
   .pg-installed-list, .pg-installed-detail, .pg-installed-empty, .pg-builtin-row, .pg-mkt-list) {
   padding: 0;
   border: 0;
@@ -150,7 +150,7 @@
   box-shadow: none;
 }
 
-.is-mobile > .app-sheet :is(.bs-list, .machines-roster, .pg-installed-list) { overflow: visible; }
+.is-mobile > .app-sheet :is(.bs-list, .pg-installed-list) { overflow: visible; }
 
 /* What went wrong is said in colour, on the page. */
 .is-mobile > .app-sheet :is(.bs-inline-error, .bs-toast, .op-error, .op-notice, .am-alert, .am-machine, .teams-problem, .teams-notice) {
@@ -163,7 +163,7 @@
 }
 
 /* Labels are words. */
-.is-mobile > .app-sheet :is(.bs-badge, .op-chip, .pg-chip, .pg-badge-harness, .pg-badge-marketplace, .machines-self-label) {
+.is-mobile > .app-sheet :is(.bs-badge, .op-chip, .pg-chip, .pg-badge-harness, .pg-badge-marketplace) {
   padding: 0;
   border: 0;
   background: none;
@@ -173,7 +173,7 @@
 }
 
 /* Rows part by space, not by rules. */
-.is-mobile > .app-sheet :is(.bs-row, .op-list-item + .op-list-item, .machines-list > li + li, .am-rule, .am-rule:last-child, .am-run-row,
+.is-mobile > .app-sheet :is(.bs-row, .op-list-item + .op-list-item, .am-rule, .am-rule:last-child, .am-run-row,
   .pg-installed-item + .pg-installed-item, .pg-mkt-list li + li) { border: 0; }
 
 /* ---- buttons ---- */
@@ -209,7 +209,7 @@
 .is-mobile > .app-sheet :is(.bs-row-sub, .bs-meta-line, .bs-caption, .op-meta-row, .op-row-desc, .op-hint, .am-rule-meta, .am-run-meta, .am-timing-last, .bd-card-meta, .bd-status, .pg-panel .pn-detail, .pg-sub) { font-size: 13px; line-height: 18px; }
 .is-mobile > .app-sheet :is(.bs-meta-line, .op-meta-row) > *,
 .is-mobile > .app-sheet .bs-mono { font-family: var(--font-sans); font-size: 13px; }
-.is-mobile > .app-sheet :is(.bs-section-head h2, .bs-section-head h3, .bs-label, .am-toolbar h2, .am-activity-head h2, .machines-directory h2, .bd-col-title h2, .bd-editor-head h2, .pn-section, .teams-section-head h3) { font: 600 16px/22px var(--font-sans); letter-spacing: 0; }
+.is-mobile > .app-sheet :is(.bs-section-head h2, .bs-section-head h3, .bs-label, .am-toolbar h2, .am-activity-head h2, .bd-col-title h2, .bd-editor-head h2, .pn-section, .teams-section-head h3) { font: 600 16px/22px var(--font-sans); letter-spacing: 0; }
 
 /* ---- Memory ---- */
 
@@ -252,17 +252,6 @@
 .is-mobile > .app-sheet .skills-plugins .op-row-detail { margin-left: 0; }
 .is-mobile > .app-sheet .op-pr-grid { grid-template-columns: minmax(0, 1fr); }
 .is-mobile > .app-sheet .op-empty-box p { font-size: 15px; line-height: 21px; }
-
-/* ---- Machines ---- */
-
-.is-mobile > .app-sheet .machines-directory { margin: 0; }
-.is-mobile > .app-sheet .machines-directory-head { min-height: 44px; margin: 0; }
-.is-mobile > .app-sheet .machines-directory-head h2 { display: none; }
-.is-mobile > .app-sheet .machines-count { font-size: 13px; line-height: 18px; }
-.is-mobile > .app-sheet .machines-count-online { padding: 0; border: 0; }
-.is-mobile > .app-sheet .machines-row { min-height: 64px; padding-inline: 0; }
-.is-mobile > .app-sheet .machines-row-icon { width: 28px; height: 28px; border: 0; background: none; color: var(--text-2); }
-.is-mobile > .app-sheet .machines-row :is(.machines-kind, .machines-spec, .machines-spec *, .machines-status, .machines-self-label) { font: 400 13px/18px var(--font-sans); }
 
 /* ---- Board: the stages, one under the other ---- */
 

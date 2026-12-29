@@ -1,6 +1,7 @@
 // Says whether a release carries everything a visitor and an installed app
 // reach for: each platform's version-free installers under both the
 // OpenRemote- and the RMA- name, each desktop update file with its signature,
+// the program a server runs with its signature and the checksums its installer reads,
 // and, for a stable vX.Y.Z tag, a latest.json with an entry for every update
 // platform that points at this release's own files.
 //
@@ -20,12 +21,16 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { UPDATE_ASSETS } from './updater-manifest.mjs'
 
-// The version-free names each platform job stages (release.yml), and the
-// update file whose signature the feed carries for that platform.
+// The version-free names each platform job stages (release.yml), the update
+// file whose signature the feed carries for that platform, and what a machine
+// without the app installs and updates from (install/, and the daemon itself).
 export const PLATFORMS = {
-  Windows: { installers: ['OpenRemote-Setup-x64.exe', 'OpenRemote-Setup-x64.msi'], update: 'OpenRemote-Setup-x64.exe' },
-  Linux: { installers: ['OpenRemote-x86_64.AppImage', 'OpenRemote-amd64.deb'], update: 'OpenRemote-x86_64.AppImage' },
-  macOS: { installers: ['OpenRemote-universal.dmg'], update: 'OpenRemote-universal.app.tar.gz' },
+  Windows: { installers: ['OpenRemote-Setup-x64.exe', 'OpenRemote-Setup-x64.msi'], update: 'OpenRemote-Setup-x64.exe',
+    daemons: ['openremote-daemon-windows-x64.exe'], sums: 'SHA256SUMS-cli-windows-x64' },
+  Linux: { installers: ['OpenRemote-x86_64.AppImage', 'OpenRemote-amd64.deb'], update: 'OpenRemote-x86_64.AppImage',
+    daemons: ['openremote-daemon-linux-x86_64', 'openremote-daemon-linux-aarch64'], sums: 'SHA256SUMS' },
+  macOS: { installers: ['OpenRemote-universal.dmg'], update: 'OpenRemote-universal.app.tar.gz',
+    daemons: ['openremote-daemon-macos-universal'], sums: 'SHA256SUMS-cli-macos-universal' },
   Android: { installers: ['OpenRemote-universal.apk', 'OpenRemote-arm64.apk', 'OpenRemote-armv7.apk'] },
 }
 
@@ -33,9 +38,11 @@ const STABLE = /^v(\d+\.\d+\.\d+)$/
 
 export const brandedName = (name) => name.replace(/^OpenRemote-/, 'RMA-')
 
-function platformNames({ installers, update }) {
+function platformNames({ installers, update, daemons = [], sums }) {
   const names = installers.flatMap((name) => [name, brandedName(name)])
   if (update) names.push(update, `${update}.sig`)
+  for (const daemon of daemons) names.push(daemon, `${daemon}.sig`)
+  if (sums) names.push(sums)
   return [...new Set(names)]
 }
 

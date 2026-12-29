@@ -189,7 +189,7 @@ export default function CommandPalette({
   // One line on purpose: the stop-everything wiring test reads this call to
   // prove the palette stops teams through the console's one team stop. New
   // names sit before `stopTree`, which stays last.
-  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, api, apiFor, sessionsAnswered, stopTree, lastCapabilities } = useConsole()
+  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, api, apiFor, sessionsAnswered, lastCapabilities, stopTree } = useConsole()
   const sessions = useMemo(() => {
     if (!includeChats) return NO_ROWS
     return cloudChatsOnly ? sessionsForMode(consoleSessions, 'cloud', thisDevice) : consoleSessions

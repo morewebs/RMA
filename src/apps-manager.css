@@ -295,11 +295,21 @@
   min-height: 57px;
   padding: 8px 0;
   scroll-margin-top: 61px;
-  border-bottom: 1px solid var(--line);
 }
 
+/* Limits stand under the name they belong to. */
 .dv-apps-account-row > .manager-usage {
   flex-basis: 100%;
+  padding-inline-start: 34px;
+}
+
+.is-mobile .dv-apps-account-row > .manager-usage {
+  padding-inline-start: 0;
+}
+
+/* Limits that are still being read take the room of the two they mostly are. */
+.dv-apps-account-row > .manager-usage[aria-busy="true"]:has(small) {
+  min-height: 52px;
 }
 
 .dv-apps-account-meta, .manager-plan {
@@ -1125,8 +1135,6 @@
   min-height: 60px;
 }
 
-.dv-apps--window .dv-apps-account-row:last-child { border-bottom: 0; }
-.dv-apps--window .dv-apps-account-status.ready { color: var(--text-2); }
 
 .dv-apps--window .dv-install-more {
   margin-top: 12px;
@@ -1259,10 +1267,6 @@
 
 .dv-modal.dv-apps--tiled .dv-apps-detail {
   padding-inline: 0;
-}
-
-.dv-apps--tiled .dv-apps-account-row {
-  border: 0;
 }
 
 .dv-apps--tiled .dv-apps-app-title h3 {

@@ -233,10 +233,17 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (234)
+    // Machine tier (240)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
+    // This computer itself: how it does, its name, its log, and RMA's release.
+    ("GET", "/machine/status", Tier::Machine),
+    ("POST", "/machine/update", Tier::Machine),
+    ("DELETE", "/machine/update", Tier::Machine),
+    ("POST", "/machine/restart", Tier::Machine),
+    ("GET", "/machine/log", Tier::Machine),
+    ("PUT", "/machine/name", Tier::Machine),
     ("GET", "/harnesses/{id}/models", Tier::Machine),
     ("POST", "/harnesses/{id}/catalog/refresh", Tier::Machine),
     ("GET", "/harnesses/{id}/settings", Tier::Machine),
@@ -683,6 +690,7 @@ const NAME_CHATS_IN_WORDS: &[&str] = &[
     "/what-if/explanations/{id}",
     "/boundaries/replay",
     "/receipts/{request_id}",
+    "/machine/log",
 ];
 
 /// What an id a peer would read is, to that peer.

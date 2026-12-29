@@ -50,7 +50,8 @@ pub fn note(line: &str) {
 }
 
 /// Leave the process: the browser's waiters are told, every live chat is
-/// swept (bounded), and the daemon exits 0. The sweep runs as a task of
+/// swept (bounded), and the daemon exits 0, or with the code that has its
+/// keeper start it again. The sweep runs as a task of
 /// its own, so a panic inside it ends that task, not the exit. Two
 /// witnesses can arrive at once (stdin and the parent watch): the first
 /// leaves, the second waits for it.
@@ -78,7 +79,22 @@ pub async fn leave(app: Arc<App>, why: &str, data_dir: PathBuf) {
         None => crate::mcp_chat::remove_port_file(&data_dir),
     }
     crate::instance::remove_instance_file_if_pid(&data_dir, std::process::id());
-    std::process::exit(0);
+    let again = HANDING_OVER.load(Ordering::SeqCst);
+    std::process::exit(if again {
+        i32::from(crate::keep::HAND_OVER)
+    } else {
+        0
+    });
+}
+
+/// Whether the keeper should start a daemon again right after this one.
+static HANDING_OVER: AtomicBool = AtomicBool::new(false);
+
+/// Leave so that the keeper (`keep.rs`) starts the daemon again at once: a
+/// restart somebody asked for, or a newer release.
+pub fn hand_over(app: &App, why: &str) {
+    HANDING_OVER.store(true, Ordering::SeqCst);
+    app.shutdown_tx.send_replace(Some(why.to_string()));
 }
 
 /// Tie every process this daemon starts to the daemon's own life. On

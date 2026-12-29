@@ -25,6 +25,11 @@ pub fn main_pi() {
         let mut asked = String::new();
         let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut asked);
         if PiFixture::from_env().scenario == "titles" && asked.contains("<conversation>") {
+            crate::record("fixture-title-runs", "asked");
+            // A test holds the answer back for as long as this file is there.
+            while std::path::Path::new("fixture-title-held").exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
             println!("Titled by the fixture");
         }
         return;

@@ -6,7 +6,8 @@ import { accountScope, accountSupport, savedAccountChoice } from './app-accounts
 const passing = ({ status }) =>
   typeof status !== 'number' || status < 400 || status >= 500 || status === 408 || status === 429
 
-export function useAppAccounts(apiFor, deviceId, appId, { signInRevision = 0, keepListWhileRefreshing = false } = {}) {
+/** `known` is a list read a moment ago, shown until this one has answered. */
+export function useAppAccounts(apiFor, deviceId, appId, { signInRevision = 0, keepListWhileRefreshing = false, known = null } = {}) {
   const [revision, setRevision] = useState(0)
   const [result, setResult] = useState(null)
   const key = accountScope(deviceId, appId)
@@ -33,7 +34,7 @@ export function useAppAccounts(apiFor, deviceId, appId, { signInRevision = 0, ke
     }
   }, [apiFor, deviceId, appId, key, revision, signInRevision])
 
-  const scoped = appId && result?.key === key ? result : null
+  const scoped = !appId ? null : result?.key === key ? result : known ? { ...known, revision: null } : null
   const current = scoped?.revision === revision && scoped.signInRevision === signInRevision ? scoped : null
   // Keep the manager's scroll position through a save or sign-in refresh.
   // Account pickers still wait for the fresh list before offering a choice.

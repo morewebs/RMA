@@ -110,7 +110,7 @@ if [ "${MAC_SKIPPED:-}" = 1 ]; then
     rm -rf "$work/mac"
     last="$(retry gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)"
     retry gh release download "$last" --dir "$work/mac" --clobber \
-      --pattern OpenRemote-universal.dmg --pattern '*-macos-universal'
+      --pattern OpenRemote-universal.dmg --pattern '*-macos-universal' --pattern '*-macos-universal.sig'
     cp "$work/mac"/* assets/
   fi
   { cat "$notes"; printf '\n**Mac:** this release has no new Mac version. The Mac downloads here are the previous one, and installed Mac apps stay on it until the next release.\n'; } > "$work/notes.md"
@@ -170,7 +170,7 @@ while IFS= read -r file; do
   assets+=("$file")
 done < <(find assets -maxdepth 1 -type f \
   \( -name '*.msi' -o -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \
-     -o -name '*.dmg' -o -name '*.apk' -o -name 'openremote-daemon-linux-x86_64' \
+     -o -name '*.dmg' -o -name '*.apk' -o -name 'openremote-daemon-linux-*' \
      -o -name 'openremote-daemon-macos-universal' \
      -o -name 'rma-cli-*' -o -name 'rma-mcp-*' -o -name 'rma-mcp.mcpb' \
      -o -name 'LICENSE' -o -name 'THIRD-PARTY_NOTICES.md' -o -name 'SHA256SUMS' \

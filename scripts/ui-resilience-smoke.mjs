@@ -57,7 +57,7 @@ const server = await createServer({
             devices: [
               { id: 'fixture-machine', name: 'Fixture computer', kind: 'machine', online: true },
               { id: 'fixture-browser', name: 'Current browser', kind: 'web', platform: 'web', online: true },
-              { id: 'other-browser', name: 'Older browser', kind: 'web', platform: 'web', online: false },
+              ...[1, 2, 3].map((n) => ({ id: `other-browser-${n}`, name: `Older browser ${n}`, kind: 'web', platform: 'web', online: false })),
             ],
             account: { id: 'fixture' },
           }))
@@ -874,12 +874,15 @@ try {
       await wait(visible('.wst nav'))
       assert.equal(await evalPage(visible('.wst-content')), false)
       await evalPage(`${setting('Devices')}.click()`)
-      await wait(visible('.wst-browser-list'))
+      await wait(visible('.machines-row'))
       assert.equal(await evalPage(visible('.wst nav')), false)
-      assert.equal(await evalPage("document.querySelector('.wst-device strong').textContent"), 'Fixture computer')
-      assert.equal(await evalPage("document.querySelector('.wst-browser-list').open"), false)
-      await evalPage("document.querySelector('.wst-browser-list summary').click()")
-      await wait(visible('.wst-browser-list .wst-device'))
+      assert.equal(await evalPage("document.querySelector('.machines-directory .machines-name').textContent"), 'Fixture computer')
+      const older = "[...document.querySelectorAll('.machines-others button')].find(button => button.textContent === 'Show 3 older browsers')"
+      const browsers = "document.querySelectorAll('.machines-others .machines-row').length"
+      await wait(`Boolean(${older})`)
+      assert.equal(await evalPage(browsers), 1)
+      await evalPage(`${older}.click()`)
+      await wait(`${browsers} === 4`)
       await evalPage(`document.querySelector('[aria-label="Back to settings"]').click()`)
       await wait(visible('.wst nav'))
       await evalPage(`(() => {

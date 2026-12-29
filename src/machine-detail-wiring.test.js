@@ -5,15 +5,13 @@ import { DaemonApi } from './api/daemon.js'
 
 const source = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 
-test('machine details does not render chat history or open individual chats', () => {
-  const machine = source('./MachineModal.jsx')
-  assert.doesNotMatch(machine, /Chats it runs|sessionRows\.map|onOpenChat/)
+test("a machine's page names only the chats at work on it", () => {
+  assert.match(source('./machines/MachinePage.jsx'), /title="Working now"/)
+  assert.match(source('./MachinesView.jsx'), /chatsOn\(sessions, chats, device\.id, thisDevice\)/)
 })
 
-test('machine details opens the shared Apps manager on that machine', () => {
-  const machine = source('./MachineModal.jsx')
-  assert.match(machine, /<HarnessManagerModal\s+initialDeviceId=\{isMe \? null : device\.id\}/)
-  assert.doesNotMatch(machine, /installHarness\(/)
+test("a machine's page opens the shared Apps manager on that machine", () => {
+  assert.match(source('./machines/MachineApps.jsx'), /<HarnessManagerModal/)
 })
 
 test('the installer command stays behind a disclosure in Apps', () => {
@@ -34,7 +32,7 @@ test('a change the account refuses for want of a sign-in says so', async () => {
 })
 
 test('machine details offers the sign-in a change needs, in place of the change', () => {
-  const machine = source('./MachineModal.jsx')
+  const machine = source('./DeviceActions.jsx')
   assert.match(machine, /err\?\.code === 'cloud_sign_in_required'\) setRefusedAt\(\{ count: signInCount \}\)/)
   assert.match(machine, /onClick=\{signIn\.start\}[^>]*>Sign in again</)
   assert.match(machine, /confirmRemove && !needsSignIn/)

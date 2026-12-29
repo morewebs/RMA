@@ -642,7 +642,7 @@ impl Cloud {
         .await?;
         let previous_account = self.inner().credentials.account.clone();
         let mut identity = self.ensure_identity()?;
-        let version = env!("CARGO_PKG_VERSION");
+        let version = openremote_core::RELEASE;
         let register = |identity: &Identity| {
             let id = identity.device_id.to_string();
             let key = identity.noise_public.clone();
@@ -763,7 +763,7 @@ impl Cloud {
                             name: &name,
                             platform: &self.config.platform,
                             noise_pubkey: &key,
-                            app_version: env!("CARGO_PKG_VERSION"),
+                            app_version: openremote_core::RELEASE,
                         },
                     )
                     .await

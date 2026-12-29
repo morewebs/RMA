@@ -1,5 +1,4 @@
-// Add a machine and the web console's first page explain the same two ways a
-// computer joins, from one component.
+// How a computer joins, on the web console's first page and in Add a machine.
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -7,20 +6,17 @@ import test from 'node:test'
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 
-test('Windows and Mac steps stand beside the Linux command in both places', () => {
+test('the first page names the app and the command, and a button that exists', () => {
   const paths = read('./MachinePaths.jsx')
-  assert.match(paths, /<h3>Windows or Mac<\/h3>/)
-  assert.match(paths, /Machines → Start hosting/)
-  assert.match(paths, /Get Linux setup command/)
-  for (const file of ['./AddMachineModal.jsx', './web/WebShell.jsx']) {
-    assert.match(read(file), /<MachinePaths onSetupLinux=/, file)
-    assert.doesNotMatch(read(file), /rma\.sh\/#download/, `${file} keeps no steps of its own`)
-  }
+  assert.match(paths, /<strong>Keep it available<\/strong>/)
+  assert.match(read('./machines/MachinePage.jsx'), /'Keep it available'/)
+  assert.match(paths, /Get the command/)
+  assert.match(read('./web/WebShell.jsx'), /<MachinePaths onSetupLinux=/)
 })
 
-test('a one-time command is made only for a person who chose Linux', () => {
-  const modal = read('./AddMachineModal.jsx')
-  assert.match(modal, /if \(!linux \|\| minted\.current\) return/)
-  assert.match(read('./web/WebShell.jsx'), /<AddMachineModal linux onClose=/)
-  assert.match(read('./MachinesView.jsx'), /<AddMachineModal onClose=/)
+test('a one-time command is made only by the press that copies it', () => {
+  const paste = read('./machines/PasteCommand.jsx')
+  assert.equal(paste.match(/createEnrollment\(\)/g).length, 1)
+  assert.match(paste, /const show = async [\s\S]*?createEnrollment\(\)/)
+  assert.match(paste, /onClick=\{\(\) => show\(id\)\}/)
 })

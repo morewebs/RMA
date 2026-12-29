@@ -24,7 +24,9 @@ use serde_json::{Value, json};
 use crate::app::App;
 
 mod context;
+pub(crate) mod machine;
 pub(crate) mod machine_mcp;
+pub(crate) mod machine_setup;
 pub(crate) mod mcp_apps;
 pub(crate) mod recap;
 pub(crate) mod shared_chats;
@@ -46,7 +48,9 @@ pub const FEATURES_DIR: &str = "features";
 /// (`pulse::REGISTRATION,`).
 const REGISTRY: &[Registration] = &[
     recap::REGISTRATION,
+    machine::REGISTRATION,
     machine_mcp::REGISTRATION,
+    machine_setup::REGISTRATION,
     mcp_apps::REGISTRATION,
     shared_chats::REGISTRATION,
 ];

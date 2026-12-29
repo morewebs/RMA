@@ -11,17 +11,17 @@ export default function MachinePaths({ onSetupLinux }) {
       <li>
         <Desktop size={22} aria-hidden="true" />
         <div>
-          <h3>Windows or Mac</h3>
-          <p>On that computer, install RMA and sign in with this moreweb account. Then choose <strong>Machines → Start hosting</strong>.</p>
+          <h3>A computer you sit at</h3>
+          <p>Install RMA there and sign in with this moreweb account. Then open <strong>Machines</strong> and choose <strong>Keep it available</strong>.</p>
           <a href={DOWNLOAD} target="_blank" rel="noreferrer">Download RMA <ArrowSquareOut size={15} aria-hidden="true" /></a>
         </div>
       </li>
       <li>
         <Terminal size={22} aria-hidden="true" />
         <div>
-          <h3>Linux</h3>
-          <p>Get a one-time command that links a Linux computer or server to this account.</p>
-          <button type="button" onClick={onSetupLinux}>Get Linux setup command</button>
+          <h3>A server</h3>
+          <p>Run one command on a Linux, Mac or Windows server to install RMA and link it to this account.</p>
+          <button type="button" onClick={onSetupLinux}>Get the command</button>
         </div>
       </li>
     </ul>

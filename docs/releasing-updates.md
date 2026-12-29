@@ -54,6 +54,27 @@ Both stable and nightly updater public keys are committed in
 built with an empty public key says updates aren't switched on and never asks
 the network.
 
+## Servers
+
+A machine without the app runs the daemon alone and is updated from the console,
+when its owner presses Update. Each stable release has that program for every
+system, with a signature beside it:
+
+- `openremote-daemon-linux-x86_64` and `openremote-daemon-linux-aarch64`
+- `openremote-daemon-macos-universal`
+- `openremote-daemon-windows-x64.exe`
+
+They are signed with the stable updater key
+(`node scripts/delta.mjs sign --version <v> <file>`). The signature names the
+release and the file, and a machine refuses a program whose signature names
+another. A release that does not come online within two minutes is undone: the
+one before it runs again. A release without these files or their signatures is
+not published.
+
+`install/install.sh` and `install/install.ps1` install that program and keep it
+running. The Machines workflow runs both against a real SSH server, with a good,
+a broken and a wrongly signed release (`scripts/machines-e2e.sh`).
+
 ## Feeds and pages
 
 | | stable | nightly |

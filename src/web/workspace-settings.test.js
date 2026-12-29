@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { searchSettings, visibleSections } from '../settings-search.js'
-import { dashboardUrl, linkedDeviceGroups, workspaceSettingGroups, workspaceSettingIndex, workspaceSettingTarget } from './workspace-settings.js'
+import { dashboardUrl, workspaceSettingGroups, workspaceSettingIndex, workspaceSettingTarget } from './workspace-settings.js'
 
 test('the web settings directory keeps every supported preference except the replaced Cloud account', () => {
   const groups = workspaceSettingGroups()
@@ -31,19 +31,6 @@ test('one search finds account controls, devices, and existing preferences', () 
   }
   assert.ok(index.every(({ only }) => only !== 'desktop'), 'nothing only the desktop app draws')
   assert.ok(index.every(({ section }) => section !== 'cloud' && section !== 'browser' && section !== 'browser-data'))
-})
-
-test('machines stay first, browser sessions stay separate, and duplicate names remain manageable', () => {
-  const devices = [null, { name: 'Invalid' }, { id: 'off', name: 'Alpha', kind: 'machine' },
-    { id: 'on', name: 'Zulu', kind: 'machine', online: true },
-    { id: 'one', name: 'Chrome', kind: 'web' }, { id: 'two', name: 'Chrome', platform: 'web' },
-    { id: 'here', name: 'Chrome', kind: 'web', platform: 'web' }, { id: 'phone', platform: 'ios' }]
-  const groups = linkedDeviceGroups(devices, 'here')
-  assert.deepEqual(groups.machine.map(({ id }) => id), ['on', 'off'])
-  assert.equal(groups.currentBrowser.id, 'here')
-  assert.deepEqual(groups.other.map(({ id }) => id), ['phone'])
-  assert.deepEqual(groups.browsers.map(({ id }) => id), ['one', 'two'])
-  assert.deepEqual(linkedDeviceGroups(null, 'here'), { machine: [], currentBrowser: null, other: [], browsers: [] })
 })
 
 test('security and Cloud MCP open the matching dashboard page', () => {

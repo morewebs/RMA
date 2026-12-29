@@ -6,6 +6,7 @@ import { addDays, previousWeekStart } from '../../src/recap-summary.js'
 import { botsScenario, createMockBots, eventRoutines } from './bots.mjs'
 import { GITHUB_PROJECTS, gitAnswer, githubAnswer } from './github.mjs'
 import { createConnectedAppsMock } from './connected-apps.mjs'
+import { createMockMachines } from './machines.mjs'
 import { createMachineMcpMock, MACHINE_MCP_STATES } from './machine-mcp.mjs'
 import { createSharedChats } from './shared-chats.mjs'
 import { createMockLimits, createMockRules, limitsScenario, rulesScenario } from './rules.mjs'
@@ -100,7 +101,7 @@ const sampleModels = {
   freehand: [['gpt-5.5', 'GPT-5.5'], ['gpt-5.5-mini', 'GPT-5.5 mini']],
 }
 
-const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'bot-events', 'first-bot', 'automations', 'limits', 'issues', 'outside', 'search', 'usage', 'media']
+const SCENARIOS = ['default', 'empty', 'error', 'cloud', 'questions', 'attention', 'island', 'showcase', 'team', 'models', 'sidebar', 'bots', 'bot-events', 'first-bot', 'automations', 'limits', 'issues', 'outside', 'search', 'usage', 'media', 'machines']
 
 const sampleMedia = await createMockMedia()
 
@@ -126,6 +127,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   let usageAt = Date.now()
   const models = createMockModels(timing)
   const machineMcp = createMachineMcpMock()
+  const mockMachines = createMockMachines()
   const connectedApps = createConnectedAppsMock()
   // A routine that ran while nobody was there: its chat is there, finished.
   function startRun(botId, title) {
@@ -186,7 +188,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       say(chat, 'user', chat.title)
       sessions.push(chat)
     }
-    sessions.forEach((chat, i) => { chat.machine = cloud.machines[i % cloud.machines.length] })
+    sessions.forEach((chat, i) => { chat.machine = chat.executor ?? cloud.machines[i % cloud.machines.length] })
   }
   const previewSelf = { account_id: 'preview-account', email: 'alex@example.test' }
   const sharedChats = createSharedChats({ self: previewSelf })
@@ -212,6 +214,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
     dictation = { enabled: true, values: {} }
     models.reset(next, options)
     machineMcp.reset(options.machineMcp)
+    mockMachines.reset(options)
     connectedApps.reset(options.appWaiting)
     for (const timer of timers) clearTimeout(timer)
     timers.clear()
@@ -269,6 +272,16 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       session('navigation', 'Simplify navigation', 'codex', '/preview/rma'),
       session('landing-page', 'Explore the landing page', 'grok', '/preview/website'),
     ]
+    if (next === 'machines') {
+      const at = (id, title, app, state) => Object.assign(session(id, title, app, '/srv/shop-api'), state, { machine: state.executor })
+      sessions.push(
+        at('m-tax', 'Fix checkout tax', 'claude', { executor: 'hetzner-1', status: 'working' }),
+        at('m-hooks', 'Add retry to webhooks', 'codex', { executor: 'hetzner-1' }),
+        at('m-train', 'Tune the ranking model', 'claude', { executor: 'gpu-box', status: 'working' }),
+        at('m-icons', 'Redraw the icons', 'claude', { executor: 'studio', status: 'working' }),
+      )
+    }
+    if (next === 'machines') askApproval(sessions.find((chat) => chat.id === 'm-hooks'), 'npm run migrate')
     mockBots.reset()
     if (next === 'showcase') {
       const workspace = '/preview/calendar'
@@ -647,12 +660,25 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       if (path === '/__preview/reset' && method === 'POST') {
         if (!SCENARIOS.includes(body.scenario ?? 'default')) return reply(res, { error: 'Unknown preview scenario' }, 400)
         if (body.machine_mcp !== undefined && !MACHINE_MCP_STATES.includes(body.machine_mcp)) return reply(res, { error: 'Unknown Machine MCP state' }, 400)
-        reset(body.scenario, { chatgptSharing: body.chatgpt_sharing !== false, machineMcp: body.machine_mcp, appWaiting: body.app_waiting === true })
+        reset(body.scenario, { chatgptSharing: body.chatgpt_sharing !== false, machineMcp: body.machine_mcp, appWaiting: body.app_waiting === true, crowd: Number(body.crowd) || 0, alone: body.alone === true })
         return reply(res, { ok: true, scenario })
       }
       if (path === '/__preview/cloud') {
         if (method === 'POST') shapeCloud(body)
         return reply(res, { ok: true, ...cloud })
+      }
+      if (scenario === 'machines') {
+        const asked = url.pathname.match(/^\/devices\/([^/]+)/)?.[1] ?? (device === DEVICE ? null : device)
+        if (path === '/cloud') return reply(res, { state: 'online', error: null, sign_in_revision: 0, sign_in_pending: false,
+          device: fromPhone(req) ? PHONE : mockMachines.devices().find((row) => row.id === DEVICE), account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } })
+        if (path === '/cloud/devices') return reply(res, { devices: [...mockMachines.devices(), ...(fromPhone(req) ? [PHONE] : []), ...joined] })
+        const answer = mockMachines.answer({ method, path, device: asked, body })
+        if (answer?.missing) return reply(res, { error: 'Not found' }, answer.status ?? 404)
+        if (answer) return reply(res, answer)
+        // One server has nothing yet, another has an App that is signed out.
+        if (path === '/machines' && asked) return reply(res, [{ machine: { id: asked, name: asked, platform: 'linux', status: 'online', this_machine: true }, sessions: [], presence: [],
+          harnesses: harnesses.map((app) => ({ ...app, available: asked === 'studio' ? false : ['claude', 'codex'].includes(app.id), signed_in: app.id !== 'codex' })),
+          installable: harnesses.map((app) => ({ harness_id: app.id, command: `install ${app.id}` })) }])
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
       if (path === '/healthz') return reply(res, { ok: true, version: 'mock-preview' })
@@ -890,7 +916,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       // The account the web console signs in to, with this computer in it.
       if (path === '/devices') return reply(res, {
         account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' },
-        devices: [...computers(), ...joined],
+        devices: [...(scenario === 'machines' ? mockMachines.devices() : computers()), ...joined],
       })
       if (path === '/oauth/userinfo') return reply(res, { sub: 'preview-account', email: 'alex@example.test' })
       if (path === '/sessions' && method === 'GET') return reply(res, sessions.map((chat) => fromPhone(req) ? { ...sessionIndexRow(chat), executor: chat.machine ?? DEVICE } : sessionIndexRow(chat)))

@@ -3436,6 +3436,7 @@ dependencies = [
  "futures-util",
  "indexmap 2.14.2",
  "libc",
+ "minisign-verify",
  "notify",
  "openremote-acp",
  "openremote-agy",

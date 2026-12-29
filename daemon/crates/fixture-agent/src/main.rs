@@ -269,13 +269,19 @@ fn main() {
         return;
     }
     record_account(&argv);
-    // A workspace that holds this file counts the Apps started in it.
-    if let Ok(mut starts) = std::fs::OpenOptions::new()
-        .append(true)
-        .open("fixture-starts")
-    {
-        use std::io::Write as _;
-        let _ = writeln!(starts, "{}", std::process::id());
+    // A workspace that holds this file counts the Apps started in it. pi's
+    // run for a title is no chat's App.
+    let for_a_title = ["--no-session", "-p"]
+        .iter()
+        .all(|a| argv.iter().any(|b| a == b));
+    if !for_a_title {
+        if let Ok(mut starts) = std::fs::OpenOptions::new()
+            .append(true)
+            .open("fixture-starts")
+        {
+            use std::io::Write as _;
+            let _ = writeln!(starts, "{}", std::process::id());
+        }
     }
     // OpenCode's word on who is signed in, which it has in its database. Here
     // that file is the answer itself.
