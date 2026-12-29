@@ -102,7 +102,10 @@ pub struct GuestHost {
 
 impl GuestHost {
     pub fn start(app: Arc<App>) -> Arc<Self> {
-        let configured = std::env::var("OPENREMOTE_GUEST_API").ok();
+        // Compose sets it empty when there is nothing to set.
+        let configured = std::env::var("OPENREMOTE_GUEST_API")
+            .ok()
+            .filter(|base| !base.trim().is_empty());
         Self::start_at(
             app,
             configured

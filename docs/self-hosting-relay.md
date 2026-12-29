@@ -77,16 +77,20 @@ override environment variables).
 
 ## Pointing OpenRemote Clients at Your Relay
 
-Always serve your self-hosted relay behind HTTPS/WSS (`OPENREMOTE_RELAY_URL`,
-for example `https://relay.example.com`). OpenRemote rejects plain `http://`
-relay URLs outside loopback (`127.0.0.1` / `[::1]`).
+Always serve your self-hosted relay behind HTTPS/WSS, for example
+`https://relay.example.com`. For guest pairing, OpenRemote rejects plain
+`http://` addresses outside loopback (`127.0.0.1` / `[::1]`).
 
-- **Guest QR pairing**: set `OPENREMOTE_GUEST_API=https://relay.example.com/v1/openremote`
-  (or `OPENREMOTE_RELAY_URL=https://relay.example.com` when configured through
-  your deployment wrapper) on `openremote-daemon`.
-- **Self-hosted Cloud stack**: set `OPENREMOTE_CLOUD_API` and
-  `OPENREMOTE_AUTH_ISSUER` alongside `OPENREMOTE_RELAY_URL` to point daemons at
-  your private deployment.
+Set these on `openremote-daemon`:
+
+- **Guest QR pairing**: `OPENREMOTE_GUEST_API=https://relay.example.com/v1/openremote`.
+- **Self-hosted Cloud stack**: `OPENREMOTE_CLOUD_API` (for example
+  `https://cloud.example.com/v1/openremote`) and `OPENREMOTE_AUTH_ISSUER`.
+
+There is no setting for the Cloud relay's address alone. The daemon takes it
+from `OPENREMOTE_CLOUD_API`: the same address with `/relay` after it, over
+`wss://`. Let your reverse proxy send `/v1/openremote/relay` on that host to the
+relay.
 
 ## Reverse-Proxy TLS Examples
 

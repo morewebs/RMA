@@ -45,9 +45,8 @@ services:
     environment:
       OPENREMOTE_DATA_DIR: "/data"
       OPENREMOTE_DEVICE_NAME: "${OPENREMOTE_DEVICE_NAME:-openremote-docker}"
-      # Point the daemon at your public TLS relay URL (HTTPS required outside
-      # loopback; see docs/self-hosting-relay.md).
-      OPENREMOTE_RELAY_URL: "${OPENREMOTE_RELAY_URL:-}"
+      # Your own deployment's addresses. Left empty, the daemon uses moreweb's
+      # (see docs/self-hosting-relay.md).
       OPENREMOTE_CLOUD_API: "${OPENREMOTE_CLOUD_API:-}"
       OPENREMOTE_AUTH_ISSUER: "${OPENREMOTE_AUTH_ISSUER:-}"
       OPENREMOTE_GUEST_API: "${OPENREMOTE_GUEST_API:-}"
