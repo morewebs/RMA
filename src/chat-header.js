@@ -1,3 +1,4 @@
+import { handWords } from './share-chat.js'
 import { isNativeChatId } from './state/native-chats.js'
 import { displayWord } from './status-words.js'
 
@@ -30,11 +31,14 @@ export function metaItems(chat, { app, device = null, gitPlace = null, account =
     chat.status === 'stopped' && chat.freshAppStart ? null : statusLine(chat.status),
     // Its name arrives last, so it stands last and moves nothing.
     account && { kind: 'account', label: account, title: `App account: ${account}` },
-    shared && { kind: 'shared', label: shared, title: `Everyone on ${shared} can read this chat` },
+    shared && (shared.hands?.length
+      ? { kind: 'shared', label: `${handWords(shared.hands)} can reply`, brief: 'Handed over',
+        title: `${shared.hands.map(({ email }) => email).join(', ')} can reply in this chat. Everyone on ${shared.team_name} can read it.` }
+      : { kind: 'shared', label: shared.team_name, brief: 'Shared', title: `Everyone on ${shared.team_name} can read this chat` }),
   ].filter(Boolean)
 }
 
-export function chatRights(chat, { access, web, paired = false, cloudReady, canRename, canManageAccount, canPopOut = false, ofBot = false } = {}) {
+export function chatRights(chat, { access, web, paired = false, cloudReady, canRename, canNewTitle, canManageAccount, canPopOut = false, ofBot = false } = {}) {
   const reachable = access === 'here' || access === 'remote'
   // A bot's conversation is the bot's: Bots starts a fresh one instead of
   // filing it away. A chat another App keeps can be hidden here, and no more.
@@ -43,6 +47,7 @@ export function chatRights(chat, { access, web, paired = false, cloudReady, canR
   return {
     popout: Boolean(canPopOut),
     rename: Boolean(canRename),
+    newTitle: own && Boolean(canRename && canNewTitle),
     account: reachable && Boolean(canManageAccount && chat.appAccountId),
     sync: !web && !ofBot && !chat.executor && Boolean(cloudReady),
     move: own,

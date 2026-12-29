@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
-import { errorCopy } from '../../error-copy.js'
-import { useConsole } from '../../state/console.jsx'
+import { errorCopy } from '../error-copy.js'
+import { useConsole } from '../state/console.jsx'
 import { onEscape } from './keep-focus.js'
 import { updateFor, updatesLater } from './machine-line.js'
 import { cancelUpdate, startUpdate } from './use-machines.js'

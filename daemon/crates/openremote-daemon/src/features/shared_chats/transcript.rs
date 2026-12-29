@@ -7,6 +7,9 @@
 //! Nothing is ever copied from an event and then cleaned, so an event or a
 //! field a later version adds is private until someone adds it here. A
 //! message's own text is the one exception: see [`words`].
+//!
+//! The people a chat is handed to read all of it, because they answer for its
+//! owner: see [`Transcript::whole`]. That one is built field by field too.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -14,6 +17,7 @@ use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use openremote_bots::UNTRUSTED_PAYLOAD_TAG;
+use openremote_core::model::Origin;
 use openremote_core::{Event, EventPayload, ImageRef, MessageRole};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,6 +27,9 @@ use uuid::Uuid;
 const PAGE_BYTES: usize = 150 * 1024;
 /// The longest message that still fits in an answer of its own.
 const MESSAGE_BYTES: usize = 120 * 1024;
+/// The longest input or output of a step, and the longest request.
+const STEP_BYTES: usize = 40 * 1024;
+const STEP_CUT_OFF: &str = "\n\nThe rest is too long to show here.";
 const CUT_OFF: &str = "\n\nThe rest of this message is too long to show here.";
 const NOT_SHARED: &str = "This message was written automatically. Its text is not shared.";
 /// How a message starts that RMA wrote: work one bot hands to another, its
@@ -76,6 +83,8 @@ pub(super) struct Transcript {
     /// The steps still running: the App's id for one, and the one shown.
     calls: HashMap<String, String>,
     pictures: HashSet<String>,
+    /// For the people the chat is handed to.
+    whole: bool,
 }
 
 /// Some of the transcript, oldest first.
@@ -101,11 +110,22 @@ impl Default for Transcript {
             open: None,
             calls: HashMap::new(),
             pictures: HashSet::new(),
+            whole: false,
         }
     }
 }
 
 impl Transcript {
+    /// The transcript with what the steps were given and answered, the
+    /// requests and their answers, notes and errors. What an answer can't
+    /// carry is cut, and says so.
+    pub(super) fn whole() -> Self {
+        Self {
+            whole: true,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn id(&self) -> &str {
         &self.id
     }
@@ -122,6 +142,7 @@ impl Transcript {
             if self.rewinds != Some(rewinds) {
                 *self = Self {
                     rewinds: Some(rewinds),
+                    whole: self.whole,
                     ..Self::default()
                 };
             }
@@ -183,7 +204,12 @@ impl Transcript {
         let Ok(event) = serde_json::from_str::<Event>(raw) else {
             return;
         };
-        let Some(mut shown) = self.shown(&event) else {
+        let shown = if self.whole {
+            self.all_of(&event)
+        } else {
+            self.shown(&event)
+        };
+        let Some(mut shown) = shown else {
             return;
         };
         shown["seq"] = json!(seq);
@@ -303,6 +329,118 @@ impl Transcript {
             }
             _ => return None,
         })
+    }
+
+    /// An event for who the chat is handed to.
+    fn all_of(&mut self, event: &Event) -> Option<Value> {
+        let seq = event.seq;
+        Some(match &event.payload {
+            EventPayload::MessageAdded { message } => {
+                if message.role == MessageRole::Assistant {
+                    self.settle();
+                }
+                let mut said = json!({
+                    "id": format!("m{seq}"), "turn": message.turn, "role": message.role,
+                    "text": cut(&message.text), "by": message.by,
+                    "origin": message.origin.as_ref().map(shown_origin),
+                });
+                self.put_pictures(&mut said, &message.images);
+                let named: Vec<_> = message
+                    .media
+                    .iter()
+                    .filter(|media| is_picture(&media.mime))
+                    .map(|media| {
+                        self.pictures.insert(media.blob.clone());
+                        json!({
+                            "blob": media.blob, "mime": media.mime, "name": media.name,
+                            "size": media.size, "source": media.source,
+                        })
+                    })
+                    .collect();
+                if !named.is_empty() {
+                    said["media"] = json!(named);
+                }
+                json!({"type": "message.added", "message": said})
+            }
+            EventPayload::ToolStarted {
+                turn,
+                name,
+                input,
+                call_id,
+                parent_call_id,
+            } => json!({
+                "type": "tool.started", "turn": turn, "name": name, "input": fit(input, STEP_BYTES),
+                "call_id": call_id, "parent_call_id": parent_call_id,
+            }),
+            EventPayload::ToolResult {
+                turn,
+                name,
+                output,
+                is_error,
+                images,
+                call_id,
+                parent_call_id,
+                ..
+            } => {
+                let mut result = json!({
+                    "type": "tool.result", "turn": turn, "name": name, "output": fit(output, STEP_BYTES),
+                    "is_error": is_error, "call_id": call_id, "parent_call_id": parent_call_id,
+                });
+                self.put_pictures(&mut result, images);
+                result
+            }
+            EventPayload::DecisionRequested { decision } => json!({
+                "type": "decision.requested", "decision": {
+                    "id": decision.id, "turn": decision.turn, "kind": decision.kind,
+                    "state": decision.state, "tool_name": decision.tool_name,
+                    "harness_request": fit(&decision.harness_request, STEP_BYTES),
+                    "options": decision.options, "created_at": decision.created_at,
+                }
+            }),
+            EventPayload::DecisionResponded {
+                decision_id,
+                choice,
+                reply,
+                by,
+            } => json!({
+                "type": "decision.responded", "decision_id": decision_id, "choice": choice,
+                "reply": fit(&json!(reply), STEP_BYTES), "by": by,
+            }),
+            EventPayload::DecisionRetired { decision_id, by } => json!({
+                "type": "decision.retired", "decision_id": decision_id, "by": by,
+            }),
+            EventPayload::SessionStatusChanged { status, reason } => json!({
+                "type": "session.status_changed", "status": status,
+                "reason": reason.as_deref().map(fit_text),
+            }),
+            EventPayload::NoteAdded { text } => {
+                json!({"type": "note.added", "text": fit_text(text)})
+            }
+            EventPayload::DaemonError { message } => {
+                json!({"type": "daemon.error", "message": fit_text(message)})
+            }
+            // The queue itself goes with every answer. This only ends a wait.
+            EventPayload::QueueChanged { .. } => json!({"type": "queue.moved"}),
+            // The turns and the reply as it is written are the team's too.
+            EventPayload::TurnStarted { .. }
+            | EventPayload::TurnCompleted { .. }
+            | EventPayload::MessageDelta { .. } => return self.shown(event),
+            _ => return None,
+        })
+    }
+
+    fn put_pictures(&mut self, on: &mut Value, images: &[ImageRef]) {
+        let pictures: Vec<_> = images
+            .iter()
+            .filter(|image| is_picture(&image.mime))
+            .map(|ImageRef { blob, mime }| {
+                self.pictures.insert(blob.clone());
+                json!({"blob": blob, "mime": mime})
+            })
+            .collect();
+        if !pictures.is_empty() {
+            on["images"] = json!(pictures);
+        }
     }
 
     /// A step's name, when it is a name.
@@ -474,6 +612,75 @@ fn document_name(line: &str) -> String {
 
 /// Text short enough for one answer, counted as JSON writes it.
 fn cut(text: &str) -> String {
+    cut_to(text, MESSAGE_BYTES).map_or_else(|| text.to_string(), |kept| format!("{kept}{CUT_OFF}"))
+}
+
+pub(super) fn fit_text(text: &str) -> String {
+    cut_to(text, STEP_BYTES)
+        .map_or_else(|| text.to_string(), |kept| format!("{kept}{STEP_CUT_OFF}"))
+}
+
+/// Another agent's name on what it sent, without the id of its chat.
+pub(super) fn shown_origin(origin: &Origin) -> Value {
+    json!({
+        "kind": origin.kind, "title": origin.title, "chat": "",
+        "report": origin.report, "note": origin.note,
+    })
+}
+
+/// `value` with its texts cut so that it takes about `most` bytes.
+pub(super) fn fit(value: &Value, most: usize) -> Value {
+    if value.to_string().len() <= most {
+        return value.clone();
+    }
+    let mut left = most;
+    fit_in(value, &mut left)
+}
+
+fn fit_in(value: &Value, left: &mut usize) -> Value {
+    match value {
+        Value::String(text) => match cut_to(text, *left) {
+            Some(kept) => {
+                *left = 0;
+                json!(format!("{kept}{STEP_CUT_OFF}"))
+            }
+            None => {
+                *left = left.saturating_sub(json!(text).to_string().len());
+                value.clone()
+            }
+        },
+        Value::Array(items) => {
+            let mut kept = Vec::new();
+            for item in items {
+                if *left == 0 {
+                    break;
+                }
+                *left = left.saturating_sub(1);
+                kept.push(fit_in(item, left));
+            }
+            Value::Array(kept)
+        }
+        Value::Object(fields) => {
+            let mut kept = serde_json::Map::new();
+            for (name, field) in fields {
+                if *left == 0 {
+                    break;
+                }
+                *left = left.saturating_sub(name.len() + 4);
+                kept.insert(name.clone(), fit_in(field, left));
+            }
+            Value::Object(kept)
+        }
+        other => {
+            *left = left.saturating_sub(8);
+            other.clone()
+        }
+    }
+}
+
+/// The start of `text` that takes `most` bytes as JSON writes it. None: all
+/// of it does.
+fn cut_to(text: &str, most: usize) -> Option<&str> {
     let mut size = 0;
     for (at, c) in text.char_indices() {
         size += match c {
@@ -481,11 +688,11 @@ fn cut(text: &str) -> String {
             c if c.is_control() => 6,
             c => c.len_utf8(),
         };
-        if size > MESSAGE_BYTES {
-            return format!("{}{CUT_OFF}", &text[..at]);
+        if size > most {
+            return Some(&text[..at]);
         }
     }
-    text.to_string()
+    None
 }
 
 #[cfg(test)]
@@ -527,6 +734,68 @@ mod tests {
             .as_str()
             .unwrap_or_default()
             .to_string()
+    }
+
+    #[test]
+    fn who_a_chat_is_handed_to_reads_its_steps_and_requests() {
+        let mut whole = Transcript::whole();
+        let decision = json!({
+            "id": openremote_core::DecisionId::new(), "session_id": SessionId::new(), "kind": "approval",
+            "state": "pending", "harness_request": {"command": "rm -r build"}, "harness_ref": "SECRET",
+            "created_at": 1, "turn": 0, "options": [{"id": "allow", "label": "Allow"}],
+        });
+        let id = decision["id"].clone();
+        let log = lines(vec![
+            json!({"type": "session.created", "session": chat("claude")}),
+            json!({"type": "message.added", "message": {
+                "id": "app-1", "turn": 0, "role": "user", "text": "go", "by": "ben@example.test"}}),
+            json!({"type": "tool.started", "turn": 0, "name": "Bash", "input": {"command": "ls"}, "call_id": "c1"}),
+            json!({"type": "tool.result", "turn": 0, "name": "Bash", "output": "x".repeat(STEP_BYTES * 2),
+                "is_error": false, "call_id": "c1"}),
+            json!({"type": "decision.requested", "decision": decision}),
+            json!({"type": "queue.changed", "queue": [], "paused": false}),
+            json!({"type": "decision.responded", "decision_id": id, "choice": "allow", "by": "ben@example.test"}),
+        ]);
+        for (seq, raw) in log.iter().enumerate() {
+            whole.take(seq as u64, raw);
+        }
+        let events = whole.backward(None).events;
+        let kinds: Vec<_> = events
+            .iter()
+            .filter_map(|event| event["type"].as_str())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "message.added",
+                "tool.started",
+                "tool.result",
+                "decision.requested",
+                "queue.moved",
+                "decision.responded"
+            ]
+        );
+        assert_eq!(events[0]["message"]["by"], "ben@example.test");
+        assert_eq!(events[1]["input"]["command"], "ls");
+        let output = events[2]["output"].as_str().unwrap();
+        assert!(output.len() < STEP_BYTES + 100 && output.ends_with(STEP_CUT_OFF));
+        assert_eq!(
+            events[3]["decision"]["harness_request"]["command"],
+            "rm -r build"
+        );
+        assert_eq!(events[5]["by"], "ben@example.test");
+        assert!(!json!(events).to_string().contains("SECRET"));
+    }
+
+    #[test]
+    fn what_is_too_long_is_cut_and_keeps_its_shape() {
+        let small = json!({"a": [1, "b"]});
+        assert_eq!(fit(&small, 100), small);
+        let big = json!({"a": "x".repeat(500), "b": "y".repeat(500)});
+        let kept = fit(&big, 600);
+        assert_eq!(kept["a"], big["a"]);
+        assert!(kept["b"].as_str().unwrap().ends_with(STEP_CUT_OFF));
+        assert!(kept.to_string().len() < 700);
     }
 
     fn piece(text: &str) -> Value {

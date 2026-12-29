@@ -6,7 +6,24 @@
 // two rules before it asks, so a name the console accepted is one the daemon
 // stores unchanged, and the field shows exactly what the user will get.
 
+import { harnessLabel } from './harness-names.js'
+import { isNativeChatId } from './state/native-chats.js'
+
 export const MAX_NAME = 200
+
+// The Apps that write titles, for a chat whose machine has not answered yet.
+// Its own `honors.titles` decides wherever the App's row is known.
+const TITLE_APPS = new Set(['claude', 'codex', 'opencode', 'pi'])
+
+/** The App that can write this chat a new title, by name, or null. */
+export function titleWriter(chat, { capabilities = null, lastCapabilities = null, thisDevice = null } = {}) {
+  if (!chat?.harness || isNativeChatId(chat.id)) return null
+  const elsewhere = chat.executor && chat.executor !== thisDevice
+  const apps = (elsewhere ? lastCapabilities?.(chat.executor) : capabilities)?.harnesses
+  const row = apps?.find((app) => app.id === chat.harness)
+  const writes = apps ? row?.honors?.titles === true : TITLE_APPS.has(chat.harness)
+  return writes ? harnessLabel(row ?? chat.harness) : null
+}
 
 // The name as it will be saved: the ends trimmed, the spacing inside it as the
 // user typed it, and cut to what the daemon keeps. Cut by character, not by
@@ -19,6 +36,8 @@ export function cleanName(text) {
 }
 
 // What the dialog should do with what is in the field.
+//   'generate'  - nothing but whitespace, and the chat's App can write a title
+//                 (`writer`): have it write one
 //   'empty'     - nothing but whitespace, and no first-message name to go
 //                 back to: there is no name to save
 //   'restore'   - nothing but whitespace: `value` is the name the chat was
@@ -30,9 +49,10 @@ export function cleanName(text) {
 // name with a stray space is the same name, not a save. The daemon refuses an
 // empty name, so an empty field cannot mean "no name"; it means the chat's
 // own one (ported from br-sidebar 4160f65 and 8909e98).
-export function renameState(current, next, original = null) {
+export function renameState(current, next, original = null, writer = null) {
   const value = cleanName(next)
   if (!value) {
+    if (writer) return { state: 'generate', value }
     const back = cleanName(original)
     if (!back) return { state: 'empty', value }
     if (back === cleanName(current)) return { state: 'unchanged', value: back }
@@ -47,6 +67,12 @@ export function renameState(current, next, original = null) {
 // (which is the truth, including a change another device made).
 export function shownTitle(saved, current) {
   return saved && saved !== current ? saved : current
+}
+
+// Whether the record carries the name this save wrote: from then on the record
+// is what shows, or the overlay would hide the title that comes next.
+export function overlayCarried(entry, title) {
+  return entry?.stamp != null && entry.name === title
 }
 
 // Whether the one-beat overlay has done its job.

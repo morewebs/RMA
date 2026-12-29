@@ -1,9 +1,9 @@
 // The two steps of installing over SSH: which machines, and how each one goes.
 
 import { useRef, useState } from 'react'
-import { errorCopy } from '../../error-copy.js'
-import { harnessLabel } from '../../harness-names.js'
-import { useConsole } from '../../state/console.jsx'
+import { errorCopy } from '../error-copy.js'
+import { harnessLabel } from '../harness-names.js'
+import { useConsole } from '../state/console.jsx'
 import MachineApps from './MachineApps.jsx'
 import PasteCommand from './PasteCommand.jsx'
 import { readAddress, runLine } from './setup-words.js'

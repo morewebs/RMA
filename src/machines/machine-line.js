@@ -1,10 +1,10 @@
 // The one sentence a machine's row and page lead with: the thing about it that
 // matters most now. Pure, so every state is tested without a daemon.
 
-import { isPhone } from '../../cloud.js'
-import { attentionForSession } from '../../needs-you.js'
-import { list, text } from '../../shape.js'
-import { isActive } from '../../status-words.js'
+import { isPhone } from '../cloud.js'
+import { attentionForSession } from '../needs-you.js'
+import { list, text } from '../shape.js'
+import { isActive } from '../status-words.js'
 
 const GB = 1024 ** 3
 /** How long an update may keep a machine away before it counts as offline. */

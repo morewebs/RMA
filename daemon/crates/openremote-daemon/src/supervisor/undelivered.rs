@@ -198,6 +198,7 @@ impl Steered {
             text: self.text,
             at: now_ms(),
             origin: self.origin,
+            by: self.by,
             images: self.images,
         }
     }

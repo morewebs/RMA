@@ -5,11 +5,12 @@ import ChatView from './ChatView.jsx'
 import PickerMenu from './PickerMenu.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import { continueShared } from './continue-shared.js'
+import { newRequestId } from './api/daemon.js'
 import { errorCopy } from './error-copy.js'
 import { harnessLabel } from './harness-names.js'
 import { usePhoneHeader } from './phone/PhoneHeader.jsx'
 import { ConsoleContext, useConsole } from './state/console.jsx'
-import { followShared, olderPage, shareOwner, shareState, sharedApi, sharedChat, sharedChatId, sharedPicture, withOlder, withPage } from './state/shared-chat.js'
+import { actOnShared, canReply, followShared, handedCalls, olderPage, shareOwner, shareState, sharedApi, sharedChat, sharedChatId, sharedPicture, withOlder, withPage } from './state/shared-chat.js'
 import { useBack } from './use-back.js'
 import './shared-chat.css'
 
@@ -29,12 +30,13 @@ const visible = () => new Promise((done) => {
 /**
  * A chat somebody on the team shares, in the same view as your own chats and
  * live. There is no message box: what takes its place starts a chat of your
- * own with everything said here.
+ * own with everything said here. In a chat that is handed to you the message
+ * box is there, and the new chat starts from the header.
  *
  * `computer` is where that chat will run: { id, name, items, choose }. A null
  * id is this computer.
  */
-export default function SharedChat({ team, row, ask, computer, synced = false, onBack, onStop, onOpenChat }) {
+export default function SharedChat({ team, row, ask, act = null, computer, synced = false, onBack, onStop, onOpenChat }) {
   const shell = useConsole()
   const { capabilitiesFor } = shell
   const phone = usePhoneHeader()
@@ -57,6 +59,10 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
   const asked = useRef(null)
   asked.current = (question, signal) => ask(team.id, row, question, signal)
   const question = useCallback((...said) => asked.current(...said), [])
+  const done = useRef(null)
+  done.current = (what) => act(team.id, row, what)
+  const word = useRef(null)
+  word.current = live?.handed?.token ?? null
   useBack(true, onBack)
 
   useEffect(() => {
@@ -117,7 +123,7 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
     return () => view?.removeEventListener('scroll', near, { capture: true })
   }, [loadOlder])
 
-  const chat = useMemo(() => sharedChat(row, live), [row.id, row.title, row.app, live]) // eslint-disable-line react-hooks/exhaustive-deps
+  const chat = useMemo(() => sharedChat(row, live, Boolean(problem?.over)), [row.id, row.title, row.app, live, problem?.over]) // eslint-disable-line react-hooks/exhaustive-deps
   const console = useMemo(() => {
     const pictures = new Map()
     const picture = (blob) => {
@@ -131,14 +137,22 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
     }
     const own = sharedApi(shell.apiFor(null), chatId, picture)
     const nothing = async () => {}
+    // It goes on when this view closes: what was sent is sent.
+    const calls = handedCalls((what, requestId) => actOnShared({
+      ask: question, act: (said) => done.current(said), word: () => word.current,
+    }, what, { requestId }), newRequestId)
     return {
       ...shell,
       apiFor: (device) => (device ? shell.apiFor(device) : own),
-      sendPrompt: nothing, queueMessage: nothing, answerDecision: nothing, wakeChat: nothing, resumeChat: nothing, refreshChat: nothing, updateChatSettings: nothing,
+      ...calls, stopChat: calls.interruptChat,
+      // The computer that runs the chat starts it again when a message comes in.
+      wakeChat: nothing, resumeChat: nothing, refreshChat: nothing, updateChatSettings: nothing,
     }
   }, [shell, chatId, question])
 
   const canContinue = !row.mine && !viewer
+  // The computer's own word once it has answered: the list may be behind.
+  const handed = Boolean(act && (live ? live.handed : canReply(row)))
   const go = async () => {
     if (busy || !live) return undefined
     setBusy('continue')
@@ -173,7 +187,7 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
 
   const title = live?.title ?? row.title
   const app = live?.app ?? row.app
-  const state = live && !problem ? (live.working ? 'Working' : shareState({ ...row, online: true, working: false })) : shareState(row)
+  const state = problem?.over ? '' : live && !problem ? (chat.status === 'waiting' ? 'Needs an answer' : live.working ? 'Working' : shareState({ ...row, online: true, working: false })) : shareState(row)
   const line = (
     <>
       <span className={row.mine ? undefined : 'pv'}>{who}</span>
@@ -183,9 +197,28 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
   )
   const where = computer.id ? computer.name : 'this computer'
   const nowhere = canContinue && computer.id === undefined
+  const goOn = canContinue && !nowhere && live && (
+    <div className="sc-go">
+      <button type="button" className={handed ? 'sc-act' : 'teams-btn is-primary'} onClick={go} disabled={Boolean(busy)}
+        title={handed ? 'Continue in a chat of your own' : undefined}>
+        {busy === 'continue' ? 'Continuing...' : handed && phone ? 'Copy here' : <>Continue on <span className={computer.id ? 'pv' : undefined}>{computer.id ? where : handed ? 'my computer' : where}</span></>}
+      </button>
+      {computer.items?.length > 1 && (
+        <button ref={opener} type="button" className={handed ? 'sc-act' : 'teams-btn'} aria-label="Choose the computer" title="Choose the computer" data-picker="shared-computer"
+          aria-haspopup="listbox" aria-expanded={choosing} disabled={Boolean(busy)} onClick={() => setChoosing((open) => !open)}>
+          <CaretDown size={13} weight="bold" aria-hidden="true" />
+        </button>
+      )}
+      {choosing && (
+        <PickerMenu label="Continue on" hideSearch portal align="right" place={handed ? undefined : 'above'} opener={opener.current} selectedId={computer.id}
+          items={computer.items.map((machine) => ({ id: machine.id, name: machine.name, veiled: true, disabled: !machine.online, detail: machine.online ? undefined : 'Offline' }))}
+          onClose={() => setChoosing(false)} onChoose={(id) => { computer.choose(id); setChoosing(false) }} />
+      )}
+    </div>
+  )
 
   return (
-    <div className="sc" ref={box}>
+    <div className="sc" ref={box} data-handed={handed ? '' : undefined}>
       <header className="sc-head" data-phone={phone ? '' : undefined}>
         <button type="button" className="sc-back" onClick={onBack} aria-label={`Back to ${team.name}`} title={`Back to ${team.name}`}>
           <ArrowLeft size={18} aria-hidden="true" />{phone && <span className="pv">{team.name}</span>}
@@ -202,18 +235,26 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
             </div>
           </>
         )}
-        {row.can_stop && !problem?.over && (
-          <button type="button" className="sc-stop" onClick={stop} disabled={Boolean(busy)}>{busy === 'stop' ? 'Stopping...' : 'Stop sharing'}</button>
+        {(handed && goOn || row.can_stop && !problem?.over) && (
+          <div className="sc-acts">
+            {handed && goOn}
+            {row.can_stop && !problem?.over && (
+              <button type="button" className="sc-act" onClick={stop} disabled={Boolean(busy)}>{busy === 'stop' ? 'Stopping...' : 'Stop sharing'}</button>
+            )}
+          </div>
         )}
       </header>
       {live ? (
         <ConsoleContext.Provider value={console}>
-          <ChatView chat={chat} focused={false} popoutHeader />
+          <ChatView chat={chat} focused={handed && !problem?.over} popoutHeader />
         </ConsoleContext.Provider>
       ) : (
         <p className="sc-none" role="status">{problem ? problem.words : 'Opening the chat...'}</p>
       )}
-      {live && (
+      {live && handed && (failure || problem) && (
+        <p className="sc-said sc-word" role="status" data-problem={failure || problem.over ? '' : undefined}>{failure ?? problem.words}</p>
+      )}
+      {live && !handed && (
         <footer className="sc-foot">
           <p className="sc-said" role="status" data-problem={failure ? '' : undefined}>
             {failure ?? problem?.words
@@ -222,24 +263,7 @@ export default function SharedChat({ team, row, ask, computer, synced = false, o
                   : nowhere ? 'To continue this chat, open RMA on a computer signed in to your account.'
                     : 'Continues in a chat of your own, with your App sign-in. Pictures stay here.')}
           </p>
-          {canContinue && !nowhere && (
-            <div className="sc-go">
-              <button type="button" className="teams-btn is-primary" onClick={go} disabled={Boolean(busy)}>
-                {busy === 'continue' ? 'Continuing...' : <>Continue on <span className={computer.id ? 'pv' : undefined}>{where}</span></>}
-              </button>
-              {computer.items?.length > 1 && (
-                <button ref={opener} type="button" className="teams-btn" aria-label="Choose the computer" title="Choose the computer" data-picker="shared-computer"
-                  aria-haspopup="listbox" aria-expanded={choosing} disabled={Boolean(busy)} onClick={() => setChoosing((open) => !open)}>
-                  <CaretDown size={13} weight="bold" aria-hidden="true" />
-                </button>
-              )}
-              {choosing && (
-                <PickerMenu label="Continue on" hideSearch portal align="right" place="above" opener={opener.current} selectedId={computer.id}
-                  items={computer.items.map((machine) => ({ id: machine.id, name: machine.name, veiled: true, disabled: !machine.online, detail: machine.online ? undefined : 'Offline' }))}
-                  onClose={() => setChoosing(false)} onChoose={(id) => { computer.choose(id); setChoosing(false) }} />
-              )}
-            </div>
-          )}
+          {goOn}
         </footer>
       )}
     </div>

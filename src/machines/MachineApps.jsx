@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import HarnessManagerModal from '../../HarnessManagerModal.jsx'
-import SignInModal from '../../SignInModal.jsx'
-import { HarnessMark } from '../../brand-marks.jsx'
-import { errorCopy } from '../../error-copy.js'
-import { harnessRows } from '../../harness-manager.js'
-import { useConsole } from '../../state/console.jsx'
+import HarnessManagerModal from '../HarnessManagerModal.jsx'
+import SignInModal from '../SignInModal.jsx'
+import { HarnessMark } from '../brand-marks.jsx'
+import { errorCopy } from '../error-copy.js'
+import { harnessRows } from '../harness-manager.js'
+import { useConsole } from '../state/console.jsx'
 
 const FIRST = ['claude', 'codex']
 

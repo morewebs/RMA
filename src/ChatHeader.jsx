@@ -10,7 +10,7 @@ import { HarnessMark } from './brand-marks.jsx'
 import { requestApp } from './app-requests.js'
 import { chatRights, metaItems, notices } from './chat-header.js'
 import { hostChatMenu } from './chat-menu-host.js'
-import { aroundMenu } from './chat-menu.js'
+import { aroundMenu, newTitleRow } from './chat-menu.js'
 import { canCopyChat } from './chat-markdown.js'
 import { useKeyLabel } from './keyboard.jsx'
 import { PaneSlotContext } from './pane-chrome.js'
@@ -49,7 +49,7 @@ function MetaItem({ item, privacy }) {
 /// through chat-menu-host.js. `ofBot` leaves out what Bots decides for a chat.
 export default function ChatHeader({
   chat, app, device, gitPlace, account = null, access, web, paired = false, cloudReady, accountDisconnected,
-  onRename, onRetitle = null, onDetails, onCopy, onCopyClean, onAccount,
+  onRename, onRetitle = null, onNewTitle = null, onDetails, onCopy, onCopyClean, onAccount,
   onRefresh, canRefresh, refreshing,
   onSync, onControl, onMakeMachine, error, onClearError,
   onRevert = null, onPopOut = null, ofBot = false, noticesOnly = false,
@@ -62,15 +62,16 @@ export default function ChatHeader({
   const [menuAt, setMenuAt] = useState(null)
   const [confirmation, setConfirmation] = useState(null)
   const [pendingNotice, setPendingNotice] = useState(null)
-  const { archived, setChatArchived } = useConsole()
+  const { archived, setChatArchived, titling } = useConsole()
   const move = useMoveChat()
   const deletion = useDeleteChat()
   const sharing = useShareChat()
   const archiveKey = useKeyLabel('archive')
   const title = chatTitle(chat)
+  const writing = Boolean(titling?.has(chat.id))
   const contextFacts = context && readContext(context)
   const rights = chatRights(chat, {
-    access, web, paired, cloudReady, canRename: onRename, canManageAccount: onAccount, canPopOut: onPopOut, ofBot,
+    access, web, paired, cloudReady, canRename: onRename, canNewTitle: onNewTitle, canManageAccount: onAccount, canPopOut: onPopOut, ofBot,
   })
   const canShare = sharing.allowed(chat, rights.share)
   const shared = useChatShare(chat, canShare)
@@ -91,6 +92,7 @@ export default function ChatHeader({
   const actions = {
     popout: rights.popout && { onSelect: onPopOut },
     rename: rights.rename && { onSelect: onRename },
+    'new-title': rights.newTitle && newTitleRow(writing, onNewTitle),
     move: rights.move && move.menuItem(movable),
     refresh: onRefresh && { label: refreshing ? 'Refreshing chat…' : 'Refresh chat', disabled: !canRefresh || refreshing, onSelect: onRefresh },
     revert: onRevert && { onSelect: onRevert },
@@ -100,9 +102,10 @@ export default function ChatHeader({
     context: contextFacts && { hint: contextFacts.known && contextFacts.limit ? `${contextFacts.pct}% used` : undefined, onSelect: onContext },
     details: { onSelect: onDetails },
     account: rights.account && { label: accountDisconnected ? 'Reconnect App account' : 'Manage App account', onSelect: onAccount },
-    share: canShare && (shared
-      ? { label: 'Stop sharing', onSelect: () => onControl(() => sharing.stop(chat)) }
-      : { onSelect: () => sharing.ask({ id: chat.id, title, executor: chat.executor }) }),
+    share: canShare && {
+      ...(shared ? { label: 'Sharing...' } : {}),
+      onSelect: () => sharing.ask({ id: chat.id, title, executor: chat.executor, harness: chat.harness }),
+    },
     sync: rights.sync && { onSelect: () => ask('sync') },
     archive: rights.archive && { label: isArchived ? 'Unarchive' : 'Archive', hint: archiveKey, onSelect: archive },
     delete: rights.delete && { onSelect: () => deletion.ask({ id: chat.id, title, harness: chat.harness, status: chat.status, executor: chat.executor }) },
@@ -186,13 +189,13 @@ export default function ChatHeader({
   const inPane = paneSlot !== undefined
   // The bar of a pane says the project and the status itself. The App has its
   // mark beside the name, so its word is only needed to say where it runs.
-  const details = metaItems(chat, { app, device, gitPlace, account, shared: shared?.team_name }).filter(({ kind }) => stacked || kind === 'account' || kind === 'shared'
+  const details = metaItems(chat, { app, device, gitPlace, account, shared }).filter(({ kind }) => stacked || kind === 'account' || kind === 'shared'
     || (kind === 'app' ? Boolean(device) : !inPane || kind === 'branch'))
   // A phone's one line has no room for the App's word beside its machine, and
-  // the message box shows the App anyway.
+  // the message box shows the App anyway. A shared chat says so before its branch.
   const shown = stacked && phoneHeader
-    ? details.map((item) => (item.kind === 'app' && item.device ? { kind: 'machine', label: item.device, title: item.title }
-      : item.kind === 'shared' ? { ...item, label: 'Shared' } : item))
+    ? details.filter(({ kind }) => !shared || kind !== 'branch').map((item) => (item.kind === 'app' && item.device ? { kind: 'machine', label: item.device, title: item.title }
+      : item.kind === 'shared' ? { ...item, label: item.brief } : item))
     : details
   const meta = (
     <div className="ch-meta">
@@ -217,7 +220,7 @@ export default function ChatHeader({
     return <>
       {createPortal((
         <div className="ph-chat">
-          <button type="button" className="ph-chat-name pv" dir="auto" aria-haspopup="menu" aria-label={`${title}, chat actions`}
+          <button type="button" className="ph-chat-name pv" dir="auto" data-titling={writing || undefined} aria-haspopup="menu" aria-label={`${title}, chat actions`}
             onClick={(event) => openMenu({ anchor: event.currentTarget })}>{title}</button>
           <div className="ph-chat-line">
             {meta}
@@ -245,7 +248,7 @@ export default function ChatHeader({
 
   return (
     <header className={`ch${stacked ? ' ch--stacked' : ''}`}>
-      <h1 className="ch-title">
+      <h1 className="ch-title" data-titling={writing || undefined}>
         {!stacked && <HarnessMark harness={chat.harness} size={16} />}
         {stacked && onRename ? (
           <button type="button" className="ch-title-button" onClick={onRename}

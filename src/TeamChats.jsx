@@ -9,7 +9,7 @@ import { chatTitle } from './shape.js'
 import { sharedChatsChanged } from './share-chat.js'
 import { useConsole } from './state/console.jsx'
 import { isNativeChatId } from './state/native-chats.js'
-import { shareOwner, shareState } from './state/shared-chat.js'
+import { handedTo, needsAnswer, shareOwner, shareState } from './state/shared-chat.js'
 import { useShareChat } from './useShareChat.jsx'
 
 /** The chats a team shares: one line each, and the whole line opens it. */
@@ -40,7 +40,7 @@ export default function TeamChats({ team, shares, onOpen, onStop }) {
     setChoosing(false)
     const row = mine.find((chat) => chat.id === id)
     if (row) {
-      sharing.ask({ id: row.id, title: chatTitle(row), executor: row.executor }, {
+      sharing.ask({ id: row.id, title: chatTitle(row), executor: row.executor, harness: row.harness }, {
         team: team.id,
         onDone: () => {
           refresh()
@@ -83,8 +83,8 @@ export default function TeamChats({ team, shares, onOpen, onStop }) {
               <button type="button" className="teams-chat-open" onClick={() => onOpen(row)}>
                 <HarnessMark harness={row.app} size={16} />
                 <span className="teams-chat-name pv" dir="auto">{row.title}</span>
-                <span className={row.mine ? 'teams-chat-who' : 'teams-chat-who pv'}>{shareOwner(row)}</span>
-                <span className="teams-chat-state">{shareState(row)}</span>
+                <span className={row.mine ? 'teams-chat-who' : 'teams-chat-who pv'}>{shareOwner(row)}{row.mine && handedTo(row) && <>, <span className="pv">{handedTo(row)}</span> can reply</>}</span>
+                <span className="teams-chat-state" data-asks={needsAnswer(row) ? '' : undefined}>{shareState(row)}</span>
               </button>
               {row.can_stop && (
                 <button type="button" className="teams-icon-btn" aria-label={`Actions for ${row.title}`} title="Actions" aria-haspopup="menu"

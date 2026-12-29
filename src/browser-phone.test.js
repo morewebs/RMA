@@ -238,7 +238,7 @@ test('the phone app shows the view, and a chat whose agent is browsing says so',
   const app = read('./App.jsx')
   assert.match(app, /isMobile \? \(\s*<BrowserPhoneView/)
   const chat = read('./ChatView.jsx')
-  assert.match(chat, /isMobile && isBrowsing\(chat\) && \(/)
+  assert.match(chat, /isMobile && !shared && isBrowsing\(chat\) && \(/)
   assert.match(chat, /requestBrowser\(\{ chatId: chat\.id \}\)/)
   assert.match(chat, /is browsing/)
   const css = read('./chatview.css')

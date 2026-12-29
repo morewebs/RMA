@@ -1428,6 +1428,17 @@ fn session_paths() -> Value {
                 }
             }
         },
+        "/sessions/{id}/title/generate": {
+            "parameters": [path_id_param("id", "Session UUID")],
+            "post": {
+                "operationId": "regenerateSessionTitle",
+                "summary": "Have the chat's App write a new title for it",
+                "responses": {
+                    "200": json_response("Done; the receipt result contains the chat", ref_schema("Receipt")),
+                    "409": { "description": "The App cannot write titles, did not write one, or the chat has no messages" }
+                }
+            }
+        },
         "/sessions/{id}/decisions": {
             "parameters": [path_id_param("id", "Session UUID")],
             "get": {

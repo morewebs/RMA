@@ -3,7 +3,7 @@
 // nearest thing around it, else to the name of the page it was on.
 
 import { useEffect } from 'react'
-import { focusables } from '../../dialog-focus.js'
+import { focusables } from '../dialog-focus.js'
 
 export function useKeptFocus(rootRef) {
   useEffect(() => {

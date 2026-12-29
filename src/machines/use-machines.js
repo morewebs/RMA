@@ -2,7 +2,7 @@
 // Read while a page that shows it is on screen, and never in the background.
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
-import { useConsole } from '../../state/console.jsx'
+import { useConsole } from '../state/console.jsx'
 import { isUpdating } from './machine-line.js'
 
 const CALM_MS = 15_000

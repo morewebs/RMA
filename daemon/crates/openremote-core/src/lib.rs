@@ -48,7 +48,7 @@ pub use model::{
     NextApp, Origin, ParentLink, PluginContributions, PluginHarnessRef, PluginPower, PluginRuntime,
     PluginScope, PluginSource, Project, QueuedMessage, RUN_LONGEST_MINUTES, RUN_QUIET_MINUTES,
     Receipt, ReceiptStatus, Session, SessionStatus, SettingField, SettingKind, SettingOption,
-    Shown, ToolContribution, Trigger, TriggerKind, TurnOutcome, ViewContribution,
+    Shown, TitleSource, ToolContribution, Trigger, TriggerKind, TurnOutcome, ViewContribution,
     endpoint_models_url, normalize_endpoint_base_url, normalize_endpoint_models_path, plugin_id,
     validate_endpoint_harness, validate_endpoint_name, validate_model_id,
 };
@@ -96,16 +96,37 @@ pub fn hostname() -> String {
         .unwrap_or_else(|| "this-computer".to_string())
 }
 
-/// A chat's name: the first line of its first prompt, at most 44 characters
-/// (the console's own rule).
+/// How much of a first line names a chat.
+const TITLE_CHARS: usize = 44;
+
+/// A chat's name until it has a better one: the first line of its first
+/// prompt, at most 44 characters, cut where a word ends (the console's own
+/// rule, `titleFrom`).
 pub fn title_from(text: &str) -> String {
     let first = text.trim().lines().next().unwrap_or("");
-    if first.chars().count() > 44 {
-        let cut: String = first.chars().take(44).collect();
-        format!("{}…", cut.trim_end())
-    } else {
-        first.to_string()
+    let chars: Vec<char> = first.chars().take(TITLE_CHARS + 1).collect();
+    if chars.len() <= TITLE_CHARS {
+        return first.to_string();
     }
+    // One long word with no break in the last stretch is cut where it stands.
+    let end = chars
+        .iter()
+        .rposition(|c| *c == ' ')
+        .filter(|at| *at >= 24)
+        .unwrap_or(TITLE_CHARS);
+    let cut: String = chars[..end].iter().collect();
+    format!("{}…", cut.trim_end().trim_end_matches([',', ';', ':']))
+}
+
+/// Whether `title` is only the start of `text`, by today's cut or by the one
+/// that stopped inside a word.
+pub fn title_is_from(title: &str, text: &str) -> bool {
+    let whole = text.trim().lines().next().unwrap_or("");
+    title == title_from(text)
+        || title.strip_suffix('…').is_some_and(|cut| {
+            let hard: String = whole.chars().take(TITLE_CHARS).collect();
+            whole.chars().count() > TITLE_CHARS && cut == hard.trim_end()
+        })
 }
 
 /// Compares two secrets in time that doesn't depend on where they differ.
@@ -148,6 +169,23 @@ pub fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_line_is_cut_where_a_word_ends() {
+        assert_eq!(title_from("  short\nand more"), "short");
+        let long = "please fix the failing login test now, supercalifragilistic";
+        assert_eq!(title_from(long), "please fix the failing login test now…");
+        let word = "a".repeat(60);
+        assert_eq!(title_from(&word), format!("{}…", "a".repeat(44)));
+        // The cut that stopped inside a word is still known for what it is.
+        assert!(title_is_from(
+            "please fix the failing login test now, super…",
+            long
+        ));
+        assert!(title_is_from(&title_from(long), long));
+        assert!(!title_is_from("Login test", long));
+        assert!(!title_is_from("please…", long));
+    }
 
     #[test]
     fn an_argv_word_may_not_be_a_flag_or_empty() {

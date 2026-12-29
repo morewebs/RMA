@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import ShareChatModal from './ShareChatModal.jsx'
 import { chatAccess, deviceName } from './cloud.js'
-import { mayShare, onSharedChatsChanged, readShare, stopSharing } from './share-chat.js'
+import { handWords, mayShare, onSharedChatsChanged, readShare } from './share-chat.js'
 import { useConsole } from './state/console.jsx'
 import { TeamsContext } from './use-team.js'
 
@@ -9,7 +9,7 @@ import { TeamsContext } from './use-team.js'
  * Sharing chats with a team, for every place that offers it. The place renders
  * `modal` once; `onNote` is its status line, when it has one.
  *
- * A chat here is { id, title, executor }.
+ * A chat here is { id, title, executor, harness }.
  */
 export function useShareChat({ onNote } = {}) {
   const teams = useContext(TeamsContext)
@@ -20,15 +20,14 @@ export function useShareChat({ onNote } = {}) {
   const allowed = (chat, own = true) => mayShare({ teams, own, access: chatAccess(chat, devices, thisDevice, cloud) })
   const modal = asking && teams && (
     <ShareChatModal chat={asking.chat} api={apiOf(asking.chat)} where={whereOf(asking.chat)} teams={teams} asked={asking.team}
-      onDone={(team) => {
+      onDone={(team, hands) => {
         asking.onDone?.(team)
-        onNote?.(team ? `Shared with ${team.name}.` : 'Not shared any more.')
+        onNote?.(!team ? 'Not shared any more.' : `Shared with ${team.name}.${hands?.length ? ` ${handWords(hands)} can reply.` : ''}`)
       }}
       onClose={() => setAsking(null)} />
   )
   return {
     ask: (chat, { team = null, onDone = null } = {}) => setAsking({ chat, team, onDone }),
-    stop: (chat) => stopSharing(apiOf(chat), chat.id),
     allowed,
     modal,
   }

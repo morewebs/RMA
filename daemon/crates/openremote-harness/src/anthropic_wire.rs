@@ -457,6 +457,30 @@ pub fn context_usage_envelope(request_id: &str) -> String {
     serde_json::to_string(&envelope).expect("envelope serializes")
 }
 
+/// Ask for a title. With `keep` it is the conversation's own, which Claude Code
+/// saves, writes once and then only repeats. Without, it is a new one for
+/// `about` and nothing is saved.
+pub fn title_envelope(request_id: &str, about: &str, keep: bool) -> String {
+    let envelope = serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {
+            "subtype": "generate_session_title", "description": about, "persist": keep
+        }
+    });
+    envelope.to_string()
+}
+
+/// Name the conversation in Claude Code's own history.
+pub fn rename_envelope(request_id: &str, title: &str) -> String {
+    let envelope = serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {"subtype": "rename_session", "title": title, "title_generated": true}
+    });
+    envelope.to_string()
+}
+
 /// End one running task. The CLI says what became of it in a
 /// `task_notification`.
 pub fn stop_task_envelope(request_id: &str, task_id: &str) -> String {

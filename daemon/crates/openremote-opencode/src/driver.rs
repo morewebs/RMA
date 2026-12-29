@@ -401,6 +401,49 @@ impl Driver {
         self.client.delete(&path).await.map(|_| ())
     }
 
+    /// Have OpenCode write a new title from what it knows of the session. Its
+    /// first one it writes unasked. `None` for OpenCode 1, which cannot.
+    pub fn ask_title(&self) -> Option<openremote_harness::titles::TitleAnswer> {
+        if self.wire != Wire::V2 {
+            return None;
+        }
+        let path = self
+            .wire
+            .path(&format!("/session/{}/generate", self.session_id));
+        let client = self.client.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let asked = json!({"prompt": openremote_harness::titles::INSTRUCTION});
+            let title = match client.post(&path, asked).await {
+                Ok(answer) => Ok(answer
+                    .pointer("/data/text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()),
+                // Without the request it was the answer to.
+                Err(DriverError::Harness(why)) => Err(match why.split_once(" → HTTP ") {
+                    Some((_, status)) => {
+                        let said = status.split_once(": ").map(|(_, said)| said);
+                        said.unwrap_or(status).to_string()
+                    }
+                    None => why,
+                }),
+                Err(other) => Err(other.to_string()),
+            };
+            let _ = tx.send(title);
+        });
+        Some(rx)
+    }
+
+    /// Show a title in OpenCode's own list too.
+    pub fn keep_title(&self, title: &str) {
+        let path = self.wire.path(&format!("/session/{}", self.session_id));
+        let (client, body) = (self.client.clone(), json!({"title": title}));
+        tokio::spawn(async move {
+            let _ = client.patch(&path, body).await;
+        });
+    }
+
     /// Read the end of what a running command wrote, beside everything else.
     pub fn ask_task_output(&self, id: &str) -> Option<openremote_harness::tasks::TaskAnswer> {
         let path = shells::output_path(&self.shells.lock().expect("shells"), id)?;
@@ -1090,6 +1133,17 @@ pub(crate) fn map_events(event: &Value, session_id: &str) -> Vec<DriverEvent> {
             )]
         }
         "session.compaction.ended" => vec![DriverEvent::Compacted],
+        "session.renamed" => properties
+            .get("title")
+            .and_then(Value::as_str)
+            // What it calls a session until it has written a title.
+            .filter(|title| !title.starts_with("New session"))
+            .map(|title| {
+                vec![DriverEvent::TitleReported {
+                    title: title.to_string(),
+                }]
+            })
+            .unwrap_or_default(),
         "message.updated" => usage_events(properties),
         "message.part.updated" => {
             if properties.pointer("/part/type").and_then(Value::as_str) == Some("step-finish") {
@@ -2004,6 +2058,21 @@ mod tests {
             assert!(refused.is_err(), "{word} must not start");
             assert_eq!(permission_env(&command), None, "{word}");
         }
+    }
+
+    #[test]
+    fn a_session_opencode_named_reports_its_title() {
+        let renamed = |session: &str, title: &str| {
+            let event = json!({"type": "session.renamed",
+                "data": {"sessionID": session, "title": title}});
+            map_events(&event, "ses_1")
+        };
+        assert!(matches!(
+            &renamed("ses_1", "Fix login")[..],
+            [DriverEvent::TitleReported { title }] if title == "Fix login"
+        ));
+        assert!(renamed("ses_1", "New session - 2026-01-01T00:00:00.000Z").is_empty());
+        assert!(renamed("ses_2", "A subagent's").is_empty());
     }
 
     fn event(kind: &str, data: Value) -> Value {

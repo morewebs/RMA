@@ -35,7 +35,7 @@ const OPEN_PAGE = 'export async function openAppSignInPage(address) {'
 function previewSignIn(code, id) {
   const file = id.split('?')[0].replaceAll('\\', '/')
   if (file.endsWith('/src/features/focus/focus-ipc.js')) return readFileSync(FOCUS_SHELL, 'utf8')
-  if (file.endsWith('/src/features/machines/this-computer.js')) return readFileSync(THIS_COMPUTER, 'utf8')
+  if (file.endsWith('/src/machines/this-computer.js')) return readFileSync(THIS_COMPUTER, 'utf8')
   if (file.endsWith('/src/app-signin.js')) {
     if (!code.includes(OPEN_PAGE)) throw new Error('The mock preview can no longer replace openAppSignInPage. Update scripts/mock-preview.mjs.')
     return code.replace(OPEN_PAGE, `${OPEN_PAGE}\n  address = location.origin + '/__mock/__preview/signin'`)

@@ -74,6 +74,10 @@
 }
 
 .cv-user:first-child { margin-block-start: 0; }
+/* The teammate who wrote it, or gave an answer. */
+.cv-by { color: var(--text-2); font-size: 12px; }
+.cv-user > .cv-by { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-queue-by { flex: 0 1 auto; max-width: 40%; overflow: hidden; color: var(--text-3); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .cv-user + .cv-user { margin-block-start: -8px; }
 
 .cv-node {
@@ -630,6 +634,10 @@
 .cv-foot.is-full > textarea { min-height: 52px; margin-left: 0; padding: 6px 8px; }
 .cv-foot.is-full > .nc-pickers { flex: 1 1 0; }
 .cv-foot.is-stacked > textarea { min-height: 48px; }
+/* In a teammate's chat there is nothing to pick: the message and Send. */
+.cv-foot.is-bare { flex-wrap: nowrap; align-items: flex-end; }
+.cv-foot.is-bare > textarea { flex: 1 1 0; min-width: 0; }
+.is-mobile .cv-foot.is-bare .nc-send { width: 44px; height: 44px; }
 
 /* What takes the App's guess at the next message where there is no Tab key. It
    shares the message's row, at its end; the text comes back to full width as

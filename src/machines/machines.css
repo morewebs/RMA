@@ -376,7 +376,7 @@ p.mc-help .mc-do { margin-inline: 4px -8px; }
 .mc-part > div > p + p { padding-top: 0; }
 
 .mc-rename { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 4px 24px; }
-.mc-rename input { flex: 1 1 200px; font: 600 18px/24px var(--font-sans); }
+.mc-rename input { flex: 1 1 200px; font: 600 var(--type-title) var(--font-sans); }
 
 :is(.mc-rename, .mc-address) input,
 .mc-filter {
@@ -413,7 +413,7 @@ p.mc-help .mc-do { margin-inline: 4px -8px; }
   gap: 8px;
   padding: 20px 20px 4px 24px;
 }
-.mc-dialog-head h2 { flex: 1; min-width: 0; color: var(--text-1); font: 600 18px/28px var(--font-sans); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.mc-dialog-head h2 { flex: 1; min-width: 0; color: var(--text-1); font: 600 16px/28px var(--font-sans); letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .mc-dialog-head .screen-back { margin-left: -8px; }
 
 .mc-dialog-body {

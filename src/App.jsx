@@ -69,7 +69,7 @@ import SaveLayoutModal from './SaveLayoutModal.jsx'
 import RestoreLayoutConfirm from './RestoreLayoutConfirm.jsx'
 import { restoreConfirm } from './layouts.js'
 import RenameChatModal from './RenameChatModal.jsx'
-import { overlayStale } from './rename-chat.js'
+import { overlayCarried, overlayStale } from './rename-chat.js'
 import { canSeedChat, chatSetup } from './chat-setup.js'
 import { pickable } from './harness-manager.js'
 import { carryAppDraft } from './app-selection.js'
@@ -261,6 +261,8 @@ function Shell() {
   // This computer seals the question and opens the answer.
   const askShared = useCallback((team, row, question, signal) =>
     api.call('POST', '/cloud/shared-chats/ask', { team, share: row.id, key: row.key, question }, { signal, timeoutMs: 45_000 }), [api])
+  const actShared = useCallback((team, row, what) =>
+    api.call('POST', '/cloud/shared-chats/act', { team, share: row.id, key: row.key, question: what }, { timeoutMs: 45_000 }), [api])
   // Teams shows this machine's App manager under the team's own guidance,
   // so every sign-in is one press from the team that asks for it.
   const renderTeamApps = useCallback(({ appId, nonce }) => (
@@ -797,7 +799,8 @@ function Shell() {
       for (const [id, entry] of Object.entries(map)) {
         const session = (sessions ?? []).find((s) => s.id === id)
         const known = chats[id]?.updated_at ?? session?.updated_at
-        if (overlayStale(entry?.stamp ?? null, known)) stale = true
+        const title = chats[id]?.title ?? session?.title
+        if (overlayStale(entry?.stamp ?? null, known) || overlayCarried(entry, title)) stale = true
         else left[id] = entry
       }
       return stale ? left : map
@@ -1622,7 +1625,7 @@ function Shell() {
       featureContent(view)
     ) : view === 'teams' ? (
       <TeamsView key={teamsAccount} directory={directory} email={cloud?.account?.email} signedIn={Boolean(teamsAccount)} signInEnded={directory.state?.signInEnded}
-        harnesses={capabilities?.harnesses ?? null} renderApps={renderTeamApps} askShared={askShared} onOpenChat={openInFocus} synced={mode === 'cloud'}
+        harnesses={capabilities?.harnesses ?? null} renderApps={renderTeamApps} askShared={askShared} actShared={actShared} onOpenChat={openInFocus} synced={mode === 'cloud'}
         computer={isMobile ? {
           id: activeMobileMachine ?? undefined, name: mobileMachines.find((m) => m.id === activeMobileMachine)?.name, items: mobileMachines, choose: chooseMobileMachine,
         } : HERE} />
@@ -2211,6 +2214,7 @@ function Shell() {
             renaming.title
           }
               original={renaming.original}
+              chat={chats[renaming.id] ?? (sessions ?? []).find((s) => s.id === renaming.id)}
               synced={renaming.synced}
               onClose={() => setRenaming(null)}
               onRename={(next) => renameTo(renaming.id, next)}

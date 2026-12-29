@@ -374,7 +374,7 @@ function TeamsSignIn({ headingId, ended = false }) {
  * waiting for you come first. `renderApps` draws this machine's App manager
  * where the host has one; the web door has none.
  */
-export default function TeamsView({ directory, email, signedIn: inCloud, signInEnded = false, headingId, harnesses = null, renderApps = null, askShared = null, onOpenChat = null, synced = false, computer = null }) {
+export default function TeamsView({ directory, email, signedIn: inCloud, signInEnded = false, headingId, harnesses = null, renderApps = null, askShared = null, actShared = null, onOpenChat = null, synced = false, computer = null }) {
   const id = useId()
   const [form, setForm] = useState(null)
   // The team just made here opens on inviting.
@@ -418,7 +418,7 @@ export default function TeamsView({ directory, email, signedIn: inCloud, signInE
   }
   if (read && askShared) {
     return (
-      <SharedChat key={read.id} team={selected} row={read} ask={askShared} computer={computer} synced={synced}
+      <SharedChat key={read.id} team={selected} row={read} ask={askShared} act={actShared} computer={computer} synced={synced}
         onBack={() => setReading(null)} onStop={stopShare} onOpenChat={onOpenChat} />
     )
   }

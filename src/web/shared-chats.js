@@ -1,4 +1,4 @@
-// Reading a teammate's chat on the web: the page seals the question for the
+// A teammate's chat on the web: the page seals the question for the
 // computer that runs the chat and opens its answer, as the daemon does for the
 // apps. The Cloud in between passes on bytes it cannot read.
 
@@ -23,7 +23,8 @@ const keyBytes = (key) =>
 
 const refusal = (status, code, message) => Object.assign(new Error(message), { status, code })
 
-export async function webAskShare(target, team, share, question, signal, { wasm = null, send = accountFetch } = {}) {
+/** `way` is 'read', or 'act' for a chat that is handed to this account. */
+export async function webAskShare(target, team, share, question, signal, { way = 'read', wasm = null, send = accountFetch } = {}) {
   const box = wasm ?? await sealer()
   // A key for this question alone: the Cloud says whose it is.
   const handle = box.newPeer(randomKey())
@@ -37,14 +38,14 @@ export async function webAskShare(target, team, share, question, signal, { wasm 
   let answer
   try {
     const timeout = AbortSignal.timeout(ANSWER_WITHIN)
-    const response = await send(target, `/teams/${encodeURIComponent(team)}/shares/${encodeURIComponent(share.id)}/read`, {
+    const response = await send(target, `/teams/${encodeURIComponent(team)}/shares/${encodeURIComponent(share.id)}/${way}`, {
       method: 'POST',
       body: { key: base64url(box.pub(handle)), payload: base64url(sealed) },
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     })
     if (!response.ok) {
       const said = await response.json().catch(() => null)
-      throw refusal(response.status, said?.error ?? 'refused', said?.message ?? 'The chat could not be read.')
+      throw refusal(response.status, said?.error ?? 'refused', said?.message ?? (way === 'act' ? 'That did not work.' : 'The chat could not be read.'))
     }
     answer = new Uint8Array(await response.arrayBuffer())
   } catch (error) {

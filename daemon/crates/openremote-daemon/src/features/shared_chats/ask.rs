@@ -24,6 +24,8 @@ use crate::app::App;
 const ANSWER_WITHIN: Duration = Duration::from_secs(40);
 const MAX_ANSWER: usize = 512 * 1024;
 const MAX_QUESTION: usize = 2048;
+/// What fits in the one message a question is sealed in.
+const MAX_ACT: usize = 65_000;
 
 #[derive(Deserialize)]
 pub(super) struct Ask {
@@ -34,7 +36,18 @@ pub(super) struct Ask {
     question: Value,
 }
 
+/// `POST /cloud/shared-chats/ask`: reads.
 pub(super) async fn ask(State(app): State<Arc<App>>, Json(ask): Json<Ask>) -> Response {
+    send(&app, ask, "read", MAX_QUESTION).await
+}
+
+/// `POST /cloud/shared-chats/act`: writes in a chat that is handed to this
+/// account, or answers its App.
+pub(super) async fn act(State(app): State<Arc<App>>, Json(ask): Json<Ask>) -> Response {
+    send(&app, ask, "act", MAX_ACT).await
+}
+
+async fn send(app: &App, ask: Ask, way: &str, most: usize) -> Response {
     let unread = || {
         refusal(
             StatusCode::BAD_GATEWAY,
@@ -44,7 +57,14 @@ pub(super) async fn ask(State(app): State<Arc<App>>, Json(ask): Json<Ask>) -> Re
     };
     let question = ask.question.to_string();
     let owner = URL_SAFE_NO_PAD.decode(&ask.key).unwrap_or_default();
-    if owner.len() != 32 || question.len() > MAX_QUESTION {
+    if way == "act" && question.len() > most {
+        return refusal(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_long",
+            "This message is too long for a teammate's chat.",
+        );
+    }
+    if owner.len() != 32 || question.len() > most {
         return refusal(
             StatusCode::BAD_REQUEST,
             "invalid",
@@ -64,7 +84,7 @@ pub(super) async fn ask(State(app): State<Arc<App>>, Json(ask): Json<Ask>) -> Re
         return unread();
     };
     let url = format!(
-        "{}/teams/{}/shares/{}/read",
+        "{}/teams/{}/shares/{}/{way}",
         app.cloud.config().api_base,
         ask.team,
         ask.share

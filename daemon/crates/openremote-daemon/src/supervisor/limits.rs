@@ -9,7 +9,7 @@ use openremote_core::{ChatLimit, EventPayload, LimitNext, Session, SessionId, no
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Steered, Supervisor, SupervisorError, lock_recovering, permissions};
+use super::{Steered, Supervisor, SupervisorError, Writer, lock_recovering, permissions};
 use crate::limits::words::{self, Said};
 
 /// A shorter wait is a slowdown, not a limit.
@@ -485,7 +485,8 @@ impl Supervisor {
         match unanswered.as_ref() {
             Some(more) => {
                 let text = format!("{text}\n\n{}", more.text);
-                self.prompt_as(id, &text, None, &more.images).await?;
+                self.prompt_as(id, &text, Writer::default(), &more.images)
+                    .await?;
                 *unanswered = None;
             }
             None => self.prompt(id, text).await?,

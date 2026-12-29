@@ -2,10 +2,10 @@
 // code, so it is made by the press that copies it and not before.
 
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import CloudSignInLink from '../../CloudSignInLink.jsx'
-import { consoleError, errorCopy } from '../../error-copy.js'
-import { useConsole } from '../../state/console.jsx'
-import { useCloudSignIn } from '../../use-cloud-sign-in.js'
+import CloudSignInLink from '../CloudSignInLink.jsx'
+import { consoleError, errorCopy } from '../error-copy.js'
+import { useConsole } from '../state/console.jsx'
+import { useCloudSignIn } from '../use-cloud-sign-in.js'
 import CommandText from './CommandText.jsx'
 import { windowsCommand } from './machine-line.js'
 

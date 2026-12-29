@@ -893,7 +893,7 @@ impl App {
         let supervisor = Supervisor::new(store.clone(), HarnessRegistry::build(&found, &known));
         let app = Self::assemble(options, store, supervisor);
         app.supervisor.start_app_checks(found);
-        crate::awake::start(Arc::downgrade(&app.supervisor));
+        crate::awake::start(Arc::downgrade(&app));
         let supervisor = Arc::clone(&app.supervisor);
         tokio::spawn(async move { supervisor.finish_account_sign_outs().await });
         app
@@ -1061,6 +1061,7 @@ impl App {
             let handle = crate::bots::scheduler::spawn_bot_scheduler(app.bots.clone());
             let _ = app.bot_scheduler.set(handle.abort_handle());
             app.features.spawn();
+            app.supervisor.follow_saved_titles(&app.native_chats);
             app.native_chats.start();
             crate::models::start(&app);
             crate::sync::start_pusher(&app);
@@ -1723,6 +1724,7 @@ mod tests {
                     approved_tools: Vec::new(),
                     executor: None,
                     title: None,
+                    title_source: None,
                     queue: Vec::new(),
                     queue_paused: false,
                     mentioned_chats: Vec::new(),
@@ -2144,6 +2146,7 @@ mod tests {
                 approved_tools: Vec::new(),
                 executor: None,
                 title: None,
+                title_source: None,
                 queue: Vec::new(),
                 queue_paused: false,
                 mentioned_chats: Vec::new(),

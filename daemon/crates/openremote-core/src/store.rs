@@ -58,7 +58,7 @@ use crate::model::{
     GlobalPluginRecord, InstalledPlugin, IntegrationLevel, Machine, MachineStatus,
     MarketplaceRecord, McpServerEntry, MessageRole, ModelEndpoint, Origin, ParentLink, Project,
     QueuedMessage, RUN_LONGEST_MINUTES, RUN_QUIET_MINUTES, Receipt, ReceiptStatus, Session,
-    SessionStatus, TurnOutcome, TurnSnapshot,
+    SessionStatus, TitleSource, TurnOutcome, TurnSnapshot,
 };
 
 /// How long a rule's chat and its agents have been at rest when its run is
@@ -587,6 +587,7 @@ impl Store {
                 note: false,
                 message: None,
             }),
+            by: None,
             images: Vec::new(),
         });
         if synced {
@@ -652,36 +653,63 @@ impl Store {
         retired
     }
 
+    /// The first words asked in a chat, from the start of its log.
+    fn first_prompt(&self, id: &SessionId) -> Option<String> {
+        let file = fs::File::open(self.event_log(id)).ok()?;
+        let mut head = Vec::new();
+        file.take(64 * 1024).read_to_end(&mut head).ok()?;
+        String::from_utf8_lossy(&head)
+            .lines()
+            .find_map(
+                |line| match serde_json::from_str::<Event>(line).ok()?.payload {
+                    EventPayload::MessageAdded { message } if names_the_chat(&message) => {
+                        Some(message.text)
+                    }
+                    _ => None,
+                },
+            )
+    }
+
+    /// Where a chat's name came from. One named before this was kept is told
+    /// by its words: the start of its first message is nobody's choice, and
+    /// anything else is taken as chosen.
+    pub fn title_source(&self, id: &SessionId) -> Option<TitleSource> {
+        let session = self.state.sessions.get(id)?;
+        let title = session.title.as_deref()?;
+        Some(
+            session
+                .title_source
+                .unwrap_or_else(|| match self.first_prompt(id) {
+                    Some(text) if crate::title_is_from(title, &text) => TitleSource::FirstMessage,
+                    _ => TitleSource::User,
+                }),
+        )
+    }
+
     /// Chats from before titles were stored take theirs from the first
-    /// prompt in their log.
+    /// prompt in their log, and chats from before their source was kept get
+    /// that too.
     fn backfill_titles(&mut self) -> bool {
-        let untitled: Vec<SessionId> = self
+        let unsourced: Vec<SessionId> = self
             .state
             .sessions
             .values()
-            .filter(|s| s.title.is_none())
+            .filter(|s| s.title.is_none() || s.title_source.is_none())
             .map(|s| s.id)
             .collect();
         let mut changed = false;
-        for id in untitled {
-            let Ok(file) = fs::File::open(self.event_log(&id)) else {
-                continue;
+        for id in unsourced {
+            let titled = match self.title_source(&id) {
+                Some(source) => Some((None, source)),
+                None => self
+                    .first_prompt(&id)
+                    .map(|text| (Some(crate::title_from(&text)), TitleSource::FirstMessage)),
             };
-            let mut head = Vec::new();
-            if file.take(64 * 1024).read_to_end(&mut head).is_err() {
-                continue;
-            }
-            let title =
-                String::from_utf8_lossy(&head).lines().find_map(
-                    |line| match serde_json::from_str::<Event>(line).ok()?.payload {
-                        EventPayload::MessageAdded { message } if names_the_chat(&message) => {
-                            Some(crate::title_from(&message.text))
-                        }
-                        _ => None,
-                    },
-                );
-            if let (Some(title), Some(session)) = (title, self.state.sessions.get_mut(&id)) {
-                session.title = Some(title);
+            if let (Some((title, source)), Some(session)) =
+                (titled, self.state.sessions.get_mut(&id))
+            {
+                session.title = title.or(session.title.take());
+                session.title_source = Some(source);
                 changed = true;
             }
         }
@@ -2075,6 +2103,7 @@ impl Store {
             approved_tools: Vec::new(),
             executor: None,
             title,
+            title_source: source.title_source,
             queue: Vec::new(),
             queue_paused: false,
             mentioned_chats: Vec::new(),
@@ -2771,12 +2800,8 @@ impl Store {
                         .get(&session.id)
                         .and_then(|s| s.executor);
                 }
-                if session.title.is_none() {
-                    session.title = self
-                        .state
-                        .sessions
-                        .get(&session.id)
-                        .and_then(|s| s.title.clone());
+                if let Some(existing) = self.state.sessions.get(&session.id) {
+                    keep_title(&mut session, existing);
                 }
                 // The queue is queue.changed's alone: an update carries the
                 // session's other facts and never rewinds the queue.
@@ -2817,6 +2842,7 @@ impl Store {
                     // next one with words does.
                     if session.title.is_none() && names_the_chat(message) {
                         session.title = Some(crate::title_from(&message.text));
+                        session.title_source = Some(TitleSource::FirstMessage);
                     }
                 }
             }
@@ -2840,6 +2866,7 @@ impl Store {
                 decision_id,
                 choice,
                 reply,
+                ..
             } => {
                 if let Some(decision) = self.state.decisions.get_mut(decision_id) {
                     if decision.state == DecisionState::Pending {
@@ -2991,6 +3018,33 @@ fn find_turn_cut_seq(events: &[Event], turn: u64, snapshot_seq: Option<u64>) -> 
         EventPayload::MessageAdded { message } if message.turn >= turn => Some(e.seq),
         _ => None,
     })
+}
+
+/// What an update without a title, or without its source, leaves of the ones
+/// the chat has.
+fn keep_title(session: &mut Session, existing: &Session) {
+    if session.title.is_none() {
+        session.title.clone_from(&existing.title);
+        session.title_source = existing.title_source;
+    } else if session.title_source.is_none() && existing.title.is_some() {
+        // An RMA that keeps no source changes a name only when the user does.
+        // Its cut of the first message can differ from this one's.
+        let cut = |title: &Option<String>| {
+            let title = title.as_deref()?.strip_suffix('…')?;
+            Some(title.to_string())
+        };
+        let same = session.title == existing.title
+            || existing.title_source == Some(TitleSource::FirstMessage)
+                && matches!(
+                    (cut(&session.title), cut(&existing.title)),
+                    (Some(a), Some(b)) if a.starts_with(&b) || b.starts_with(&a)
+                );
+        session.title_source = if same {
+            existing.title_source
+        } else {
+            Some(TitleSource::User)
+        };
+    }
 }
 
 /// Whether a message can name a chat that has no title yet: the first words

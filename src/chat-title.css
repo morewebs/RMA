@@ -33,6 +33,12 @@
   white-space: nowrap;
 }
 
+/* While the App writes a new title the old one stays, quieter. */
+[data-titling] { opacity: 0.55; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) :is(.chat-title, .ch-title, .ph-chat-name) { transition: opacity 160ms ease; }
+}
+
 .ct-edit { position: relative; flex: 1 1 auto; min-width: 0; max-width: 520px; }
 .ct-input { width: 100%; border-color: var(--focus-edge); outline: none; background: var(--surface-composer); cursor: text; user-select: text; }
 .ct-input[aria-invalid] { border-color: var(--red); }

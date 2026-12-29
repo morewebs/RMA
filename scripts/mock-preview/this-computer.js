@@ -1,5 +1,5 @@
 // The desktop shell's startup switches for the preview, served in place of
-// src/features/machines/this-computer.js.
+// src/machines/this-computer.js.
 import { useCallback, useState } from 'react'
 
 const KEY = 'mock-kept'

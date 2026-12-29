@@ -259,3 +259,214 @@ async fn only_the_team_reads_it_and_leaving_the_team_ends_it() {
     })
     .await;
 }
+
+async fn hand_over(
+    cloud: &FakeCloud,
+    daemon: &common::TestDaemon,
+    chat: &str,
+    to: &[&str],
+) -> common::Reply {
+    let hands: Vec<String> = to.iter().map(|email| cloud.account_id(email)).collect();
+    let path = format!("/sessions/{chat}/share");
+    call(
+        daemon,
+        "POST",
+        &path,
+        Some(json!({"team_id": TEAM, "hands": hands})),
+    )
+    .await
+}
+
+async fn act(
+    daemon: &common::TestDaemon,
+    share: &Value,
+    token: &Value,
+    mut what: Value,
+) -> common::Reply {
+    what["token"] = token.clone();
+    if what["request_id"].is_null() {
+        what["request_id"] = json!(rid());
+    }
+    let body = json!({"team": TEAM, "share": share["id"], "key": share["key"], "question": what});
+    call(daemon, "POST", "/cloud/shared-chats/act", Some(body)).await
+}
+
+fn of_kind(answer: &Value, kind: &str) -> Vec<Value> {
+    let events = answer["events"].as_array().cloned().unwrap_or_default();
+    events
+        .into_iter()
+        .filter(|event| event["type"] == kind)
+        .collect()
+}
+
+fn times(answer: &Value, words: &str) -> usize {
+    texts(answer).iter().filter(|text| *text == words).count()
+}
+
+#[tokio::test]
+async fn a_teammate_a_chat_is_handed_to_writes_in_it_and_answers_its_app() {
+    let cloud = FakeCloud::start().await;
+    let ana = person(&cloud, ANA).await;
+    let ben = person(&cloud, BEN).await;
+    let cat = person(&cloud, "cat@example.test").await;
+    cloud.set_team(TEAM, &[ANA, BEN, "cat@example.test"]);
+    let (chat, _ws) = chat_on(&ana, Some("approve")).await;
+
+    // Shared first, handed over later: it stays one share.
+    let shared = share(&ana, &chat).await;
+    assert_eq!(shared.status, 201, "{}", shared.raw);
+    assert_eq!(shared.body["share"]["hands"], json!([]));
+    let handed = hand_over(&cloud, &ana, &chat, &[BEN]).await;
+    assert_eq!(handed.status, 200, "{}", handed.raw);
+    assert_eq!(
+        handed.body["share"]["id"], shared.body["share"]["id"],
+        "one share"
+    );
+    assert_eq!(handed.body["share"]["hands"][0]["email"], BEN);
+    // An app that knows of no hands leaves them alone.
+    assert_eq!(share(&ana, &chat).await.body, handed.body);
+
+    let row = online(&ben).await;
+    assert_eq!(row["can_reply"], true, "{row}");
+    let read = ask(&ben, &row, json!({"q": "read"})).await;
+    assert_eq!(read.status, 200, "{}", read.raw);
+    let token = read.body["token"].clone();
+    assert!(token.is_string(), "{}", read.raw);
+    assert_eq!(read.body["chat"]["status"], "idle");
+
+    // Ben writes, and the App asks before it goes on.
+    let sent = json!({"do": "send", "text": "tidy the build", "request_id": "one"});
+    let done = act(&ben, &row, &token, sent.clone()).await;
+    assert_eq!(done.body, json!({"ok": true}), "{}", done.raw);
+    let events = format!("/sessions/{chat}/events");
+    until_count(&ana, &events, "decision.requested", 1).await;
+    until("the list says that it waits", || async {
+        online(&cat).await["waiting"].as_bool().filter(|yes| *yes)
+    })
+    .await;
+
+    // Sent once more by whoever carries it, or by Ben, it is done once.
+    assert!(cloud.repeat_last_act().await);
+    let again = act(&ben, &row, &token, sent).await;
+    assert_eq!(again.body, json!({"ok": true}), "{}", again.raw);
+    let read = ask(&ben, &row, json!({"q": "read"})).await;
+    assert_eq!(times(&read.body, "tidy the build"), 1, "{}", read.raw);
+    let message = &of_kind(&read.body, "message.added")[0]["message"];
+    assert_eq!(message["by"], BEN);
+    assert_eq!(read.body["chat"]["status"], "waiting");
+
+    // Ben waits in the queue too, and takes it back.
+    let queued = json!({"do": "queue", "text": "and then the tests"});
+    let queued = act(&ben, &row, &token, queued).await;
+    assert_eq!(queued.body["ok"], true, "{}", queued.raw);
+    let read = ask(&ben, &row, json!({"q": "read"})).await;
+    let item = &read.body["chat"]["queue"][0];
+    assert_eq!(
+        (item["text"].as_str(), item["by"].as_str()),
+        (Some("and then the tests"), Some(BEN))
+    );
+    let back = json!({"do": "unqueue", "item": item["id"]});
+    assert_eq!(act(&ben, &row, &token, back).await.body["ok"], true);
+
+    // A word this computer never gave out counts for nothing, nor does a
+    // request of another chat.
+    let stale = act(&ben, &row, &json!("old"), json!({"do": "interrupt"})).await;
+    assert_eq!(stale.body["code"], "stale", "{}", stale.raw);
+    let (private, _ws2) = chat_on(&ana, Some("approve")).await;
+    say(&ana, &private, "a private matter").await;
+    let private_events = format!("/sessions/{private}/events");
+    until_count(&ana, &private_events, "decision.requested", 1).await;
+    let decisions = |id: String| {
+        let ana = &ana;
+        async move {
+            let path = format!("/sessions/{id}/decisions");
+            call(ana, "GET", &path, None).await.body[0].clone()
+        }
+    };
+    let foreign = decisions(private.clone()).await;
+    let no = act(
+        &ben,
+        &row,
+        &token,
+        json!({"do": "answer", "decision": foreign["id"], "choice": "allow"}),
+    )
+    .await;
+    assert_eq!(no.body["ok"], false, "{}", no.raw);
+    assert_eq!(decisions(private).await["state"], "pending");
+
+    // The request reaches Ben whole, and nobody else.
+    let asked = of_kind(&read.body, "decision.requested")[0]["decision"].clone();
+    assert_eq!(asked["id"], decisions(chat.clone()).await["id"]);
+    let others = ask(&cat, &row, json!({"q": "read"})).await;
+    assert_eq!(others.status, 200, "{}", others.raw);
+    assert!(of_kind(&others.body, "decision.requested").is_empty());
+    assert!(others.body["token"].is_null() && others.body["chat"].is_null());
+    assert!(!others.raw.contains(BEN), "{}", others.raw);
+    let refused = act(&cat, &row, &token, json!({"do": "interrupt"})).await;
+    assert_eq!(refused.status, 403, "{}", refused.raw);
+
+    let yes = act(
+        &ben,
+        &row,
+        &token,
+        json!({"do": "answer", "decision": asked["id"], "choice": "allow"}),
+    )
+    .await;
+    assert_eq!(yes.body["ok"], true, "{}", yes.raw);
+    until_count(&ana, &events, "turn.completed", 1).await;
+    let read = ask(&ben, &row, json!({"q": "read"})).await;
+    assert_eq!(
+        of_kind(&read.body, "decision.responded")[0]["by"],
+        BEN,
+        "{}",
+        read.raw
+    );
+
+    // A chat that stopped starts again for Ben.
+    let path = format!("/sessions/{chat}/stop");
+    let stopped = call(&ana, "POST", &path, Some(json!({"request_id": rid()}))).await;
+    assert_eq!(stopped.status, 200, "{}", stopped.raw);
+    let more = json!({"do": "send", "text": "once more"});
+    let more = act(&ben, &row, &token, more).await;
+    assert_eq!(more.body["ok"], true, "{}", more.raw);
+    until_count(&ana, &events, "decision.requested", 2).await;
+
+    // Taken back, it is over at once. Ben still reads as the team does.
+    let back = hand_over(&cloud, &ana, &chat, &[]).await;
+    assert_eq!(back.status, 200, "{}", back.raw);
+    assert_eq!(back.body["share"]["hands"], json!([]));
+    let late = act(
+        &ben,
+        &row,
+        &token,
+        json!({"do": "send", "text": "one last thing"}),
+    )
+    .await;
+    assert_eq!(late.status, 403, "{}", late.raw);
+    let read = ask(&ben, &row, json!({"q": "read"})).await;
+    assert_eq!(read.status, 200, "{}", read.raw);
+    assert!(read.body["token"].is_null());
+    assert!(of_kind(&read.body, "decision.requested").is_empty());
+}
+
+#[tokio::test]
+async fn an_older_cloud_shares_a_chat_and_hands_none_over() {
+    let cloud = FakeCloud::start().await;
+    cloud.forget_hands();
+    let ana = person(&cloud, ANA).await;
+    let ben = person(&cloud, BEN).await;
+    cloud.set_team(TEAM, &[ANA, BEN]);
+    let (chat, _ws) = chat_on(&ana, None).await;
+
+    let refused = hand_over(&cloud, &ana, &chat, &[BEN]).await;
+    assert_eq!(refused.status, 502, "{}", refused.raw);
+    assert_eq!(refused.body["code"], "cloud_old");
+    let shown = call(&ana, "GET", &format!("/sessions/{chat}/share"), None).await;
+    assert!(shown.body["share"].is_null(), "{}", shown.raw);
+
+    assert_eq!(hand_over(&cloud, &ana, &chat, &[]).await.status, 201);
+    let row = online(&ben).await;
+    let read = ask(&ben, &row, json!({"q": "read"})).await;
+    assert_eq!(read.status, 200, "{}", read.raw);
+    assert!(read.body["token"].is_null());
+}

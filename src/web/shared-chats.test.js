@@ -35,6 +35,17 @@ test('a question leaves the page sealed, under a key used once', async () => {
   assert.ok(!Buffer.from(sent[0].payload, 'base64url').includes('plain words'))
 })
 
+test('an act goes its own way, and is as sealed', async () => {
+  const sent = []
+  const send = async (_target, path, { body }) => {
+    sent.push({ path, ...body })
+    return new Response(JSON.stringify({ error: 'cannot_reply' }), { status: 403 })
+  }
+  await assert.rejects(webAskShare({}, 'team', share(), { do: 'send', text: 'plain words' }, null, { way: 'act', wasm, send }), (error) => error.code === 'cannot_reply')
+  assert.match(sent[0].path, /\/act$/)
+  assert.ok(!Buffer.from(sent[0].payload, 'base64url').includes('plain words'))
+})
+
 test('an answer that was not sealed for this question is refused', async () => {
   const send = async () => new Response(new TextEncoder().encode('{"title":"made up"}'))
   await assert.rejects(webAskShare({}, 'team', share(), { q: 'read' }, null, { wasm, send }), (error) => error.code === 'unreadable')

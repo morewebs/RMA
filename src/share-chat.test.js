@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mayShare, onSharedChatsChanged, readShare, shareChat, shareProblem, sharingTeams, startingTeam, stopSharing } from './share-chat.js'
+import { handChoices, handWords, mayShare, onSharedChatsChanged, readShare, shareChat, shareProblem, sharingTeams, startingTeam, stopSharing } from './share-chat.js'
 import { sawChats, teamsWithNews } from './team-news.js'
 
 const teams = [{ id: 'a', role: 'owner' }, { id: 'b', role: 'member' }, { id: 'c', role: 'viewer' }]
@@ -32,6 +32,19 @@ test('the question starts with the team asked for, then the one it is shared wit
   // A team that was left, or that only lets this person read, is not offered.
   assert.equal(startingTeam(mine, { last: 'c' }).id, 'a')
   assert.equal(startingTeam([], {}), null)
+})
+
+test('a chat is handed to members, never to a viewer or to yourself', async () => {
+  const row = (id, role = 'member') => ({ account_id: id, email: `${id}@x.dev`, role })
+  const people = handChoices([row('me', 'owner'), row('sam'), row('vi', 'viewer'), row('lee', 'admin')], 'me', ['sam'])
+  assert.deepEqual(people.map((one) => one.account_id), ['sam', 'lee'])
+  assert.equal(handWords(people), 'sam@x.dev and lee@x.dev')
+  assert.equal(handWords([...people, row('ana')]), '3 people')
+  const sent = []
+  const api = { call: async (_method, _path, body) => { sent.push(body); return { share: {} } } }
+  await shareChat(api, 'c', 'a', ['sam'])
+  await shareChat(api, 'c', 'a', [])
+  assert.deepEqual(sent, [{ team_id: 'a', hands: ['sam'] }, { team_id: 'a', hands: [] }])
 })
 
 test('only a chat of your own on a computer that answers can be shared', () => {

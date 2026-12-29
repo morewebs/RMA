@@ -6,7 +6,7 @@ import { errorCopy } from './error-copy.js'
 import { haptic } from './haptics.js'
 import './question-card.css'
 
-function QuestionHistory({ item, model }) {
+function QuestionHistory({ item, model, by }) {
   const { label, answers, text } = questionOutcome(item, model)
   const preview = text || answers.filter((group) => group.length).map((group) => group.join(', ')).join(' · ')
   return (
@@ -15,6 +15,7 @@ function QuestionHistory({ item, model }) {
         <CaretRight size={13} aria-hidden="true" />
         <span className="cv-question-summary pv" dir="auto">{model.fields[0].text}</span>
         <span className="cv-question-result">{model.fields.length > 1 ? `${model.fields.length} questions · ` : ''}{label}</span>
+        {by}
         {preview && <span className="cv-question-preview pv">{preview}</span>}
       </summary>
       <div className="cv-question-record">
@@ -154,7 +155,7 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
   )
 }
 
-export default function QuestionCard({ item, model, onAnswer, busy, reachable }) {
+export default function QuestionCard({ item, model, onAnswer, busy, reachable, by = null }) {
   useEffect(() => {
     if (!item.pending) questionDrafts.clear(item.id)
   }, [item.id, item.pending])
@@ -162,7 +163,7 @@ export default function QuestionCard({ item, model, onAnswer, busy, reachable })
     <section data-live-question={item.pending ? item.id : undefined} data-search-message={item.id} className="cv-node cv-question" tabIndex={-1}>
       {item.pending
         ? <QuestionForm item={item} model={model} onAnswer={onAnswer} busy={busy} reachable={reachable} />
-        : <QuestionHistory item={item} model={model} />}
+        : <QuestionHistory item={item} model={model} by={by} />}
     </section>
   )
 }

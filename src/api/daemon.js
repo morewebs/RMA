@@ -962,6 +962,12 @@ export class DaemonApi {
     return this.call('POST', `/sessions/${seg(id)}/title`, { request_id: newRequestId(), title })
   }
 
+  // Have the chat's App write a new title. It may have to start first.
+  async regenerateTitle(id) {
+    const receipt = await this.call('POST', `/sessions/${seg(id)}/title/generate`, { request_id: newRequestId() }, { timeoutMs: 100_000 })
+    return receipt?.result ?? null
+  }
+
   // What a composer's / and @ menus offer: a chat's own, or a harness's in
   // a folder before the chat exists. The first ask in a folder starts the
   // harness briefly to list them - the longer budget.

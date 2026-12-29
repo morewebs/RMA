@@ -134,6 +134,9 @@ pub struct HarnessHonors {
     /// computer, by the system and not by its word.
     #[serde(default)]
     pub folder_limit: bool,
+    /// It writes a chat's title when asked.
+    #[serde(default)]
+    pub titles: bool,
 }
 
 /// How a person signs an App's added account in.
@@ -579,6 +582,10 @@ pub struct Session {
     /// device without replaying its log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Where `title` came from. None: there is no title, or an RMA that did
+    /// not keep this wrote it ([`crate::Store::title_source`] tells).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_source: Option<TitleSource>,
     /// Messages waiting for the running turn to end, oldest first. Only
     /// `queue.changed` writes these two fields - a `session.updated`
     /// carries them but never changes them.
@@ -640,6 +647,19 @@ pub struct Session {
     /// the chat goes on in another App.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<ChatLimit>,
+}
+
+/// Where a chat's name came from. A later one here outranks an earlier one:
+/// an App's title replaces the first message, and never a name someone chose.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleSource {
+    /// The start of the first message, until there is something better.
+    FirstMessage,
+    /// The App wrote it.
+    App,
+    /// Chosen: typed by the user, or given to the chat when it was made.
+    User,
 }
 
 /// A plan limit a chat ran into.
@@ -738,6 +758,9 @@ pub struct QueuedMessage {
     /// Set when another agent sent it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// The email of the teammate who wrote it, as on [`ChatMessage`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     /// Its pictures, already in the blob store: the queue holds where they
     /// are, never their bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1485,6 +1508,10 @@ pub struct ChatMessage {
     /// worker's report): the chat shows who it came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// The email of the teammate who wrote it, in a chat its owner handed to
+    /// them. To the App it is the user's own message, so it is no `origin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     /// The pictures the user sent with it (pasted, dropped, a page's
     /// screenshot), kept in the blob store of the device that runs the
     /// chat.

@@ -535,7 +535,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // A chat that starts with what a teammate's shared chat said. It names no
     // folder and runs nothing until a message is sent to it.
     ("POST", "/sessions/from-shared", Tier::Machine),
-    // Chat tier (48)
+    // Chat tier (49)
     ("DELETE", "/sessions/{id}", Tier::Chat),
     ("GET", "/sessions/{id}/decisions", Tier::Chat),
     ("POST", "/sessions/{id}/prompts", Tier::Chat),
@@ -550,6 +550,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/sessions/{id}/stop", Tier::Chat),
     ("POST", "/sessions/{id}/resume", Tier::Chat),
     ("POST", "/sessions/{id}/title", Tier::Chat),
+    ("POST", "/sessions/{id}/title/generate", Tier::Chat),
     // Letting one of the account's teams read the chat, and ending that.
     ("GET", "/sessions/{id}/share", Tier::Chat),
     ("POST", "/sessions/{id}/share", Tier::Chat),
@@ -869,6 +870,7 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/diagnostics", get(get_diagnostics))
         .route("/state/backup", post(post_state_backup))
         .route("/sessions/{id}/title", post(post_title))
+        .route("/sessions/{id}/title/generate", post(post_new_title))
         .route("/sync/summary", get(sync_summary))
         .route("/sync/sessions/{id}/events", get(sync_range))
         .route("/harnesses/{id}/models", get(harness_models))
@@ -3128,6 +3130,32 @@ async fn post_title(
     .await
 }
 
+#[derive(Deserialize)]
+struct NewTitleBody {
+    request_id: String,
+}
+
+/// Have the chat's App write a new title for it, from what was said by now.
+async fn post_new_title(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<NewTitleBody>,
+) -> Response {
+    let sup = Arc::clone(&app.supervisor);
+    receipted(
+        &app,
+        body.request_id,
+        &id,
+        crate::receipts::MutationKind::Other,
+        Some(crate::receipts::hash_payload(b"generate-title")),
+        |sid| async move {
+            let session = sup.regenerate_title(&sid).await?;
+            Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
+        },
+    )
+    .await
+}
+
 /// Which messages a read of a chat is for; all that fit when it says nothing.
 #[derive(Deserialize, Default)]
 struct MentionQuery {
@@ -5143,6 +5171,7 @@ async fn post_assistant_imports(
                 role,
                 text,
                 origin: None,
+                by: None,
                 images: Vec::new(),
                 media: Vec::new(),
             });
@@ -5153,6 +5182,10 @@ async fn post_assistant_imports(
             .map(|m| m.turn.saturating_add(1))
             .unwrap_or(0);
         let carry_seq = (msg_count > 0).then_some(1_u64.saturating_add(msg_count as u64));
+        let title_source = conv
+            .title
+            .as_ref()
+            .map(|_| openremote_core::TitleSource::User);
         let session = openremote_core::Session {
             id: sid,
             harness: harness_id.clone(),
@@ -5173,6 +5206,7 @@ async fn post_assistant_imports(
             approved_tools: Vec::new(),
             executor: None,
             title: conv.title,
+            title_source,
             queue: Vec::new(),
             queue_paused: false,
             mentioned_chats: Vec::new(),
@@ -6532,6 +6566,7 @@ mod bot_parity_http_tests {
             approved_tools: Vec::new(),
             executor: None,
             title: title.map(str::to_string),
+            title_source: title.map(|_| openremote_core::TitleSource::User),
             queue: Vec::new(),
             queue_paused: false,
             mentioned_chats: Vec::new(),
@@ -6556,6 +6591,7 @@ mod bot_parity_http_tests {
                     role: openremote_core::MessageRole::User,
                     text: (*text).to_string(),
                     origin: None,
+                    by: None,
                     images: Vec::new(),
                     media: Vec::new(),
                 },

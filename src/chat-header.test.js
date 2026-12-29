@@ -28,7 +28,10 @@ test('meta names an added account last, and leaves the existing sign-in out', ()
   const kinds = (options) => metaItems({ workspace: '/a', status: 'running' }, { app: 'Pi', ...options }).map(({ kind }) => kind)
   assert.deepEqual(kinds(), ['folder', 'app', 'status'])
   assert.deepEqual(kinds({ account: 'Work' }), ['folder', 'app', 'status', 'account'])
-  assert.ok(kinds({ shared: 'Atlas' }).includes('shared'))
+  const shared = (hands) => metaItems({ workspace: '/a' }, { app: 'Pi', shared: { team_name: 'Atlas', hands } }).at(-1)
+  assert.deepEqual([shared([]).label, shared(undefined).label], ['Atlas', 'Atlas'])
+  assert.equal(shared([{ email: 'sam@x.dev' }]).label, 'sam@x.dev can reply')
+  assert.match(shared([{ email: 'sam@x.dev' }]).title, /Everyone on Atlas can read it/)
 })
 
 test('a chat can be filed away where it is RMA\'s own to file', () => {
@@ -38,6 +41,13 @@ test('a chat can be filed away where it is RMA\'s own to file', () => {
   }
   assert.deepEqual(can({ id: 'a' }), ['rename', 'move', 'archive', 'remove', 'sync'])
   assert.deepEqual(can({ id: 'a', executor: 'elsewhere' }, { access: 'offline' }), ['rename', 'move', 'archive', 'remove'])
+  // An App that writes titles is asked for one where the chat can be renamed.
+  const newTitle = (chat, options) => chatRights(chat, { access: 'here', canRename: true, canNewTitle: true, ...options }).newTitle
+  assert.equal(newTitle({ id: 'a' }), true)
+  for (const without of [{ canNewTitle: null }, { canRename: null }, { paired: true }, { ofBot: true }]) {
+    assert.equal(newTitle({ id: 'a' }, without), false, JSON.stringify(without))
+  }
+  assert.equal(newTitle({ id: `native-${'0'.repeat(32)}` }), false)
   assert.deepEqual(can({ id: 'a' }, { cloudReady: false }), ['rename', 'move', 'archive', 'remove'])
   assert.deepEqual(can({ id: 'a' }, { web: true, paired: true, canRename: false }), [])
   // Bots starts a fresh conversation instead of filing the old one away.

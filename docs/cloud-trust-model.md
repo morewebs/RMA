@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-297 rows: 5 Sync, 240 Machine, 48 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+298 rows: 5 Sync, 240 Machine, 49 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier
@@ -350,8 +350,9 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `POST /sessions/{id}/stop` | Chat | stop the chat's process | - |
 | `POST /sessions/{id}/resume` | Chat | start the chat again, which re-passes its stored model and permission word | choose new settings as part of the resume |
 | `POST /sessions/{id}/title` | Chat | rename the chat, which every device shows | - |
+| `POST /sessions/{id}/title/generate` | Chat | have the chat's App write a new title from its messages, which uses a little of the App's plan, and starts the App for that if it is not running | add to the conversation; choose the words it is asked with; use an App that writes no titles (409) |
 | `GET /sessions/{id}/share` | Chat | which team the chat is shared with | see a private chat (404) |
-| `POST /sessions/{id}/share` | Chat | let one of the account's teams read the chat. The gateway refuses a team the account may not share with | share a private chat (404) or change what a teammate can see of one |
+| `POST /sessions/{id}/share` | Chat | let one of the account's teams read the chat, and hand it to people of that team (`hands`). The gateway refuses a team the account may not share with, and anyone who is not a member of it | share a private chat (404), change what the rest of the team can see of one, or hand over anything but this chat |
 | `DELETE /sessions/{id}/share` | Chat | stop sharing the chat | - |
 | `POST /sessions/{id}/workspace` | Chat | move the chat into one of this machine's projects, named by its id, or out of every project into the home folder; an idle harness restarts there, and its conversation is copied beside the new folder (claude) or carried into the next message | name a folder: the body takes a project id, a path never parses as one (400), and an id that is not one of this machine's projects is 404; move a chat while a turn runs (409) |
 | `POST /sessions/{id}/app` | Chat | switch an idle chat to an enabled, installed App on the same computer; its next message carries bounded chat context into a fresh native session. An `app_account_id` in the body is handled, and refused, exactly as `POST /sessions/{id}/app/with-app-account` does. RMA sends an account there and not here, because an RMA from before App accounts would drop it and go on with the existing sign-in | interrupt a running turn or dismiss a pending decision; use stale App selection; carry over native IDs, provider accounts, endpoints or session tool grants |
@@ -490,6 +491,37 @@ Only the tombstone path has a test (`sync.rs`,
 from `on_note` and `append_replicated`. The browser note goes a different way: it names no session
 to refuse, its merge rules are unit tested (`browser/sync.rs`), and two daemons sharing a setting
 and a bookmark deletion are driven end to end in `tests/e2e_browser_sync.rs`.
+
+## When a chat is handed to a teammate
+
+Everything above is about devices of **your own account**. A teammate is another account. It never joins your
+account's relay, holds no row in this list, and cannot call a route of this computer.
+
+A chat you share is answered on a connection of its own (`features/shared_chats/`). The team reads the messages,
+their pictures and the names of the steps. The people you **hand the chat to** can do more, in that one chat:
+
+- read all of it: what the steps ran, read and answered, and what the App asks
+- send, queue and steer messages, stop the reply, and go on with a held queue
+- answer the App, permission requests included
+
+So a person you hand a chat to can have the App do anything it can do on this computer. Hand a chat only to people
+you would let sit at the keyboard.
+
+What holds it to that one chat:
+
+- **Two lists have to agree.** The gateway checks that the account is in the team and on the chat's list. This
+  computer then checks its own record, which only you change. The gateway can take people off that record and
+  can never add one.
+- **An act runs once.** It names a word this computer gave out with the last read, and an id of its own. A copy
+  sent later finds the receipt, or a word that no longer counts. The word is new after every restart.
+- **The chat's own things only.** A request or a queued message of another chat is refused.
+- **It ends at once** when you take the chat back, stop sharing, or the person leaves the team.
+- Messages and answers of theirs are stored with their email, and the chat shows it.
+
+What does not protect you: **the gateway says who asks.** Questions and answers are sealed for this computer, but
+the key a teammate asks with is made for each question, and the gateway names its owner. Whoever controlled the
+gateway could read a shared chat, and act in one that is handed over at that moment. Chats that are not handed over
+cannot be acted in, whatever the gateway says.
 
 ## The uncomfortable part
 

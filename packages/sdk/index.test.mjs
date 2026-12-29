@@ -153,6 +153,10 @@ test('chat, harness, plugin, marketplace, mcp, automation, project, skill, bot, 
   assert.equal(calls.at(-1).url, 'http://127.0.0.1:5000/sessions/s1/title');
   assert.equal(calls.at(-1).body.title, 'Refactor');
 
+  await client.chats.regenerateTitle('s1');
+  assert.equal(calls.at(-1).url, 'http://127.0.0.1:5000/sessions/s1/title/generate');
+  assert.ok(calls.at(-1).body.request_id);
+
   await client.chats.fork('s1', { beforeMessageId: 'm-4' });
   assert.equal(calls.at(-1).url, 'http://127.0.0.1:5000/sessions/s1/fork');
   assert.equal(calls.at(-1).body.before_message_id, 'm-4');

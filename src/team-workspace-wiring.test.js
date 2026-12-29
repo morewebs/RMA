@@ -44,8 +44,8 @@ test('one team page carries People, Apps and Settings', () => {
 test('only people who can invite see the invite, link, export and bulk controls', () => {
   const people = read('TeamPeople.jsx')
   assert.match(people, /const manager = inviteAs\.length > 0/)
-  assert.match(people, /\{manager && \(\s*<InviteForm /)
-  assert.match(people, /\{manager && <TeamLink /)
+  assert.match(people, /\{manager && open && \(\s*<InviteForm /)
+  assert.match(people, /\{manager && open && <TeamLink /)
   assert.match(people, /\{big && manager && \(\s*<input type="checkbox"/)
   assert.equal(people.match(/exportRoster\(detail\)\}/g).length, people.match(/\{manager && [^\n]*(\n[^\n]*)?exportRoster\(detail\)\}/g).length)
   assert.match(people, /const selectable = \(row\) => manager && !you\(row\)/)

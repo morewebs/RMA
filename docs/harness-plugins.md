@@ -309,6 +309,7 @@ Events from the driver:
 |------|--------|
 | `initialized` | `session_ref`, `model`, `permission_mode` |
 | `model_reported` | `model` |
+| `title` | `title` |
 | `settings_refused` | `message` |
 | `commands_listed` | `names` |
 | `text` | `text` |
@@ -337,6 +338,10 @@ Rules:
   sentence saying why a change did not happen, and it lands as a note in the
   chat. Both are optional, and a driver that cannot read the model sends
   neither.
+- `title` is what the harness itself calls the conversation. Send it when your
+  CLI names or renames one. It replaces the start of the first message as the
+  chat's name, and never a name the user typed. A driver whose CLI writes no
+  titles sends none.
 - `spawn.mcp_servers` is a list of `{"id", "command", "args"}` and
   `spawn.allowed_tools` names the tools that may run without asking, as
   `mcp__<server>__<tool>`. What they hold depends on the manifest's `mcp` and

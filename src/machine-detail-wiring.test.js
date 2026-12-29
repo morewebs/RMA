@@ -6,12 +6,12 @@ import { DaemonApi } from './api/daemon.js'
 const source = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 
 test("a machine's page names only the chats at work on it", () => {
-  assert.match(source('./features/machines/MachinePage.jsx'), /title="Working now"/)
+  assert.match(source('./machines/MachinePage.jsx'), /title="Working now"/)
   assert.match(source('./MachinesView.jsx'), /chatsOn\(sessions, chats, device\.id, thisDevice\)/)
 })
 
 test("a machine's page opens the shared Apps manager on that machine", () => {
-  assert.match(source('./features/machines/MachineApps.jsx'), /<HarnessManagerModal/)
+  assert.match(source('./machines/MachineApps.jsx'), /<HarnessManagerModal/)
 })
 
 test('the installer command stays behind a disclosure in Apps', () => {

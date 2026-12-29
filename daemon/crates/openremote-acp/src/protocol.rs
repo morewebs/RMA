@@ -734,6 +734,17 @@ impl SessionStreamState {
                 }
             }
             "usage_update" => usage_update_events(update),
+            // The title is left out when only something else about the session
+            // changed.
+            "session_info_update" => update
+                .get("title")
+                .and_then(Value::as_str)
+                .map(|title| {
+                    vec![DriverEvent::TitleReported {
+                        title: title.to_string(),
+                    }]
+                })
+                .unwrap_or_default(),
             _ => Vec::new(),
         }
     }
@@ -1279,6 +1290,17 @@ mod tests {
         assert!(
             matches!(evs[1], DriverEvent::TurnCost { cost_usd } if (cost_usd - 0.042).abs() < 1e-9)
         );
+
+        // The agent named the session, then changed only its time.
+        let mut info = |update: Value| {
+            state.on_session_update(&json!({"sessionId": "s1", "update": update}), Some("s1"))
+        };
+        assert!(matches!(
+            &info(json!({"sessionUpdate": "session_info_update", "title": "Fix login"}))[..],
+            [DriverEvent::TitleReported { title }] if title == "Fix login"
+        ));
+        let time = json!({"sessionUpdate": "session_info_update", "updatedAt": "2026-01-01"});
+        assert!(info(time).is_empty());
     }
 
     #[test]

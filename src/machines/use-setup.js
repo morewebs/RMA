@@ -3,9 +3,9 @@
 // view that shows it reads the same list.
 
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
-import { hasTauri } from '../../pick-folder.js'
-import { isMobile } from '../../platform.js'
-import { useConsole } from '../../state/console.jsx'
+import { hasTauri } from '../pick-folder.js'
+import { isMobile } from '../platform.js'
+import { useConsole } from '../state/console.jsx'
 
 const POLL_MS = 1_000
 const LIST_MS = 2_000

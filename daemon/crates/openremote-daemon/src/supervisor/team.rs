@@ -357,6 +357,7 @@ pub(super) fn one_turn_of(
                 .all(|m| m.origin.as_ref().is_some_and(|o| o.note)),
             message: None,
         }),
+        by: None,
         images: Vec::new(),
     }
 }
@@ -3648,6 +3649,7 @@ impl Supervisor {
                     note: pending.note,
                     message: pending.message,
                 }),
+                by: None,
                 images: Vec::new(),
             });
         }
@@ -6329,6 +6331,7 @@ Do the thing."
                 note: false,
                 message: None,
             }),
+            by: None,
             images: Vec::new(),
         };
         let (alpha, beta) = (SessionId::new(), SessionId::new());
@@ -6453,6 +6456,7 @@ Do the thing."
                         text: "from the user".into(),
                         at: 1,
                         origin: None,
+                        by: None,
                         images: Vec::new(),
                     }],
                     paused: true,
@@ -6510,6 +6514,7 @@ Do the thing."
                 text: "from the user".into(),
                 at: 1,
                 origin: None,
+                by: None,
                 images: Vec::new(),
             })
             .collect();

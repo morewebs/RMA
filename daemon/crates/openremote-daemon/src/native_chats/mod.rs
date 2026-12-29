@@ -506,6 +506,40 @@ impl NativeChats {
         }
     }
 
+    /// Codex's own chats with these names, for tests that only read titles.
+    #[cfg(test)]
+    pub fn of_codex(data: &Path, home: &Path, named: &[(&str, &str)]) -> Arc<Self> {
+        let day = home.join("sessions").join("2026").join("01").join("01");
+        std::fs::create_dir_all(&day).unwrap();
+        let mut index = String::new();
+        for (chat, name) in named {
+            let meta = serde_json::json!({"type":"session_meta","payload":{"id":chat}});
+            let log = day.join(format!("rollout-2026-01-01T00-00-00-{chat}.jsonl"));
+            std::fs::write(log, format!("{meta}\n")).unwrap();
+            let line = serde_json::json!({"id":chat,"thread_name":name});
+            index.push_str(&format!("{line}\n"));
+        }
+        std::fs::write(home.join("session_index.jsonl"), index).unwrap();
+        let source = Source::new(AppKind::Codex, home.to_path_buf(), None);
+        let chats = Self::open(data, vec![source.clone()]);
+        chats.configure(&[source.id], true).unwrap();
+        chats.refresh(None);
+        chats
+    }
+
+    /// The titles Apps gave their own conversations, by App and conversation.
+    pub fn app_titles(&self) -> BTreeMap<(String, String), String> {
+        self.state()
+            .entries
+            .values()
+            .filter(|entry| entry.titled && !entry.conflict)
+            .map(|entry| {
+                let of = (entry.app.key().to_string(), entry.native_id.clone());
+                (of, entry.title.clone())
+            })
+            .collect()
+    }
+
     pub fn link_managed(&self, page: &mut CatalogPage, store: &openremote_core::Store) {
         let sessions = store
             .sessions()

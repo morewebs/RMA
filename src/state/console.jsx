@@ -25,6 +25,7 @@ import { firstMessageDelivery } from '../first-message.js'
 import { useConnections } from '../models/use-connections.js'
 import { connectedApps } from '../features/connected-apps/apps.js'
 import { sharedChatsChanged } from '../share-chat.js'
+import { useTitling } from '../use-titling.js'
 
 export const ConsoleContext = createContext(null)
 
@@ -998,8 +999,6 @@ export function ConsoleProvider({ children }) {
     [api],
   )
 
-  const renameChat = useCallback(async (chatId, title) => api.rename(chatId, title), [api])
-
   // A chat as the daemon just answered it, into its row and its open record.
   const takeSession = useCallback((id, session) => {
     if (session?.id !== id) return
@@ -1010,6 +1009,26 @@ export function ConsoleProvider({ children }) {
       ? { ...current, [id]: mergeSessionIntoChat(current[id], session) }
       : current)
   }, [])
+
+  // The name the daemon answered with. It leaves the chat's stamp alone, so the
+  // open record takes it here whatever it has folded since.
+  const takeTitle = useCallback((id, session) => {
+    if (session?.id !== id) return
+    takeSession(id, session)
+    setChats(current => current[id] ? { ...current, [id]: { ...current[id], title: session.title } } : current)
+  }, [takeSession])
+
+  const renameChat = useCallback(async (chatId, title) => {
+    const receipt = await api.rename(chatId, title)
+    if (stillCurrent(api)) takeTitle(chatId, receipt?.result)
+    return receipt
+  }, [api, stillCurrent, takeTitle])
+
+  const { titling, whileTitling } = useTitling()
+  const regenerateTitle = useCallback((id) => whileTitling(id, async () => {
+    const session = await api.regenerateTitle(id)
+    if (stillCurrent(api)) takeTitle(id, session)
+  }), [api, stillCurrent, takeTitle, whileTitling])
 
   const switchChatApp = useCallback(async (id, expected, harness, appAccountId = null) => {
     const session = await api.switchChatApp(id, expected, harness, appAccountId)
@@ -1910,6 +1929,8 @@ export function ConsoleProvider({ children }) {
       commandsRev,
       filesFor,
       renameChat,
+      regenerateTitle,
+      titling,
       moveChat,
       switchChatApp,
       setNextApp,
@@ -2022,6 +2043,8 @@ export function ConsoleProvider({ children }) {
       commandsRev,
       filesFor,
       renameChat,
+      regenerateTitle,
+      titling,
       moveChat,
       switchChatApp,
       setNextApp,

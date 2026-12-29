@@ -115,6 +115,7 @@ import { toolTitle } from './decision-text.js'
 import { addAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
+import { titleWriter } from './rename-chat.js'
 import { ChatImages, HeldPictures, chatImageDataUrl } from './chat-images.jsx'
 import { ShownCards, WorkTiles } from './chat-media.jsx'
 import RichReply from './RichReply.jsx'
@@ -177,6 +178,13 @@ function OriginChip({ origin, chatId, started }) {
       </span>
     </button>
   )
+}
+
+/// The teammate who wrote a message, or answered, in a chat handed to them.
+function SaidBy({ by, className = 'cv-by' }) {
+  const { cloud } = useConsole()
+  if (!by) return null
+  return by === cloud?.account?.email ? <span className={className}>You</span> : <span className={`${className} pv`}>{by}</span>
 }
 
 /// The choice the harness's own words gave the answered decision - the
@@ -694,6 +702,7 @@ export default function ChatView({
     resumeQueue,
     goOnAfterLimit,
     renameChat,
+    regenerateTitle,
     chats,
     sessions,
     archived,
@@ -713,8 +722,11 @@ export default function ChatView({
   const [queuedMenu, setQueuedMenu] = useState(null)
   // A synced chat may run on another device: what can be done from here.
   const access = chatAccess(chat, devices, thisDevice, cloud)
-  const reachable = (access === 'here' || access === 'remote') && !bot?.deleted
+  const reachable = (access === 'here' || access === 'remote') && !bot?.deleted && !chat.over
   const canRefresh = reachable && connection.state === 'connected'
+  // A teammate's chat, on their computer. One that is handed to this person is
+  // written in here; its App, model and folder stay its owner's to change.
+  const shared = Boolean(chat.shared)
   const elsewhere = chat.executor && chat.executor !== thisDevice
   const where = elsewhere ? deviceName(devices, chat.executor) : 'this computer'
   // The chat folder's git branch and worktree label, read from whichever
@@ -1087,7 +1099,7 @@ export default function ChatView({
   const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
   const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, attachmentHarness?.default_permission)
-  const takesImages = takesPictures(attachmentHarness, chat.harness)
+  const takesImages = !shared && takesPictures(attachmentHarness, chat.harness)
   useIslandFiles(chat.id, composerKey, { images: takesImages, onError: setError })
   // What this window calls the chat's harness: the daemon's own name when the
   // harness list has a row for it (a plugin harness is only named there),
@@ -1104,7 +1116,7 @@ export default function ChatView({
   const canDeliver = hasDraft && canDispatch && !bound
   // An answer is words. RMA's own commands run whatever the App waits for.
   const canSend = canDeliver && (delivery.send === 'answer' ? !attached.length
-    : delivery.send != null || onlyCommands(text.trim(), ownCommands({ inChat: true, cloud: cloudReady })))
+    : delivery.send != null || (!shared && onlyCommands(text.trim(), ownCommands({ inChat: true, cloud: cloudReady }))))
   const { runAction, showSend } = chatSendActions(chat, { reachable, hasDraft })
   // A harness that takes a setting while a turn works: the built-ins whose
   // drivers do, and any installed plugin whose own row says its settings are
@@ -1115,7 +1127,9 @@ export default function ChatView({
     ?? (harness?.settings_live
       ? { model: true, effort: chat.harness === 'kilo' && harness.honors?.effort === true, fast: false }
       : { model: false, effort: false, fast: false })
-  const canChange = planAccount
+  const canChange = shared
+    ? { model: false, effort: false, fast: false }
+    : planAccount
     ? { model: true, effort: true, fast: false }
     : chat.running
     ? { ...live, model: true }
@@ -1186,7 +1200,7 @@ export default function ChatView({
   const showsPermission = !planAccount && (attachmentHarness
     ? permissionItems.length > 0 && Boolean(permissionValue || !waitingForBoundAccount)
     : Boolean(permissionValue))
-  const canPickPermission = permissionItems.length > 0 && !waitingForBoundAccount && reachable && !savingPermission
+  const canPickPermission = !shared && permissionItems.length > 0 && !waitingForBoundAccount && reachable && !savingPermission
   const canRevert = !paired && !bot && reachable && Boolean(chat.workspace)
   // The effort and Fast of the model on screen, or null where they cannot be
   // changed here.
@@ -1206,7 +1220,7 @@ export default function ChatView({
     deviceId: elsewhere ? chat.executor : null,
     inChat: true,
     cloudReady,
-    enabled: canCompose && reachable,
+    enabled: canCompose && reachable && !shared,
     choicesFor: (arg) => {
       if (arg === 'model') return modelChoices(modelItems)
       if (arg === 'effort') return efforts.map((e) => ({ id: e }))
@@ -1264,6 +1278,7 @@ export default function ChatView({
   // (claimInserter): this one while it is the focused pane's, or the moment
   // its text gains focus.
   const claimPictures = () => {
+    if (shared) return
     claims.current.pictures?.()
     claims.current.pictures = setFocusedComposer(composerKey)
   }
@@ -1278,7 +1293,7 @@ export default function ChatView({
   }, [focused, composerKey])
   const attachInput = useAttachInput(composerKey, {
     enabled: takesImages,
-    disabled: !canCompose || !reachable || working,
+    disabled: !canCompose || !reachable || working || shared,
     onError: setError,
     refuse: takesImages ? null : takesNoPictures(harnessText ?? 'This app'),
     inputRef, setText, workspace: chat.workspace ?? null,
@@ -1366,6 +1381,8 @@ export default function ChatView({
   // elements' words. One that can't carry what is attached is refused here,
   // before any command runs.
   const readMessage = (words, items) => {
+    // The words go to the teammate's App as they are.
+    if (shared) return { run: [], message: words.trim(), pointed: [], attachments: [] }
     // A command this App can only run in its terminal is refused with the
     // reason.
     const refused = refusalFor(words.trim(), menus.commands, { app: harnessText, listed: menus.listed })
@@ -1958,7 +1975,7 @@ export default function ChatView({
     focused,
   )
   useShortcut('pick-model', () => canChange.model && (appModelItems.length || connections) ? openModelPicker()() : false, focused)
-  useShortcut('pick-harness', () => togglePicker('harness')(), focused)
+  useShortcut('pick-harness', () => (shared ? false : togglePicker('harness')()), focused)
   useShortcut('pick-effort', () =>
     effortChoice ? openModelPicker({ part: 'effort' })() : false, focused)
   useShortcut('pick-permission', () => canPickPermission ? togglePicker('permission')() : false, focused)
@@ -2167,6 +2184,7 @@ export default function ChatView({
         if (item.images?.length) {
           return (
             <div key={item.id} className="cv-user" data-search-message={item.id} tabIndex={-1}>
+              <SaidBy by={item.by} />
               {item.text && <div className="pv" dir="auto">{item.text}</div>}
               <ChatImages images={item.images} chat={chat} label="Attached picture" />
               {userActions}
@@ -2175,6 +2193,7 @@ export default function ChatView({
         }
         return (
           <div key={item.id} className="cv-user" data-search-message={item.id} tabIndex={-1}>
+            <SaidBy by={item.by} />
             <div className="pv" dir="auto">{item.text}</div>
             {userActions}
           </div>
@@ -2220,7 +2239,7 @@ export default function ChatView({
       // parsed once per message (MarkdownBody's cache). A dev
       // server it names on a chat running here gets its "Open
       // beside chat" chip.
-      if (BESIDE && !elsewhere && devServersIn(item.text).length) {
+      if (BESIDE && !elsewhere && !shared && devServersIn(item.text).length) {
         return (
           <Reply key={item.id} text={item.text}>
             {replyBody(item)}
@@ -2235,9 +2254,10 @@ export default function ChatView({
       )
     }
     const question = chatQuestion(item)
-    if (question) return <QuestionCard key={item.id} item={item} model={question} onAnswer={answerDecision} busy={busy} reachable={reachable} />
-    // The matching tool run already tells the story of a settled approval.
-    if (!item.pending && item.toolName && toolCalls.has(`${item.toolName}|${JSON.stringify(item.input)}`)) return null
+    if (question) return <QuestionCard key={item.id} by={<SaidBy by={item.answeredBy} />} item={item} model={question} onAnswer={answerDecision} busy={busy} reachable={reachable} />
+    // The matching tool run already tells the story of a settled approval, but
+    // not that a teammate gave it.
+    if (!item.pending && !item.answeredBy && item.toolName && toolCalls.has(`${item.toolName}|${JSON.stringify(item.input)}`)) return null
     return (
       <section key={item.id} className={`cv-node cv-input-panel${item.pending ? ' is-pending' : ''}`} data-search-message={item.id} tabIndex={-1}>
         <div className="cv-tool-line">
@@ -2248,6 +2268,7 @@ export default function ChatView({
               : isBrowserTool(item.toolName) ? browserTool(item.toolName, item.input).label : toolTitle(item.toolName) ?? 'Decision'}
           </span>
           {!item.pending && <span className="cv-tool-state">{item.state === 'retired' ? 'Unanswered' : `Answered: ${decisionAnswer(item)}`}</span>}
+          <SaidBy by={item.answeredBy} />
         </div>
         <MotionFold open={item.pending}>
           <DecisionCard item={item} onAnswer={answer} chatId={chat.id} sessions={sessions} busy={busy} reachable={reachable} />
@@ -2265,7 +2286,7 @@ export default function ChatView({
 
   // One line in the box says what went wrong, whatever it was.
   // Only what the App reported. A phone shows it in the header, not under the box.
-  const contextUse = (usage || chat.context != null || chat.harness === 'claude') ? {
+  const contextUse = !shared && (usage || chat.context != null || chat.harness === 'claude') ? {
     used: chat.context?.used ?? null, window: chat.context?.window ?? null, added,
     app: harnessText, summarized: chat.context?.summarized === true,
     onSummarize: canSummarize ? summarizeChat : null, wait: summarizeWait,
@@ -2292,6 +2313,8 @@ export default function ChatView({
           onClearError={() => setHeaderError(null)}
           onRename={onRename}
           onRetitle={onRetitle}
+          onNewTitle={titleWriter(chat, { capabilities, lastCapabilities: () => appCaps, thisDevice })
+            ? () => headerControl(() => regenerateTitle(chat.id)) : null}
           tools={<>
             {teamChip}
             {chat.workspace && !paired && <ChangesButton chat={chat} open={changesOpen} onToggle={() => setChangesOpen((open) => !open)} />}
@@ -2461,7 +2484,7 @@ export default function ChatView({
           newest={newestWords(rail)} onJump={goToLatest} />
         {/* On the phone the browser never opens by itself: the chat says
             the agent is in it, and a tap opens the browser. */}
-        {isMobile && isBrowsing(chat) && (
+        {isMobile && !shared && isBrowsing(chat) && (
           <button type="button" className="cv-browsing" onClick={() => requestBrowser({ chatId: chat.id })}>
             <span className="cv-browsing-dot" />
             {harnessLabel(chat.harness)} is browsing
@@ -2506,8 +2529,8 @@ export default function ChatView({
             actions={<button type="button" className="cv-notice-act" onClick={() => setChatArchived(chat.id, false)}>Unarchive</button>}>
             This chat is archived.
           </BoxNotice>
-          <LimitNotice chat={chat} api={chatApi?.ready ? chatApi : null} appName={harnessText}
-            canSwitch={!bot && !activeBotId} onGoOn={goOnAfterLimit} onProblem={setError} />
+          {!shared && <LimitNotice chat={chat} api={chatApi?.ready ? chatApi : null} appName={harnessText}
+            canSwitch={!bot && !activeBotId} onGoOn={goOnAfterLimit} onProblem={setError} />}
           <ProblemNotice text={problem} />
           <HeldMessages messages={held} canRetry={canDispatch && delivery.send != null} canEdit={!hasDraft && canCompose}
             onRetry={sendAgain} onEdit={editHeld} onRemove={({ id }) => outbox.drop(composerKey, id)} />
@@ -2570,6 +2593,7 @@ export default function ChatView({
               {queue.map((message) => (
                 <div key={message.id} className="cv-queue-row">
                   <span className="cv-queue-text pv" dir="auto">{message.text}</span>
+                  <SaidBy by={message.by} className="cv-queue-by" />
                   {message.images?.length > 0 && (
                     <span
                       className="cv-queue-pics"
@@ -2632,8 +2656,8 @@ export default function ChatView({
           )}
           {pressed && <ContextMenu x={0} y={0} label="Message" items={pressedItems()} onClose={() => setPressed(null)} />}
           <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessText ?? 'This app'} />
-          <div className={`cv-foot${compactControls ? ' is-compact-composer' : ' is-full'}${phone ? ' is-stacked' : tallMessage ? ' is-tall' : ''}`}>
-            <ComposerStart menus={menus} disabled={!canCompose || !reachable}>{attachInput.button}</ComposerStart>
+          <div className={shared ? 'cv-foot is-bare' : `cv-foot${compactControls ? ' is-compact-composer' : ' is-full'}${phone ? ' is-stacked' : tallMessage ? ' is-tall' : ''}`}>
+            {!shared && <ComposerStart menus={menus} disabled={!canCompose || !reachable}>{attachInput.button}</ComposerStart>}
             <textarea
               {...menus.fieldProps}
               ref={inputRef}
@@ -2700,7 +2724,7 @@ export default function ChatView({
             {/* The App, the model with its effort and the permission are always
                 in sight. A folded box shows the App and the permission as
                 their marks. */}
-            <div className="nc-pickers" ref={pickersRef}>
+            {!shared && <div className="nc-pickers" ref={pickersRef}>
               <button
                 type="button"
                 className="nc-meta nc-run-app"
@@ -2790,12 +2814,12 @@ export default function ChatView({
                   </span>
                 </button>
               )}
-            </div>
+            </div>}
             <div className="nc-send-group">
               {/* The buttons plugins add to the composer (dictation's
                   microphone, say), dimmed while the chat can't take text. A
                   project's plugin shows only in its project's chats. */}
-              {allowsIntegrations(appsOnExecutor) && (
+              {!shared && allowsIntegrations(appsOnExecutor) && (
                 <ComponentBoundary label="Plugin controls" fallback={null}>
                   <PluginComposerButtons
                     inputRef={inputRef}

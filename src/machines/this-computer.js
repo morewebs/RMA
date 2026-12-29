@@ -2,8 +2,8 @@
 // at login and stays in the tray. The desktop shell owns both.
 
 import { useCallback, useEffect, useState } from 'react'
-import { hasTauri } from '../../pick-folder.js'
-import { isMobile } from '../../platform.js'
+import { hasTauri } from '../pick-folder.js'
+import { isMobile } from '../platform.js'
 
 export const canKeep = hasTauri && !isMobile
 

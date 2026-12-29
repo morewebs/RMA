@@ -15,7 +15,13 @@ const RMA_IN_CODEX: [&str; 2] = ["openremote", "RMA"];
 const META_LINES: usize = 32;
 /// How far back a turn's start or end is looked for.
 const TURN_LINES: usize = 64;
-const TITLE_LINES: usize = 8;
+/// How far back a title is looked for: Claude Code writes it down again as it
+/// goes, with its other bookkeeping after it.
+const TITLE_LINES: usize = 64;
+/// Where Codex keeps the names of its threads, one line for each naming.
+const CODEX_NAMES: &str = "session_index.jsonl";
+/// The newest names come last, so a longer file is read from its end.
+const CODEX_NAMES_MAX: u64 = 8 * 1024 * 1024;
 /// A log untouched for longer than this is history, whatever its last line says.
 pub(super) const RUNNING_FOR: Duration = Duration::from_secs(10 * 60);
 pub(super) const MAX_LINE: usize = 128 * 1024;
@@ -83,6 +89,12 @@ pub(super) struct Entry {
     /// RMA started this chat, whether or not it still has it.
     #[serde(skip)]
     pub by_rma: bool,
+    /// `title` is the App's own, not the start of the first message.
+    #[serde(skip)]
+    pub titled: bool,
+    /// What the log alone calls the chat, for when Codex's names change.
+    #[serde(skip)]
+    log_title: String,
     #[serde(skip)]
     pub native_id: String,
     /// Codex compresses logs it is done with.
@@ -259,7 +271,37 @@ impl Source {
                 }
             });
         }
+        if self.app == AppKind::Codex && !entries.is_empty() {
+            let names = self.codex_names();
+            for entry in entries.values_mut() {
+                let name = names.get(&entry.native_id);
+                entry.titled = name.is_some();
+                entry.title = name.unwrap_or(&entry.log_title).clone();
+            }
+        }
         (entries, complete)
+    }
+
+    /// The names Codex gave its threads. It adds a line each time, so the last
+    /// one counts.
+    fn codex_names(&self) -> BTreeMap<String, String> {
+        let read = || -> io::Result<Vec<u8>> {
+            let mut file = open_source_file(&self.root, &self.root.join(CODEX_NAMES))?;
+            let size = file.metadata()?.len();
+            file.seek(SeekFrom::Start(size.saturating_sub(CODEX_NAMES_MAX)))?;
+            let mut raw = Vec::new();
+            file.take(CODEX_NAMES_MAX).read_to_end(&mut raw)?;
+            Ok(raw)
+        };
+        read()
+            .unwrap_or_default()
+            .split(|byte| *byte == b'\n')
+            .filter_map(|line| {
+                let value: Value = serde_json::from_slice(line).ok()?;
+                let name = first_line(value["thread_name"].as_str()?);
+                (!name.is_empty()).then(|| Some((value["id"].as_str()?.to_lowercase(), name)))?
+            })
+            .collect()
     }
 
     /// The logs of one conversation, wherever its App keeps them now, and when
@@ -316,6 +358,7 @@ impl Source {
         }
         let mut cwd = None;
         let mut title = None;
+        let mut titled = false;
         let mut recognized = false;
         let mut by_rma = false;
         let mut bot = None;
@@ -357,23 +400,24 @@ impl Source {
         let running = recent
             && turn_open(self.app, latest.iter().filter_map(|r| r.value.as_ref())) == Some(true);
         if self.app == AppKind::Claude {
-            for record in latest.iter().rev().take(TITLE_LINES) {
-                let Some(value) = &record.value else {
-                    continue;
-                };
-                if value["type"] != "custom-title"
-                    || value["sessionId"].as_str() != Some(native_id.as_str())
-                {
-                    continue;
-                }
-                if let Some(custom) = value["customTitle"]
-                    .as_str()
-                    .map(first_line)
-                    .filter(|custom| !custom.is_empty())
-                {
-                    title = Some(custom);
-                    break;
-                }
+            // The name typed there counts over the one Claude Code wrote.
+            let newest = |kind: &str, field: &str| {
+                latest
+                    .iter()
+                    .rev()
+                    .take(TITLE_LINES)
+                    .filter_map(|record| record.value.as_ref())
+                    .filter(|value| {
+                        value["type"] == kind && value["sessionId"] == native_id.as_str()
+                    })
+                    .filter_map(|value| value[field].as_str().map(first_line))
+                    .find(|name| !name.is_empty())
+            };
+            if let Some(name) =
+                newest("custom-title", "customTitle").or_else(|| newest("ai-title", "aiTitle"))
+            {
+                title = Some(name);
+                titled = true;
             }
         }
         let first_record = records
@@ -393,14 +437,17 @@ impl Source {
             Some(old) if old.generation.ends_with(&base) => old.generation.clone(),
             _ => base,
         };
+        let title = title
+            .filter(|s| !s.is_empty())
+            .or(bot.map(first_line))
+            .unwrap_or_else(|| "Untitled chat".into());
         Ok(Some(Entry {
             id,
             source_id: self.id.clone(),
             app: self.app,
-            title: title
-                .filter(|s| !s.is_empty())
-                .or(bot.map(first_line))
-                .unwrap_or_else(|| "Untitled chat".into()),
+            log_title: title.clone(),
+            title,
+            titled,
             cwd,
             updated_at: modified.map_or(0, millis),
             // A log that was copied here is older than its file.
@@ -440,7 +487,7 @@ impl Source {
                     && record["isSidechain"] != true
                     && matches!(
                         record["type"].as_str(),
-                        Some("user" | "assistant" | "custom-title")
+                        Some("user" | "assistant" | "custom-title" | "ai-title")
                     ) =>
             {
                 Some(record["cwd"].as_str())

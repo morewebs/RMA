@@ -18,6 +18,7 @@ pub mod driver;
 mod mcp;
 pub mod models;
 pub mod resolve;
+mod titles;
 
 use std::path::Path;
 

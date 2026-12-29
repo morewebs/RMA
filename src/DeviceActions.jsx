@@ -8,7 +8,7 @@ import { useState } from 'react'
 import CloudSignInLink from './CloudSignInLink.jsx'
 import { isPhone, selfLabel } from './cloud.js'
 import { errorCopy } from './error-copy.js'
-import { onEscape } from './features/machines/keep-focus.js'
+import { onEscape } from './machines/keep-focus.js'
 import { useConsole } from './state/console.jsx'
 import { useCloudSignIn } from './use-cloud-sign-in.js'
 

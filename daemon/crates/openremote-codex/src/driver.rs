@@ -140,7 +140,7 @@ impl PendingCalls {
     }
 }
 
-struct Shared {
+pub(crate) struct Shared {
     child: Arc<AsyncMutex<Child>>,
     /// The child's stdin. The reader writes too - it refuses the requests
     /// no one here can answer - so a whole line goes out under this lock
@@ -158,6 +158,7 @@ struct Shared {
     /// The chat is kept to its folder: nothing may be let out of it.
     folder_limited: bool,
     chat: ChatState,
+    pub(crate) titles: crate::titles::TitleThreads,
 }
 
 /// What the notifications so far say about the chat's own thread and the
@@ -229,6 +230,8 @@ pub struct Driver {
     /// Codex's own skills here (name, SKILL.md path), asked once, the
     /// first time a prompt names one with `/`.
     skills: Option<Vec<(String, String)>>,
+    /// How a thread that writes this chat's title starts.
+    title_params: Value,
 }
 
 impl Driver {
@@ -329,6 +332,7 @@ impl Driver {
             codex_sign_in: !chatgpt_plan && connection.is_none(),
             folder_limited: folder_limit.is_some(),
             chat: ChatState::default(),
+            titles: Default::default(),
         });
         tokio::spawn(read_stdout(
             openremote_harness::LineReader::new(BufReader::new(stdout)),
@@ -349,6 +353,7 @@ impl Driver {
             next_id: HOST_CALL_ID_BASE,
             cwd: opts.cwd.clone(),
             skills: None,
+            title_params: crate::titles::thread_params(&opts),
         };
 
         // Handshake (cloudroom lines 22-25): initialize, then the
@@ -562,7 +567,25 @@ impl Driver {
             params["serviceTier"] = json!(if fast { "fast" } else { "default" });
         }
         self.call("thread/settings/update", params).await?;
+        if let Some(model) = &settings.model {
+            self.title_params["model"] = json!(model);
+        }
         Ok(())
+    }
+
+    /// Have a title written for what the chat is about.
+    pub fn ask_title(&mut self, about: &str) -> openremote_harness::titles::TitleAnswer {
+        let ids = [self.next_id, self.next_id + 1, self.next_id + 2];
+        self.next_id += 3;
+        let params = self.title_params.clone();
+        crate::titles::write(Arc::clone(&self.shared), params, about, ids)
+    }
+
+    /// Show a title in Codex's own list too.
+    pub async fn keep_title(&mut self, title: &str) {
+        let id = self.next_id;
+        self.next_id += 1;
+        crate::titles::keep(&self.shared, id, &self.thread_id, title).await;
     }
 
     /// One of Codex's own slash commands, through the app-server's calls:
@@ -727,21 +750,7 @@ impl Driver {
     ) -> Result<Value, DriverError> {
         let id = self.next_id;
         self.next_id += 1;
-        let (tx, rx) = oneshot::channel();
-        self.shared.pending.register(id, tx);
-        if let Err(e) = self
-            .write(json!({"id": id, "method": method, "params": params}))
-            .await
-        {
-            // The write failed: no response can ever arrive for this id,
-            // so the waiter must not linger in the map.
-            self.shared.pending.abandon(id);
-            return Err(e);
-        }
-        self.shared
-            .pending
-            .await_response(id, rx, method, timeout, self.shared.managed_account)
-            .await
+        call_shared(&self.shared, id, method, params, timeout).await
     }
 
     /// The turn's input in Codex's own items: the text as typed, plus a
@@ -802,8 +811,31 @@ impl Driver {
     }
 }
 
+/// One call and its answer. `id` must be one no other call has.
+pub(crate) async fn call_shared(
+    shared: &Shared,
+    id: u64,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, DriverError> {
+    let (tx, rx) = oneshot::channel();
+    shared.pending.register(id, tx);
+    let call = json!({"id": id, "method": method, "params": params});
+    if let Err(e) = write_frame(shared, &call).await {
+        // The write failed: no response can ever arrive for this id,
+        // so the waiter must not linger in the map.
+        shared.pending.abandon(id);
+        return Err(e);
+    }
+    shared
+        .pending
+        .await_response(id, rx, method, timeout, shared.managed_account)
+        .await
+}
+
 /// One frame to the app-server, whole, under the stdin lock.
-async fn write_frame(shared: &Shared, value: &Value) -> Result<(), DriverError> {
+pub(crate) async fn write_frame(shared: &Shared, value: &Value) -> Result<(), DriverError> {
     let mut line = serde_json::to_string(value).expect("envelope serializes");
     line.push('\n');
     let mut stdin = shared.stdin.lock().await;
@@ -1462,7 +1494,12 @@ async fn read_stdout(
             // A server→client request: approvals land here.
             let method = frame["method"].as_str().unwrap_or_default().to_string();
             let params = frame.get("params").cloned().unwrap_or(Value::Null);
-            let request = if shared.chatgpt_plan {
+            let request = if shared.titles.has(&params) {
+                Incoming::Refuse {
+                    code: CANNOT_ANSWER,
+                    message: "A title needs no tools".into(),
+                }
+            } else if shared.chatgpt_plan {
                 Incoming::Refuse {
                     code: CANNOT_ANSWER,
                     message: "Tools are unavailable in the Codex ChatGPT plan preview".into(),
@@ -1496,6 +1533,9 @@ async fn read_stdout(
         } else if has_method {
             let method = frame["method"].as_str().unwrap_or_default().to_string();
             let params = frame.get("params").cloned().unwrap_or(Value::Null);
+            if shared.titles.read(&method, &params) {
+                continue;
+            }
             for report in command_reports(&method, &params, &shared.chat) {
                 if tx.send(DriverEvent::Task(report)).await.is_err() {
                     return;
@@ -2033,6 +2073,12 @@ fn chat_event(
         return Some(event);
     }
     match method {
+        "thread/name/updated" => {
+            let title = params.get("threadName").and_then(Value::as_str)?;
+            Some(DriverEvent::TitleReported {
+                title: title.to_string(),
+            })
+        }
         "serverRequest/resolved" => {
             let id = params.get("requestId")?;
             (id.is_number() || id.is_string()).then(|| DriverEvent::DecisionClosed {
@@ -2751,6 +2797,19 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn a_name_codex_gave_the_chat_is_reported_and_a_subagents_is_not() {
+        let chat = running_chat();
+        let named = |thread: &str| json!({"threadId": thread, "threadName": "Fix login"});
+        assert!(matches!(
+            tell(&chat, "thread/name/updated", named("main")),
+            Some(DriverEvent::TitleReported { title }) if title == "Fix login"
+        ));
+        assert!(tell(&chat, "thread/name/updated", named("child")).is_none());
+        let cleared = json!({"threadId": "main", "threadName": null});
+        assert!(tell(&chat, "thread/name/updated", cleared).is_none());
     }
 
     #[test]
