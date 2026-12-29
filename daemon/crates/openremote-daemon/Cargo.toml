@@ -50,7 +50,7 @@ tower-http = { workspace = true }
 # serving a peer's request in-process through the router (ServiceExt::oneshot)
 tower = { version = "0.5", features = ["util"] }
 # plugins installed from an archive: .zip (deflate only) and .tar.gz
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "7", default-features = false, features = ["deflate"] }
 flate2 = "1"
 tar = "0.4"
 # Codex compresses the logs of chats it is done with
