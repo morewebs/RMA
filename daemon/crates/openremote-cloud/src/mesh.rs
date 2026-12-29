@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,10 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use crate::link::{self, HS1, HS2, Link, MSG, NUDGE};
 use crate::rpc::{self, Request, Response};
 use crate::{Cloud, Phase};
+
+pub mod channel;
+
+use channel::Channel;
 
 /// Who is asking, as far as the mesh can vouch: a device of this account.
 #[derive(Clone, Debug)]
@@ -40,6 +45,10 @@ pub trait CloudHost: Send + Sync + 'static {
     fn dispatch(&self, peer: PeerContext, request: Request) -> BoxFuture<'static, Response>;
     /// A one-way message from a peer.
     fn note(&self, peer: PeerContext, note: Value);
+    /// A peer opened a channel. Dropping it refuses it.
+    fn channel(&self, _peer: PeerContext, _header: Value, channel: Channel) {
+        channel.sender.refuse("not supported");
+    }
     /// A link to `peer` just came up.
     fn linked(&self, peer: DeviceId);
     /// `peer` is online (it just came online, or was when this device
@@ -66,6 +75,8 @@ pub enum MeshError {
     Timeout(String),
     #[error("the link to {0} dropped")]
     Reset(String),
+    #[error("{0} needs a newer RMA for this")]
+    TooOld(String),
     #[error("the request is too large")]
     TooLarge,
     #[error("not connected to OpenRemote Cloud")]
@@ -146,6 +157,13 @@ struct State {
     /// A link attempt is in flight to this peer until the deadline: what
     /// keeps a nudging device from spawning a task per nudge frame.
     attempts: HashMap<DeviceId, Instant>,
+    channels: HashMap<channel::Key, channel::Entry>,
+    /// The linked peers that take channels, by their half of the handshake.
+    speaks_channels: std::collections::HashSet<DeviceId>,
+    /// What transfers to each peer may still put on the way.
+    bulk: HashMap<DeviceId, Arc<tokio::sync::Semaphore>>,
+    /// When the next piece of a transfer may go, to any peer.
+    bulk_next: Option<tokio::time::Instant>,
     next_stream: u32,
     next_generation: u64,
     auto_update: bool,
@@ -168,6 +186,10 @@ pub struct Mesh {
     private: Vec<u8>,
     kind: Mutex<String>,
     out: mpsc::UnboundedSender<(DeviceId, Vec<u8>)>,
+    /// Bytes in `out` that the relay's socket has not taken yet.
+    queued: AtomicUsize,
+    /// Some of them were taken.
+    written: Notify,
     state: Mutex<State>,
     host: Arc<dyn CloudHost>,
     pins_file: PathBuf,
@@ -368,9 +390,14 @@ impl Mesh {
     }
 
     fn hello(&self) -> Vec<u8> {
-        json!({"v": 1, "kind": self.kind(), "version": env!("CARGO_PKG_VERSION")})
-            .to_string()
-            .into_bytes()
+        json!({
+            "v": 1,
+            "kind": self.kind(),
+            "version": env!("CARGO_PKG_VERSION"),
+            "channels": channel::VERSION,
+        })
+        .to_string()
+        .into_bytes()
     }
 
     fn context(&self, st: &State, peer: DeviceId) -> PeerContext {
@@ -551,12 +578,28 @@ impl Mesh {
         self.state().cut_off
     }
 
+    fn push(&self, peer: DeviceId, frame: Vec<u8>) -> bool {
+        let len = frame.len();
+        self.queued.fetch_add(len, Ordering::Relaxed);
+        let sent = self.out.send((peer, frame)).is_ok();
+        if !sent {
+            self.taken(len);
+        }
+        sent
+    }
+
+    /// `len` bytes left the queue, written or lost with their socket.
+    fn taken(&self, len: usize) {
+        self.queued.fetch_sub(len, Ordering::Relaxed);
+        self.written.notify_waiters();
+    }
+
     fn send_sealed(&self, st: &mut State, peer: DeviceId, plaintext: &[u8]) -> bool {
         let Some(link) = st.links.get_mut(&peer) else {
             return false;
         };
         match link.seal(plaintext) {
-            Ok(sealed) => self.out.send((peer, sealed)).is_ok(),
+            Ok(sealed) => self.push(peer, sealed),
             Err(_) => false,
         }
     }
@@ -613,11 +656,11 @@ impl Mesh {
                         {
                             st.links.insert(peer, link);
                             st.handshake_sent.insert(peer, now);
-                            let _ = self.out.send((peer, hs1));
+                            self.push(peer, hs1);
                         }
                     }
                 } else {
-                    let _ = self.out.send((peer, vec![NUDGE]));
+                    self.push(peer, vec![NUDGE]);
                 }
                 rx
             };
@@ -750,7 +793,7 @@ impl Mesh {
                     return;
                 }
                 let prologue = link::prologue(&self.account, self.me, from);
-                let Ok((up, _hello, hs2)) =
+                let Ok((up, hello, hs2)) =
                     link::respond(&self.private, &info.pubkey, &prologue, body, &self.hello())
                 else {
                     return;
@@ -760,9 +803,12 @@ impl Mesh {
                 // have one now.
                 let waiters = st.waiters.remove(&from).unwrap_or_default();
                 fail_peer(&mut st, from, "renewed");
+                if channel::spoken_by(&hello) {
+                    st.speaks_channels.insert(from);
+                }
                 st.links.insert(from, up);
                 st.linked_at.insert(from, Instant::now());
-                let _ = self.out.send((from, hs2));
+                self.push(from, hs2);
                 for waiter in waiters {
                     let _ = waiter.send(());
                 }
@@ -780,7 +826,10 @@ impl Mesh {
                     return;
                 };
                 match link::complete(pending, body) {
-                    Ok((up, _hello)) => {
+                    Ok((up, hello)) => {
+                        if channel::spoken_by(&hello) {
+                            st.speaks_channels.insert(from);
+                        }
                         st.handshake_sent.remove(&from);
                         st.links.insert(from, up);
                         st.linked_at.insert(from, Instant::now());
@@ -877,6 +926,9 @@ impl Mesh {
         let Some((kind, stream, body)) = rpc::parse(plaintext) else {
             return;
         };
+        if self.on_channel(from, kind, stream, body) {
+            return;
+        }
         let mut st = self.state();
         match kind {
             rpc::OPEN => {
@@ -1090,6 +1142,8 @@ fn fail_peer(st: &mut State, peer: DeviceId, _why: &str) {
         }
     }
     st.inbound.retain(|(p, _), _| *p != peer);
+    st.channels.retain(|(p, _, _), _| *p != peer);
+    st.speaks_channels.remove(&peer);
 }
 
 /// How a relay session ended.
@@ -1153,6 +1207,8 @@ pub fn start(
         private,
         kind: Mutex::new(kind),
         out,
+        queued: AtomicUsize::new(0),
+        written: Notify::new(),
         state: Mutex::new(State {
             auto_update: true,
             ..State::default()
@@ -1295,7 +1351,9 @@ async fn relay_loop(
         // the pause below belongs to a fresh link and must ride the next
         // session. Draining after the pause ate exactly that: the first
         // handshake of every reconnect.
-        while out_rx.try_recv().is_ok() {}
+        while let Ok((_, lost)) = out_rx.try_recv() {
+            mesh.taken(lost.len());
+        }
         // Jitter, so a relay restart isn't met by every device at once.
         let jitter = Duration::from_millis(u64::from(uuid::Uuid::new_v4().as_bytes()[0]) * 4);
         tokio::select! {
@@ -1374,6 +1432,7 @@ async fn relay_session(
         // Only receiving a frame can extend the idle deadline.
         let deadline =
             |probe: Option<tokio::time::Instant>| receive_by.min(probe.unwrap_or(receive_by));
+        let mut leaving = 0;
         let outbound = tokio::select! {
             _ = tokio::time::sleep_until(deadline(probe)) => return (established, Ended::Retry),
             incoming = stream.next() => {
@@ -1453,6 +1512,7 @@ async fn relay_session(
                     // to write and this loop must not report a drop it caused.
                     return (established, Ended::Closed);
                 };
+                leaving = payload.len();
                 let mut frame = to.to_bytes().to_vec();
                 frame.extend_from_slice(&payload);
                 Message::Binary(frame.into())
@@ -1464,22 +1524,21 @@ async fn relay_session(
             }
         };
         let write_by = deadline(probe).min(tokio::time::Instant::now() + RELAY_WRITE_TIMEOUT);
-        if !matches!(
-            tokio::time::timeout_at(write_by, sink.send(outbound)).await,
-            Ok(Ok(()))
-        ) {
+        let wrote = tokio::time::timeout_at(write_by, sink.send(outbound)).await;
+        mesh.taken(leaving);
+        if !matches!(wrote, Ok(Ok(()))) {
             return (established, Ended::Retry);
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A host that records nothing: the tests here only exercise the
     /// pure bookkeeping, never a live frame.
-    struct Nop;
+    pub(super) struct Nop;
     impl CloudHost for Nop {
         fn dispatch(&self, _: PeerContext, _: Request) -> BoxFuture<'static, Response> {
             Box::pin(std::future::ready(Response {
@@ -1519,6 +1578,8 @@ mod tests {
             private: Vec::new(),
             kind: Mutex::new("desktop".into()),
             out,
+            queued: AtomicUsize::new(0),
+            written: Notify::new(),
             state: Mutex::new(State::default()),
             host,
             pins_file: dir.join("peers.json"),
@@ -2569,15 +2630,24 @@ mod tests {
     /// Two devices of one account, the lower id first, wired as the relay
     /// wires them: what one sends reaches the other, but for what is `lost`.
     fn wired(lost: fn(&[u8]) -> bool) -> (Arc<Mesh>, Arc<Mesh>) {
+        wired_to(Arc::new(Nop), Arc::new(Nop), lost)
+    }
+
+    pub(super) fn wired_to(
+        low_host: Arc<dyn CloudHost>,
+        high_host: Arc<dyn CloudHost>,
+        lost: fn(&[u8]) -> bool,
+    ) -> (Arc<Mesh>, Arc<Mesh>) {
         async fn carry(
             mut sent: mpsc::UnboundedReceiver<(DeviceId, Vec<u8>)>,
-            from: DeviceId,
+            from: Arc<Mesh>,
             to: Arc<Mesh>,
             lost: fn(&[u8]) -> bool,
         ) {
             while let Some((_, frame)) = sent.recv().await {
+                from.taken(frame.len());
                 if !lost(&frame) {
-                    to.on_frame(from, &frame);
+                    to.on_frame(from.me, &frame);
                 }
             }
         }
@@ -2586,8 +2656,8 @@ mod tests {
                 .generate_keypair()
                 .unwrap()
         };
-        let (mut low, from_low, _) = mesh_over(Arc::new(Nop));
-        let (mut high, from_high, _) = mesh_over(Arc::new(Nop));
+        let (mut low, from_low, _) = mesh_over(low_host);
+        let (mut high, from_high, _) = mesh_over(high_host);
         if !link::initiates(low.me, high.me) {
             std::mem::swap(&mut low.me, &mut high.me);
         }
@@ -2609,8 +2679,8 @@ mod tests {
             );
             st.online.insert(peer);
         }
-        tokio::spawn(carry(from_low, low.me, Arc::clone(&high), lost));
-        tokio::spawn(carry(from_high, high.me, Arc::clone(&low), lost));
+        tokio::spawn(carry(from_low, Arc::clone(&low), Arc::clone(&high), lost));
+        tokio::spawn(carry(from_high, Arc::clone(&high), Arc::clone(&low), lost));
         (low, high)
     }
 

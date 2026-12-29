@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 pub use config::CloudConfig;
 use https::Http;
 use identity::{Account, Credentials, Files, Identity, Stored};
+pub use mesh::channel;
 pub use mesh::{CloudHost, Mesh, MeshError, PeerContext};
 use registry::{DeviceInfo, Registry, RegistryError};
 
