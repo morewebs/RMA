@@ -983,25 +983,15 @@ impl Supervisor {
         self.registry.read().expect("registry lock").is_fixture(id)
     }
 
-    /// Subscribe to the live event stream (serialized event JSON).
     /// Syncs a private chat to the user's other devices: it keeps running
-    /// here, now as a synced chat, and every device copies it whole.
+    /// here, now as a synced chat, and every device copies it whole. A plan
+    /// account or model connection stays on the executor like any other.
     pub fn sync_session(
         &self,
         id: &SessionId,
         me: openremote_core::DeviceId,
     ) -> Result<Session, SupervisorError> {
         let mut session = self.session(id)?;
-        if session
-            .app_account_id
-            .as_deref()
-            .is_some_and(|id| self.is_plan_account(id))
-            || self.on_chatgpt(&session)
-        {
-            return Err(SupervisorError::Conflict(
-                "ChatGPT plan chats stay on this computer.".into(),
-            ));
-        }
         match session.executor {
             Some(runner) if runner == me => {
                 self.sync_workers_of(id, me)?;
@@ -1020,20 +1010,14 @@ impl Supervisor {
         self.session(id)
     }
 
-    /// A synced chat's workers sync with it, those it started before too. One
-    /// on a ChatGPT plan stays on this computer, as any such chat does.
+    /// A synced chat's workers sync with it, including those it started before.
     fn sync_workers_of(
         &self,
         lead: &SessionId,
         me: openremote_core::DeviceId,
     ) -> Result<(), SupervisorError> {
         for mut worker in self.chats_under(lead) {
-            let on_plan = worker
-                .app_account_id
-                .as_deref()
-                .is_some_and(|id| self.is_plan_account(id))
-                || self.on_chatgpt(&worker);
-            if worker.executor.is_some() || on_plan {
+            if worker.executor.is_some() {
                 continue;
             }
             worker.executor = Some(me);
@@ -3046,9 +3030,7 @@ impl Supervisor {
                 .as_deref()
                 .is_some_and(|id| self.is_plan_account(id))
         {
-            return Err(SupervisorError::Conflict(
-                "ChatGPT plan chats run locally. Turn off Cloud for this chat.".into(),
-            ));
+            return Err(SupervisorError::Conflict(connections::START_LOCAL.into()));
         }
         let (endpoint_id, app_account_id) =
             self.chatgpt_mode(harness, endpoint_id, app_account_id, executor.is_some())?;

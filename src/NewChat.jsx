@@ -2421,7 +2421,7 @@ function NewChatPage({
         <span className="pv">{signedOut?.label}</span> is signed out{signedOutPlan ? ' of ChatGPT' : ''}.
       </BoxNotice>
       <BoxNotice open={planSelected} kind="note" actions={<ChatGPTUsageLink className="cv-notice-act" />}>
-        Using your ChatGPT plan. Chats stay on this computer.{planOnlyTalks ? ' Coding tools and plugins are off right now.' : ''}
+        Using your ChatGPT plan. This chat starts in Local. Choose Move to Cloud in the chat menu to use it on your other devices.{planOnlyTalks ? ' Coding tools and plugins are off right now.' : ''}
       </BoxNotice>
       <BoxNotice open={providerAccounts && Boolean(accountState.error)} actions={(
         <button type="button" className="cv-notice-act" onClick={accountState.refresh}>Try again</button>

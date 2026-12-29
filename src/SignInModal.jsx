@@ -462,7 +462,7 @@ function SignInAttempt({ harnessId, onDone, onRetry, method, signIn: signInKind,
             {plan ? 'Preparing the ChatGPT sign-in page…' : typedMethod === 'browser_oauth' ? 'Getting the sign-in link…' : 'Waiting for a device code…'}
           </p>}
           {firstPlanSignIn && settled?.ok && <>
-            <p className="si-hint">Chats on your ChatGPT plan stay on this computer.</p>
+            <p className="si-hint">Your ChatGPT sign-in stays on this computer. You can move individual chats to Cloud.</p>
             <ChatGPTUsageLink className="si-key-help" />
           </>}
           {address && (

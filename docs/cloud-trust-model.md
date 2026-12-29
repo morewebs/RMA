@@ -622,6 +622,11 @@ refused on every path, route and note alike, is touching a private chat.
 
 - Reading private chats or listing all chats (`GET /sessions`, `GET /sessions/{id}`,
   `GET /sessions/{id}/events`), and `POST /sessions/{id}/sync`.
+  **Move to Cloud** is a local decision, including for a ChatGPT plan chat.
+  The transcript and worker chats sync like any other chat, including tool
+  output and opaque source IDs. A trusted phone can drive the synced chat
+  through the Chat tier. The executor keeps the plan credentials and runs
+  inference. Sync does not grant access to select or manage the plan itself.
 - Adding a model server (`POST /connections`), looking for local ones (`POST /connections/detect`), and
   every read and change of a ChatGPT plan connection.
 - Moving a server saved in Dictation's settings to Models, or seeing that there is one to move
