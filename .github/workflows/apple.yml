@@ -133,7 +133,7 @@ jobs:
           RMA_SIM_KEEP_BOOTED: '1'
       - name: the dev app on an iPhone simulator
         run: PATH="/bin:$PATH" scripts/apple/ios-sim-check.sh dev "$RUNNER_TEMP/ios-sim-check/dev"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: ios-sim-check
@@ -196,7 +196,7 @@ jobs:
           fi
       - name: the Mac app, started as Finder starts it
         run: PATH="/bin:$PATH" scripts/apple/mac-check.sh "$RUNNER_TEMP/mac-check"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: mac-check
