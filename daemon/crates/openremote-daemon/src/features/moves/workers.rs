@@ -42,6 +42,8 @@ const COPY: Duration = Duration::from_secs(20);
 const FETCH: Duration = Duration::from_secs(15 * 60);
 /// After a start, the other machines are not there at once.
 const SETTLE: Duration = Duration::from_secs(15);
+/// How often the workers elsewhere are looked after.
+const BEAT: Duration = Duration::from_secs(20);
 
 pub(super) fn start_up(app: &Weak<App>) {
     if let Some(app) = app.upgrade() {
@@ -53,6 +55,11 @@ pub(super) fn start_up(app: &Weak<App>) {
         tokio::time::sleep(SETTLE).await;
         if let Some(app) = app.upgrade() {
             app.supervisor.far_catch_up();
+        }
+        while let Some(app) = app.upgrade() {
+            app.supervisor.far_beat().await;
+            drop(app);
+            tokio::time::sleep(BEAT).await;
         }
     });
 }
@@ -148,12 +155,14 @@ impl FarMachines for Far {
                 Some(folder) => Some(repo::glance(folder, ask.base.as_deref()).await?),
                 None => None,
             };
+            // A folder that cannot go is found out about either way.
+            let shown = glance.as_ref().filter(|_| !ask.app_only);
             let question = Ask {
                 app: ask.app,
                 model: ask.model,
                 effort: ask.effort,
-                repo: glance.as_ref().map(|glance| glance.repo.clone()),
-                trail: glance.as_ref().map_or_else(Vec::new, |g| g.trail.clone()),
+                repo: shown.map(|glance| glance.repo.clone()),
+                trail: shown.map_or_else(Vec::new, |glance| glance.trail.clone()),
             };
             let header = json!({"op": WORKER, "step": "look"});
             let answer: Answer = send::put(&app, machine, &header, &question).await?;

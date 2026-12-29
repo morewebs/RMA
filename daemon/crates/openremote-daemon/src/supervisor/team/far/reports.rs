@@ -3,16 +3,17 @@
 //! machine, however long that one was away. There it is handed on like the
 //! report of any worker, with the work fetched before it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-use openremote_core::{EventPayload, Session, SessionId};
+use openremote_core::{DeviceId, EventPayload, Session, SessionId};
 use serde::{Deserialize, Serialize};
 
 use super::super::{Pending, SHORTENED, lock_recovering, name_of};
 use super::Brought;
+use super::away::Away;
 use crate::supervisor::Supervisor;
 
 /// How long after a turn over there its report may take to come.
@@ -25,9 +26,16 @@ const FETCH_AFTER: [u64; 3] = [0, 3, 10];
 #[serde(default)]
 pub(super) struct Kept {
     /// The last report of each worker that its lead was given.
-    heard: HashMap<SessionId, u64>,
+    pub(super) heard: HashMap<SessionId, u64>,
+    /// The workers that were sent, from before each one left.
+    pub(super) away: HashMap<SessionId, Away>,
     /// The permission a worker's machine still has to be told of.
     pub(super) follow: HashMap<SessionId, String>,
+    /// Workers whose machine still has to hear that they stop, and whether
+    /// at once.
+    pub(super) stop: HashMap<SessionId, bool>,
+    /// Workers whose machine is out of reach.
+    pub(super) lost: HashSet<SessionId>,
 }
 
 /// What the leads here know of their workers on other machines.
@@ -38,6 +46,10 @@ pub(in crate::supervisor::team) struct Told {
     due: StdMutex<HashMap<SessionId, Instant>>,
     /// One report of a worker is handed on after the other.
     gates: StdMutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
+    /// And its machine is told one thing after the other.
+    pub(super) turns: StdMutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
+    /// Since when machines with workers are out of reach.
+    pub(super) unreached: StdMutex<HashMap<DeviceId, Instant>>,
 }
 
 impl Told {
@@ -52,6 +64,8 @@ impl Told {
             kept: StdMutex::new(kept),
             due: StdMutex::default(),
             gates: StdMutex::default(),
+            turns: StdMutex::default(),
+            unreached: StdMutex::default(),
         }
     }
 
@@ -79,12 +93,18 @@ impl Told {
         lock_recovering(&self.gates).remove(chat);
         let known = {
             let kept = lock_recovering(&self.kept);
-            kept.heard.contains_key(chat) || kept.follow.contains_key(chat)
+            kept.away.contains_key(chat)
+                || kept.heard.contains_key(chat)
+                || kept.follow.contains_key(chat)
+                || kept.stop.contains_key(chat)
         };
         if known {
             self.change(|kept| {
+                kept.away.remove(chat);
                 kept.heard.remove(chat);
                 kept.follow.remove(chat);
+                kept.stop.remove(chat);
+                kept.lost.remove(chat);
             });
         }
     }
@@ -149,10 +169,13 @@ impl Supervisor {
     }
 
     /// Whether a chat is a worker of this machine's on another one.
-    fn led_from_here(&self, worker: &Session) -> bool {
+    pub(super) fn led_from_here(&self, worker: &Session) -> bool {
         let me = self.with_store(|s| s.this_device());
         let link = worker.parent.as_ref();
-        me.is_some() && link.is_some_and(|link| link.device == me) && self.runs_elsewhere(worker)
+        me.is_some()
+            && link.is_some_and(|link| link.device == me)
+            && self.runs_elsewhere(worker)
+            && self.team.told.is_ours(worker)
     }
 
     /// The copy of a chat brought something new: a turn that ended, a report.
@@ -262,22 +285,14 @@ impl Supervisor {
         ))
     }
 
-    /// Hands on the reports that came just before RMA last closed, and tells
-    /// machines what they still have to be told.
+    /// Hands on the reports that came just before RMA last closed.
     pub(crate) fn far_catch_up(&self) {
         let Some(this) = self.this.upgrade() else {
             return;
         };
         let sessions = self.sessions();
-        let gone = |id: &SessionId| !sessions.iter().any(|s| s.id == *id);
-        let follow: Vec<SessionId> = self.team.told.change(|kept| {
-            kept.heard.retain(|id, _| !gone(id));
-            kept.follow.retain(|id, _| !gone(id));
-            kept.follow.keys().copied().collect()
-        });
-        for worker in follow {
-            tokio::spawn(Arc::clone(&this).lead_far(worker));
-        }
+        let there: HashSet<SessionId> = sessions.iter().map(|s| s.id).collect();
+        self.team.told.tidy(|id| there.contains(id));
         for worker in sessions.iter().filter(|s| self.led_from_here(s)) {
             tokio::spawn(Arc::clone(&this).hear(worker.id));
         }

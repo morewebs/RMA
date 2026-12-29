@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
+use openremote_core::model::PERMISSION_MANUAL;
 use openremote_core::{
     EventPayload, Harness, Origin, ParentLink, QueuedMessage, Session, SessionId, SessionStatus,
     TurnOutcome, now_ms, title_from,
@@ -259,23 +260,18 @@ impl TeamSettings {
                             .collect::<Result<_, _>>()?
                     }
                 }
+                // Only those named change: an answer in a chat may have come
+                // since the console read the others.
+                "machines" if reset => next.machines.clear(),
                 "machines" => {
-                    next.machines = if reset {
-                        BTreeMap::new()
-                    } else {
-                        let named = value
-                            .as_object()
-                            .ok_or("machines says true or false per machine")?;
-                        named
-                            .iter()
-                            .filter(|(_, allowed)| !allowed.is_null())
-                            .map(|(machine, allowed)| {
-                                allowed
-                                    .as_bool()
-                                    .map(|allowed| (machine.clone(), allowed))
-                                    .ok_or("machines says true or false per machine")
-                            })
-                            .collect::<Result<_, _>>()?
+                    let wrong = "machines says true, false or null per machine";
+                    for (machine, allowed) in value.as_object().ok_or(wrong)? {
+                        if allowed.is_null() {
+                            next.machines.remove(machine);
+                        } else {
+                            let allowed = allowed.as_bool().ok_or(wrong)?;
+                            next.machines.insert(machine.clone(), allowed);
+                        }
                     }
                 }
                 _ => {}
@@ -1017,6 +1013,21 @@ impl TreeStop {
             .filter(|m| m.outcome == "stopped")
             .count()
     }
+
+    /// How it went, for the agent that asked: `words` for those it stopped,
+    /// and each one it did not.
+    fn said(&self, words: String) -> Result<String, String> {
+        let left = self.members.iter().filter_map(|member| {
+            let why = member.reason.as_deref()?;
+            Some(format!("\"{}\" did not stop: {why}", member.title))
+        });
+        let left: Vec<String> = left.collect();
+        match (left.is_empty(), self.stopped()) {
+            (true, _) => Ok(words),
+            (false, 0) => Err(left.join("\n")),
+            (false, _) => Ok(format!("{words}\n{}", left.join("\n"))),
+        }
+    }
 }
 
 impl Supervisor {
@@ -1061,7 +1072,8 @@ impl Supervisor {
         // A worker would do what a read-only chat may not: it starts none,
         // and sets none to work, but may still read its workers and report.
         let read_only = read_only(session);
-        let spawn = !read_only && tree.depth(id) < settings.max_depth;
+        let deeper = tree.depth(id) < settings.max_depth && !self.led_from_afar(session);
+        let spawn = !read_only && deeper;
         let has_workers = tree.children.contains_key(id);
         Offer {
             spawn,
@@ -1539,7 +1551,10 @@ impl Supervisor {
             BriefTools {
                 report: settings.tools,
                 rides_mcp,
-                spawn: acts && settings.tools && hired.depth < settings.max_depth,
+                spawn: acts
+                    && settings.tools
+                    && hired.depth < settings.max_depth
+                    && hired.apart.is_none(),
                 // Those beside it are on its lead's machine.
                 sideways: acts
                     && rides_mcp
@@ -1770,6 +1785,14 @@ impl Supervisor {
         }
         let lead = self.live_caller(caller)?;
         refuse_read_only(&lead, "start workers")?;
+        // The limits of a team are kept where its lead runs, which would not
+        // see these in time.
+        if self.led_from_afar(&lead) {
+            return Err(
+                "You cannot start workers: your lead is on another machine and starts all of its team. Do the work yourself, or say in your report what you need."
+                    .into(),
+            );
+        }
         if self.branch_stopped_since(caller, began) {
             return Err(STOPPED_BEFORE_START.into());
         }
@@ -1777,9 +1800,10 @@ impl Supervisor {
     }
 
     /// How many workers run under `lead`, and agents in the team it is in.
-    /// Those on their way to another machine count too.
+    /// Those on their way to another machine count too, and those on a machine
+    /// that is out of reach do not.
     fn running(&self, tree: &Tree, lead: &SessionId) -> (u32, u32) {
-        let alive = |s: &&Session| s.status.is_alive();
+        let alive = |s: &&Session| s.status.is_alive() && !self.team.told.is_out(&s.id);
         let root = tree.root(lead);
         let beside = tree.children.get(lead).into_iter().flatten();
         let mut beside = beside.filter_map(|c| tree.get(c)).filter(alive).count();
@@ -2010,10 +2034,11 @@ impl Supervisor {
         let active = |tree: &Tree| {
             self.any_report_due(&team)
                 || team.iter().any(|id| {
-                    tree.get(id).is_some_and(|s| {
-                        (s.status == SessionStatus::Starting && !self.awaits_words(s))
-                            || self.turn_running(id).unwrap_or(false)
-                    })
+                    !self.team.told.is_out(id)
+                        && tree.get(id).is_some_and(|s| {
+                            (s.status == SessionStatus::Starting && !self.awaits_words(s))
+                                || self.turn_running(id).unwrap_or(false)
+                        })
                 })
         };
         let mut user_wanted_since: Option<Instant> = None;
@@ -2426,9 +2451,9 @@ impl Supervisor {
         let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, false)?.clone();
-        let stopped = self.stop_tree(&target.id, true).await.stopped();
+        let stop = self.stop_tree(&target.id, true).await;
         self.auto_clean_soon(&target.id);
-        Ok(match stopped {
+        stop.said(match stop.stopped() {
             0 => format!("\"{}\" was not running.", name_of(&target)),
             1 => format!("Stopped \"{}\".", name_of(&target)),
             n => format!(
@@ -2448,8 +2473,9 @@ impl Supervisor {
     /// Stop every running worker under the caller without stopping the caller.
     pub async fn team_stop_all(&self, caller: &SessionId) -> Result<String, String> {
         self.live_caller(caller)?;
-        let stopped = self.stop_team_of(caller).await;
-        Ok(match stopped {
+        let stop = self.stop_tree(caller, false).await;
+        self.auto_clean_soon(caller);
+        stop.said(match stop.stopped() {
             0 => "No workers to stop: none is running or idle.".into(),
             1 => "Stopped 1 worker.".into(),
             n => format!("Stopped {n} workers."),
@@ -2515,6 +2541,12 @@ impl Supervisor {
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, false)?.clone();
         if target.status.is_alive() {
+            if self.team.told.call_off_stop(&target.id) {
+                return Ok(format!(
+                    "\"{}\" goes on: its machine had not heard yet that it should stop.",
+                    name_of(&target)
+                ));
+            }
             return Ok(format!(
                 "\"{}\" is already {} ({}).",
                 name_of(&target),
@@ -2956,14 +2988,6 @@ impl Supervisor {
 
     // ---- the user's side ----
 
-    /// The user stops everyone under a chat (the team bar's Stop all).
-    /// Returns how many were running.
-    pub async fn stop_team_of(&self, lead: &SessionId) -> usize {
-        let stopped = self.stop_tree(lead, false).await.stopped();
-        self.auto_clean_soon(lead);
-        stopped
-    }
-
     /// Stop a chat's whole branch: everything under it that runs, workers
     /// still starting included, and the chat itself with `include_self`.
     /// Roots go first, a level at a time, so no worker stopped here can wake
@@ -3009,8 +3033,8 @@ impl Supervisor {
         if !member.status.is_alive() {
             return StoppedMember::not_running(member.id, name);
         }
-        if let Some(machine) = self.machine_of(member) {
-            return self.stop_far(member, machine, false).await;
+        if self.machine_of(member).is_some() {
+            return self.stop_far(member, false).await;
         }
         match self.stop_only(&member.id).await {
             Ok(_) => StoppedMember::stopped(member.id, name),
@@ -4204,17 +4228,41 @@ impl Supervisor {
             .into_iter()
             .cloned()
             .collect();
+        let leads: Vec<SessionId> = std::iter::once(lead.id)
+            .chain(workers.iter().map(|worker| worker.id))
+            .collect();
+        let seen = |id: &SessionId| leads.contains(id);
+        let mut far = self.team.told.unseen_from(&leads, seen);
         for worker in workers {
+            if self.machine_of(&worker).is_some() {
+                far.push((worker.id, worker.harness));
+                continue;
+            }
             let word = apps
                 .iter()
                 .find(|app| app.id == worker.harness)
                 .filter(|app| self.worker_permission(app, &settings).is_none())
                 .and_then(|app| self.leads_permission(lead, app));
-            let Some(word) = word else { continue };
-            match self.machine_of(&worker) {
-                Some(_) if worker.permission_mode.as_deref() == Some(&word) => {}
-                Some(_) => self.follow_far(&worker, word),
-                None => self.follow_member(&worker.id, word).await,
+            if let Some(word) = word {
+                self.follow_member(&worker.id, word).await;
+            }
+        }
+        // Always told: the copy here may not show yet what the last word did.
+        for (worker, app) in far {
+            let word = match apps.iter().find(|known| known.id == app) {
+                Some(app) if self.worker_permission(app, &settings).is_some() => None,
+                Some(app) => self.far_word(lead, app),
+                // Not an App of this machine. The other one has it.
+                None => {
+                    let own = apps.iter().find(|own| own.id == lead.harness);
+                    let word = lead.permission_mode.as_deref();
+                    let word = word.filter(|_| !self.on_plan(lead));
+                    let word = word.and_then(|word| super::permissions::meant_by(word, own));
+                    Some(word.unwrap_or(PERMISSION_MANUAL).to_string())
+                }
+            };
+            if let Some(word) = word {
+                self.follow_far(worker, word);
             }
         }
     }

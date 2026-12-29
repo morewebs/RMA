@@ -15,7 +15,7 @@ import { pickable } from './harness-manager.js'
 import { permissionModeItems, resolvePermissionWord } from './permission-modes.js'
 import { permissionPickerIcon } from './PermissionIcon.jsx'
 import { otherMachines } from './cloud.js'
-import { ANSWERS, answerFor, answersLine, withAnswer } from './worker-machines.js'
+import { ANSWERS, answerFor, answerPatch, answersLine } from './worker-machines.js'
 import './devices.css'
 import './panels.css'
 import './team.css'
@@ -299,7 +299,7 @@ export default function AgentsSection() {
                   value: ANSWERS.find((row) => row.id === answer).name,
                   items: ANSWERS,
                   selectedId: answer,
-                  onChoose: (next) => change({ machines: withAnswer(settings.machines, machine.id, next) }),
+                  onChoose: (next) => change(answerPatch(machine.id, next)),
                   wide: true,
                 })
               })}

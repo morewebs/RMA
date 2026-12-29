@@ -60,21 +60,27 @@ fn native(app: &Harness) -> bool {
     app.permission_modes.iter().any(|row| row.native)
 }
 
+/// The shared mode a chat's word stands for on its App. What the App's own row
+/// says comes first, as for a plugin's `auto`.
+pub(super) fn meant_by(had: &str, from: Option<&Harness>) -> Option<&'static str> {
+    if from.is_some_and(native) {
+        return None;
+    }
+    from.and_then(|app| {
+        let row = app.permission_modes.iter().find(|row| row.word == had)?;
+        meaning(row, &app.permission_modes)
+    })
+    .or_else(|| shared_word(had))
+}
+
 /// The word that means in `to` what `had` meant in `from`. Where `to` lacks
 /// that mode, the one that allows most of those that allow less. None when
 /// nothing carries: `to` then runs with its own default.
 pub(super) fn carried(had: Option<&str>, from: Option<&Harness>, to: &Harness) -> Option<String> {
-    if from.is_some_and(native) || native(to) {
+    if native(to) {
         return None;
     }
-    let had = had?;
-    // What the App's own row says comes first, as for a plugin's `auto`.
-    let wanted = from
-        .and_then(|app| {
-            let row = app.permission_modes.iter().find(|row| row.word == had)?;
-            meaning(row, &app.permission_modes)
-        })
-        .or_else(|| shared_word(had))?;
+    let wanted = meant_by(had?, from)?;
     let rows = &to.permission_modes;
     let meant = |row: &&PermissionWord| meaning(row, rows);
     rows.iter()

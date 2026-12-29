@@ -5789,6 +5789,13 @@ impl Supervisor {
                 "the decision is no longer pending".into(),
             ));
         }
+        // It holds for every agent of this computer, not only for the chat
+        // that was handed on.
+        if by.is_some() && team::far::machine_asked(&decision).is_some() {
+            return Err(SupervisorError::Conflict(
+                "Only the owner of this chat can say which machines its agents use.".into(),
+            ));
+        }
         let harness_ref = decision.harness_ref.clone().ok_or_else(|| {
             SupervisorError::Conflict("the decision has no harness reference".into())
         })?;

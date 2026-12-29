@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { ALLOW, ASK, DENY, answerFor, answersLine, withAnswer } from './worker-machines.js'
+import { ALLOW, ASK, DENY, answerFor, answerPatch, answersLine } from './worker-machines.js'
 
 test('a machine nobody answered for asks first', () => {
   assert.equal(answerFor({ a: true, b: false }, 'a'), ALLOW)
@@ -9,12 +9,10 @@ test('a machine nobody answered for asks first', () => {
   assert.equal(answerFor(undefined, 'c'), ASK)
 })
 
-test('changing one answer keeps the others, and asking first takes it off the list', () => {
-  const machines = { a: true, gone: false }
-  assert.deepEqual(withAnswer(machines, 'b', DENY), { a: true, gone: false, b: false })
-  assert.deepEqual(withAnswer(machines, 'a', ASK), { gone: false })
-  assert.deepEqual(withAnswer(undefined, 'a', ALLOW), { a: true })
-  assert.deepEqual(machines, { a: true, gone: false })
+test('a change names its own machine only, and asking first takes the answer back', () => {
+  assert.deepEqual(answerPatch('a', ALLOW), { machines: { a: true } })
+  assert.deepEqual(answerPatch('a', DENY), { machines: { a: false } })
+  assert.deepEqual(answerPatch('a', ASK), { machines: { a: null } })
 })
 
 test('the answers read as one line', () => {

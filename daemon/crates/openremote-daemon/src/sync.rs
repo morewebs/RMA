@@ -340,22 +340,20 @@ pub async fn apply_tombstone(app: &Arc<App>, id: SessionId, stone: Tombstone) {
     }
     let applied = {
         let mut store = lock_recovering(&app.store);
-        let ran_here = store
-            .session(&id)
-            .ok()
-            .filter(|s| store.executes_here(s))
-            .cloned();
+        let chat = store.session(&id).ok().cloned();
         let applied = if running_here {
             store.tombstone_checked_after_stop(id, stone)
         } else {
             store.tombstone_checked(id, stone)
         };
-        applied.unwrap_or(false).then_some(ran_here)
+        applied.unwrap_or(false).then_some(chat)
     };
-    let Some(ran_here) = applied else {
+    let Some(chat) = applied else {
         return;
     };
-    if let Some(worker) = ran_here {
+    // One of another machine is only a copy here, but a lead's folder may
+    // hold what it brought.
+    if let Some(worker) = chat {
         app.supervisor.clean_deleted_soon(worker);
     }
     app.sync.forget(id);

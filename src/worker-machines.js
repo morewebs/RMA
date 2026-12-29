@@ -16,11 +16,10 @@ export function answerFor(machines, id) {
   return said === true ? ALLOW : said === false ? DENY : ASK
 }
 
-/** Every answer as the daemon takes them, with one changed. The others stay,
- *  those for machines the account no longer lists included. */
-export function withAnswer(machines, id, answer) {
-  const { [id]: _, ...rest } = machines ?? {}
-  return answer === ASK ? rest : { ...rest, [id]: answer === ALLOW }
+/** One answer as the daemon takes it. It leaves the others as they are: one
+ *  given in a chat may be newer than what this screen read. */
+export function answerPatch(id, answer) {
+  return { machines: { [id]: answer === ASK ? null : answer === ALLOW } }
 }
 
 /** The answers in one line, for the machines on the list. */

@@ -1347,7 +1347,14 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       if (path === '/files') return reply(res, { entries: ['README.md', 'src/App.jsx', 'src/sidebar.css'].filter(p => p.toLowerCase().includes((url.searchParams.get('q') ?? '').toLowerCase())).map(path => ({ path, kind: 'file' })) })
       if (path === '/fs/dirs') return reply(res, { path: url.searchParams.get('path') || '/preview', home: '/preview', parent: '/', dirs: projects.map(p => ({ name: p.name, path: p.folders[0] })) })
       if (path === '/agents/settings') {
-        if (method === 'POST') Object.assign(agentSettings, body)
+        if (method === 'POST') {
+          const { machines, ...rest } = body
+          Object.assign(agentSettings, rest)
+          for (const [id, said] of Object.entries(machines ?? {})) {
+            if (said === null) delete agentSettings.machines[id]
+            else agentSettings.machines[id] = said
+          }
+        }
         return reply(res, agentSettings)
       }
       const pairingSnapshot = () => {

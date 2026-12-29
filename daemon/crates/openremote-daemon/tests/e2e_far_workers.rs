@@ -175,6 +175,8 @@ async fn a_worker_on_another_machine_brings_its_work_back() {
     let chat = session(&machine, &worker).await;
     assert_eq!(chat["parent"]["chat"], lead.as_str(), "{chat}");
     assert_eq!(chat["parent"]["device"], desk_id.as_str(), "{chat}");
+    // It is told its permission, and does not take what its machine has set.
+    assert_eq!(chat["permission_mode"], "manual", "{chat}");
     let folder = PathBuf::from(chat["workspace"].as_str().unwrap());
     assert!(!folder.starts_with(&there), "{chat}");
     assert_eq!(git(&folder, &["log", "-1", "--format=%s"]), "second");
@@ -232,6 +234,22 @@ async fn a_worker_on_another_machine_brings_its_work_back() {
     assert!(refused.body["error"].is_string(), "{}", refused.raw);
     assert_eq!(session(&machine, &own).await["status"], "idle");
 
+    // Its permission goes with its lead's.
+    let less = json!({"request_id": rid(), "permission_mode": "accept_edits"});
+    let less = call(
+        &desk,
+        "POST",
+        &format!("/sessions/{lead}/settings"),
+        Some(less),
+    )
+    .await;
+    assert_eq!(less.status, 200, "{}", less.raw);
+    until("the worker has it too", || async {
+        let chat = session(&machine, &worker).await;
+        (chat["permission_mode"] == "accept_edits").then_some(())
+    })
+    .await;
+
     // It is stopped and cleaned from here. The branch stays.
     let (error, text) = tool(&desk, &lead, "agents_stop", json!({"agent": worker})).await;
     assert!(!error, "{text}");
@@ -250,6 +268,18 @@ async fn a_worker_on_another_machine_brings_its_work_back() {
     assert_eq!(no.status, 200, "{}", no.raw);
     let (error, text) = tool(&desk, &lead, "agents_spawn", start("Never")).await;
     assert!(error && text.contains("does not allow"), "{text}");
+
+    // Once its chat is deleted, only the branch keeps its work here.
+    let kept = format!("refs/rma/workers/{worker}");
+    let kept = || git(here, &["for-each-ref", &kept]);
+    assert_ne!(kept(), "");
+    let gone = call(&desk, "DELETE", &format!("/sessions/{worker}"), None).await;
+    assert!(matches!(gone.status, 200 | 204), "{}", gone.raw);
+    until("its work is let go of", || async {
+        kept().is_empty().then_some(())
+    })
+    .await;
+    assert_eq!(at(":note.txt"), "note");
 }
 
 #[tokio::test]

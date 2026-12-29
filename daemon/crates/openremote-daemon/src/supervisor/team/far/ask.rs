@@ -9,7 +9,7 @@ use openremote_core::{
     Decision, DecisionId, DecisionKind, DecisionState, DeviceId, EventPayload, SessionId,
     SessionStatus, now_ms,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Map, json};
 
 use super::super::STOPPED_BEFORE_START;
 use super::FarMachine;
@@ -29,7 +29,7 @@ pub(in crate::supervisor) fn machine_asked(decision: &Decision) -> Option<Device
     (named == machine).then(|| DeviceId::parse(machine))?
 }
 
-fn not_allowed(name: &str) -> String {
+pub(super) fn not_allowed(name: &str) -> String {
     format!(
         "The user does not allow agents to start workers on {name} (Settings > Worker chats). Start the worker on this machine, or do the work yourself."
     )
@@ -174,14 +174,8 @@ impl Supervisor {
         machine: &DeviceId,
         choice: &str,
     ) -> Result<(), SupervisorError> {
-        let mut machines: Map<String, Value> = self
-            .team_settings()
-            .machines
-            .into_iter()
-            .map(|(id, allowed)| (id, json!(allowed)))
-            .collect();
-        machines.insert(machine.to_string(), json!(choice == ALLOW));
-        let patch = Map::from_iter([("machines".to_string(), Value::Object(machines))]);
+        let answer = json!({machine.to_string(): choice == ALLOW});
+        let patch = Map::from_iter([("machines".to_string(), answer)]);
         self.change_team_settings(&patch).map(|_| ())
     }
 }

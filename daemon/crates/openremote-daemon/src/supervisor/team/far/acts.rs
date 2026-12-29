@@ -9,11 +9,10 @@ use openremote_core::{DeviceId, Session, SessionId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::super::{
-    CleanError, DiffAsk, Sent, StoppedMember, Tree, known_word, lock_recovering, name_of,
-};
+use super::super::{CleanError, DiffAsk, Sent, Tree, known_word, name_of};
 use super::{Brought, FarMachines};
 use crate::supervisor::Supervisor;
+use crate::supervisor::permissions::carried;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
@@ -50,7 +49,7 @@ pub(crate) struct AsLead {
     pub act: LeadAct,
 }
 
-const NOT_YOURS: &str = "no such agent in your team";
+pub(super) const NOT_YOURS: &str = "no such agent in your team";
 
 fn done(text: String) -> Value {
     json!({"ok": text})
@@ -80,7 +79,7 @@ fn clean_answer(result: Result<String, CleanError>) -> Value {
 }
 
 /// What the other machine said, as text.
-fn text_of(value: &Value) -> Result<String, String> {
+pub(super) fn text_of(value: &Value) -> Result<String, String> {
     match (value["ok"].as_str(), value["error"].as_str()) {
         (Some(text), _) => Ok(text.to_string()),
         (None, Some(why)) => Err(why.to_string()),
@@ -161,6 +160,8 @@ impl Supervisor {
         }
     }
 
+    /// Has a machine do something, once it was told all it should know: a
+    /// worker takes no more work with a permission its lead lost.
     async fn act_far(
         &self,
         lead: &SessionId,
@@ -168,19 +169,8 @@ impl Supervisor {
         machine: DeviceId,
         act: LeadAct,
     ) -> Result<Value, String> {
-        let far = self.far()?;
-        let away = self.others().into_iter().find(|m| m.id == machine);
-        if let Some(away) = away.filter(|m| !m.online) {
-            return Err(format!("{} is offline.", away.name));
-        }
-        let ask = AsLead {
-            lead: *lead,
-            title: self.session(lead).map(|s| name_of(&s)).unwrap_or_default(),
-            compact: self.team_settings().compact_tools,
-            act,
-        };
-        let asked = far.act(machine, worker, ask).await;
-        asked.map_err(|why| format!("{} did not do it: {why}", self.machine_name(&machine)))
+        self.settle(&worker).await?;
+        self.tell(lead, worker, machine, act).await
     }
 
     /// Has the machine of a worker do something for its lead here.
@@ -219,23 +209,6 @@ impl Supervisor {
         })
     }
 
-    pub(in super::super) async fn stop_far(
-        &self,
-        worker: &Session,
-        machine: DeviceId,
-        force: bool,
-    ) -> StoppedMember {
-        let name = name_of(worker);
-        let lead = worker.parent.as_ref().map_or(worker.id, |link| link.chat);
-        let act = LeadAct::Stop { force };
-        match self.ask_far(&lead, worker, machine, act).await {
-            // One that a stop of its lead took along a moment ago was
-            // stopped all the same.
-            Ok(_) => StoppedMember::stopped(worker.id, name),
-            Err(why) => StoppedMember::failed(worker.id, name, why),
-        }
-    }
-
     /// The commits and changes of a worker on another machine, brought into
     /// the repository its lead works in.
     pub(in super::super) async fn bring_work(
@@ -256,40 +229,12 @@ impl Supervisor {
     ) -> Option<(Arc<dyn FarMachines>, PathBuf)> {
         let me = self.with_store(|s| s.this_device())?;
         let link = worker.parent.as_ref()?;
-        if link.device != Some(me) || link.worktree_branch.is_none() {
+        let ours = link.device == Some(me) && self.team.told.is_ours(worker);
+        if !ours || link.worktree_branch.is_none() {
             return None;
         }
         let folder = self.session(&link.chat).ok()?.workspace?;
         Some((Arc::clone(self.far().ok()?), folder))
-    }
-
-    /// Gives a worker's machine the permission its lead has now. One that is
-    /// away gets it once it is back.
-    pub(in super::super) fn follow_far(&self, worker: &Session, word: String) {
-        let Some(this) = self.this.upgrade() else {
-            return;
-        };
-        self.team.told.follow(worker.id, word);
-        let worker = worker.id;
-        tokio::spawn(async move { this.lead_far(worker).await });
-    }
-
-    pub(super) async fn lead_far(self: Arc<Self>, worker: SessionId) {
-        let mut pause = 5;
-        while let Some(word) = self.team.told.to_follow(&worker) {
-            let found = self.session(&worker).ok();
-            let reached = found.and_then(|w| Some((self.machine_of(&w)?, w.parent?.chat)));
-            let Some((machine, lead)) = reached else {
-                return self.team.told.followed(&worker, &word);
-            };
-            let act = LeadAct::Permission { word: word.clone() };
-            if self.act_far(&lead, worker, machine, act).await.is_ok() {
-                self.team.told.followed(&worker, &word);
-                continue;
-            }
-            tokio::time::sleep(std::time::Duration::from_secs(pause)).await;
-            pause = (pause * 2).min(120);
-        }
     }
 
     /// Does what the lead of a worker asks from another machine, `peer`.
@@ -344,7 +289,11 @@ impl Supervisor {
             LeadAct::Permission { word } => {
                 let apps = self.harnesses();
                 let app = apps.iter().find(|app| app.id == target.harness);
-                if let Some(word) = app.and_then(|app| known_word(app, &word)) {
+                // A lead's machine without this App sends its own word.
+                let word = app.and_then(|app| {
+                    known_word(app, &word).or_else(|| carried(Some(&word), None, app))
+                });
+                if let Some(word) = word {
                     self.follow_member(&target.id, word).await;
                 }
                 done(String::new())
@@ -363,8 +312,8 @@ impl Supervisor {
         let running = running.filter(|member| member.status.is_alive());
         futures_util::future::join_all(running.map(|member| async move {
             match self.machine_of(member) {
-                Some(machine) => {
-                    self.stop_far(member, machine, true).await;
+                Some(_) => {
+                    self.stop_far(member, true).await;
                 }
                 None => {
                     let _ = self.force_stop_only(&member.id).await;
@@ -372,25 +321,6 @@ impl Supervisor {
             }
         }))
         .await;
-    }
-}
-
-impl super::reports::Told {
-    fn follow(&self, worker: SessionId, word: String) {
-        self.change(|kept| kept.follow.insert(worker, word));
-    }
-
-    fn to_follow(&self, worker: &SessionId) -> Option<String> {
-        lock_recovering(&self.kept).follow.get(worker).cloned()
-    }
-
-    /// Unless another word came meanwhile.
-    fn followed(&self, worker: &SessionId, word: &str) {
-        self.change(|kept| {
-            if kept.follow.get(worker).is_some_and(|now| now == word) {
-                kept.follow.remove(worker);
-            }
-        });
     }
 }
 

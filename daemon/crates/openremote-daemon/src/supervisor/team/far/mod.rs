@@ -5,31 +5,39 @@
 //! The worker is a chat of the machine it runs on. It gets the lead's commits
 //! in a worktree of its own there, says what it has to say in its own chat,
 //! whose copy brings it back ([`reports`]), and does what its lead's machine
-//! asks of it ([`acts`]).
+//! asks of it ([`acts`]). Every worker that was sent is written down ([`away`]).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering as AtomicOrdering;
 
 use futures_util::future::BoxFuture;
+use openremote_core::model::PERMISSION_MANUAL;
 use openremote_core::{DeviceId, Harness, ParentLink, Session, SessionId, now_ms};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
     Hired, SpawnRequest, SpawnTurn, Start, TeamSettings, Tree, Unstarted, WorktreeCreated,
-    drop_worktree, lock_recovering, make_worker_worktree, name_of, one_line, refuse_start,
-    started_as, stopped_while_starting, title_from,
+    drop_worktree, known_word, lock_recovering, make_worker_worktree, name_of, one_line,
+    refuse_start, started_as, stopped_while_starting, title_from,
 };
 use crate::supervisor::Supervisor;
+use crate::supervisor::permissions::carried;
 
 mod acts;
 mod ask;
+mod away;
 mod reports;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use acts::{AsLead, LeadAct};
 pub(in crate::supervisor) use ask::machine_asked;
 pub(super) use reports::Told;
+
+use ask::not_allowed;
+use away::Away;
 
 /// Another machine of the user's.
 #[derive(Clone, Debug)]
@@ -49,6 +57,9 @@ pub(crate) struct FarAsk {
     pub folder: Option<PathBuf>,
     /// What the worker starts from, when not from the lead's own commit.
     pub base: Option<String>,
+    /// Only the App is asked about: the user has not said yet that the
+    /// machine may know of the project.
+    pub app_only: bool,
 }
 
 /// What it would be like there.
@@ -315,17 +326,21 @@ impl Supervisor {
                 Some(base) if !base.is_empty() => Some(super::validate_git_ref(base)?),
                 _ => None,
             },
+            app_only: self.machine_answer(&machine.id).is_none(),
         };
-        let place = far.look(machine.id, ask.clone()).await?;
-        self.far_permission(request, &lead, &place.app, &settings)?;
-
-        start.goes_on(still_asking(name));
+        if ask.app_only {
+            // Nobody is asked about what cannot work anyway.
+            let place = far.look(machine.id, ask.clone()).await?;
+            self.far_permission(request, &lead, &place.app, &settings)?;
+            start.goes_on(still_asking(name));
+        }
         let private = lead.executor.is_none();
         self.may_use(caller, machine, private, began).await?;
         start.goes_on(still_sending(name));
+        ask.app_only = false;
+        let place = far.look(machine.id, ask.clone()).await?;
 
         // The user may have taken their time, and changed more than this.
-        let id = SessionId::new();
         let turn = SpawnTurn::take(&self.team.spawn_gates, root).await;
         let (lead, settings, depth) = match checked()? {
             Checked::Fine(lead, settings, depth) => (*lead, settings, depth),
@@ -333,6 +348,27 @@ impl Supervisor {
                 return Ok((existing.id, self.replay_answer(&existing)));
             }
         };
+        if self.machine_answer(&machine.id) == Some(false) {
+            return Err(not_allowed(name));
+        }
+        // The same start may have got there without a word of it. It gets the
+        // same worker, since a machine takes in no chat it has.
+        let told = &self.team.told;
+        let id = told
+            .sent_before(caller, machine.id, start_id.as_deref())
+            .unwrap_or_else(SessionId::new);
+        told.sent(
+            id,
+            Away {
+                machine: machine.id,
+                lead: *caller,
+                app: place.app.id.clone(),
+                start_id: start_id.clone(),
+                at: now_ms(),
+            },
+        );
+        // Read once it is written down: a change from here on follows it.
+        let lead = self.session(caller).unwrap_or(lead);
         let permission = self.far_permission(request, &lead, &place.app, &settings)?;
         lock_recovering(&self.team.leaving).push((*caller, id));
         let leaving = Leaving {
@@ -375,12 +411,15 @@ impl Supervisor {
         let sent = far.send(machine.id, worker).await;
         drop(leaving);
         if self.far_start_over(caller, began) {
-            if let Ok(worker) = self.session(&id) {
-                self.stop_member(&worker).await;
+            // Also when nothing was heard of it: it may have arrived.
+            if let Err(why) = self.stop_there(&id, false).await {
+                eprintln!("team: worker {id} was called off: {why}");
             }
             return Err(stopped_while_starting(&title));
         }
         sent?;
+        // What changed while it was on its way.
+        let _ = self.settle(&id).await;
 
         let mut notes = vec![format!(
             "It runs on {name}. Its App is still starting; it gets its brief once it is up. If it cannot start or take its brief, you get a report."
@@ -456,7 +495,24 @@ impl Supervisor {
                 settings.harnesses.join(", ")
             ));
         }
-        self.permission_for(request, lead, app, settings)
+        let word = self.permission_for(request, lead, app, settings)?;
+        Ok(word.or_else(|| self.far_word(lead, app)))
+    }
+
+    /// The permission of a lead for a worker on another machine. It is always
+    /// said where the App has any: left out, the worker would run with what
+    /// that machine's user set there, which may be more.
+    pub(super) fn far_word(&self, lead: &Session, app: &Harness) -> Option<String> {
+        self.leads_permission(lead, app).or_else(|| {
+            let apps = self.harnesses();
+            let own = apps.iter().find(|own| own.id == lead.harness);
+            let unset = lead.permission_mode.is_none() || self.on_plan(lead);
+            let usual = |app: &Harness| app.default_permission.clone().filter(|_| unset);
+            carried(own.and_then(usual).as_deref(), own, app)
+                .or_else(|| usual(app))
+                .or_else(|| known_word(app, PERMISSION_MANUAL))
+                .or_else(|| app.default_permission.clone())
+        })
     }
 
     /// Whether an App here can take a worker from another machine, and which
