@@ -350,6 +350,7 @@ pub async fn apply_tombstone(app: &Arc<App>, id: SessionId, stone: Tombstone) {
         app.supervisor.clean_deleted_soon(worker);
     }
     app.sync.forget(id);
+    app.moves.chat_gone(&id);
     // So does the record of what its agent was told.
     app.supervisor.ledger().forget(&id);
     // A held live-settings change belongs to the chat; it goes with it.
@@ -383,6 +384,7 @@ pub async fn delete_private(app: &Arc<App>, id: SessionId) -> Result<(), String>
         return Err("This chat started again, so it was not deleted".into());
     }
     app.sync.forget(id);
+    app.moves.chat_gone(&id);
     app.supervisor.ledger().forget(&id);
     crate::supervisor::forget_live_settings(&id);
     app.supervisor.team_forget(&id);
@@ -1140,6 +1142,7 @@ mod tests {
             pinned: false,
             limit: None,
             moved_to: None,
+            moving_to: None,
             parent: None,
         };
         let private = session(None);

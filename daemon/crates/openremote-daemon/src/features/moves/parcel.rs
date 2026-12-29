@@ -17,6 +17,8 @@ const MAGIC: &[u8; 8] = b"RMAMOVE1";
 const MAX_MANIFEST: u64 = 4 * 1024 * 1024;
 /// The largest picture or video a chat keeps, and some room.
 const MAX_BLOB: u64 = 512 * 1024 * 1024;
+/// What was said and done in a chat, without its pictures.
+const MAX_HISTORY: u64 = 256 * 1024 * 1024;
 
 /// The chat as it was, without what only means something on its own computer:
 /// its accounts, its connections and the App's own conversation.
@@ -53,6 +55,8 @@ pub(super) struct Work {
     pub lfs: bool,
     /// How many files and folders git ignores, which stayed behind.
     pub stays: usize,
+    /// Folders with a repository of their own, which stayed too.
+    pub own_git: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -86,6 +90,9 @@ pub(super) fn write(
         history.push(b'\n');
     }
     manifest.history = history.len() as u64;
+    if manifest.history > MAX_HISTORY {
+        return Err(bad("this chat is too long to move"));
+    }
     let file = File::create(path)?;
     openremote_core::fsx::restrict(path)?;
     let mut file = io::BufWriter::new(file);
@@ -129,6 +136,9 @@ pub(super) fn open(
     let mut head = vec![0; size as usize];
     file.read_exact(&mut head)?;
     let manifest: Manifest = serde_json::from_slice(&head)?;
+    if manifest.history > MAX_HISTORY {
+        return Err(bad("the chat is too long"));
+    }
     let mut events = Vec::new();
     let mut lines = (&mut file).take(manifest.history);
     let mut line = Vec::new();

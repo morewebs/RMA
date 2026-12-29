@@ -31,8 +31,8 @@ function useLook({ api, own, chat, from, to, here, status, tries }) {
     const controller = new AbortController()
     const path = `/sessions/${encodeURIComponent(chat)}/move/look`
     const take = (answer) => { if (!controller.signal.aborted) setAnswers((now) => ({ ...now, [to]: { ...answer, asked } })) }
-    // This computer lets in the one chat its person asked for.
-    const letIn = here ? own.call('POST', '/moves/expect', { from, chat }) : Promise.resolve()
+    // So far only to say where the chat would land.
+    const letIn = here ? own.call('POST', '/moves/expect', { from, chat, for: 'look' }) : Promise.resolve()
     letIn.then(() => api.call('POST', path, { machine: to }, { ...PATIENCE, signal: controller.signal }))
       .then((seen) => take({ seen }), (error) => take({ error }))
     return () => controller.abort()
@@ -43,7 +43,7 @@ function useLook({ api, own, chat, from, to, here, status, tries }) {
 }
 
 export default function MoveAwayModal({ chat, onClose }) {
-  const { apiFor, devices, thisDevice, chats, sessions, capabilities } = useConsole()
+  const { apiFor, devices, thisDevice, chats, sessions, capabilities, takeSession } = useConsole()
   const panelRef = useRef(null)
   useBack(true, onClose)
   useDialog(panelRef, onClose)
@@ -55,7 +55,10 @@ export default function MoveAwayModal({ chat, onClose }) {
   const app = harnessLabel(chat.harness ?? row?.harness, capabilities?.harnesses)
   const machines = machinesFor(devices, { from: chat.executor, thisDevice })
   const move = useChatMove(chat.id)
-  const [picked, setPicked] = useState(() => move?.to ?? firstChoice(machines, lastMachine()))
+  const [picked, setPicked] = useState(null)
+  // The first that can be reached, also when that is only a moment from now.
+  const first = move?.to ?? firstChoice(machines, lastMachine())
+  useEffect(() => { if (first) setPicked((now) => now ?? first) }, [first])
   const [starting, setStarting] = useState(false)
   const [refused, setRefused] = useState(null)
   const [tries, setTries] = useState(0)
@@ -63,7 +66,7 @@ export default function MoveAwayModal({ chat, onClose }) {
 
   const failed = move?.step === 'failed'
   const under = move && !failed
-  const to = machines.find((machine) => machine.id === (under ? move.to : picked)) ?? null
+  const to = machines.find((machine) => machine.id === (under ? move.to : picked ?? first)) ?? null
   const status = chats[chat.id]?.status ?? row?.status ?? null
   const look = useLook({
     api: of(chat.executor), own: apiFor(null), chat: chat.id, from, to: under ? null : to?.id ?? null, here: Boolean(to?.here), status, tries,
@@ -72,6 +75,22 @@ export default function MoveAwayModal({ chat, onClose }) {
   const trouble = error && to ? moveTrouble(error, { to, from: source, app }) : null
 
   useEffect(() => chatMoves.watch(chat.id), [chat.id])
+  // Closed without a move, this computer lets nothing in.
+  const asks = useRef(null)
+  asks.current = () => {
+    if (!to?.here || starting || under) return
+    void apiFor(null).call('POST', '/moves/expect', { from, chat: chat.id, for: 'nothing' }).catch(() => { /* It runs out by itself. */ })
+  }
+  useEffect(() => () => asks.current(), [])
+  // The buttons changed under the keyboard, which goes on where they are.
+  const stage = `${under ? 'under' : trouble ? 'trouble' : 'asks'} ${Boolean(move?.unsure)} ${starting}`
+  const wasAt = useRef(stage)
+  useEffect(() => {
+    if (wasAt.current === stage) return
+    wasAt.current = stage
+    const panel = panelRef.current
+    if (panel && (!panel.contains(document.activeElement) || document.activeElement === panel)) (panel.querySelector('.ctx-modal-actions button:not(:disabled)') ?? panel).focus({ preventScroll: true })
+  }, [stage])
   // It is there: this window gives way to the chat it became.
   const there = move?.step === 'done' ? move.there : null
   useEffect(() => {
@@ -111,10 +130,24 @@ export default function MoveAwayModal({ chat, onClose }) {
   const callOff = async () => {
     setStarting(true)
     try {
-      if (await chatMoves.callOff(chat.id)) setTries((n) => n + 1)
+      const session = await chatMoves.callOff(chat.id)
+      if (!session) return
+      takeSession(chat.id, { ...session, executor: session.executor ?? chat.executor ?? null })
+      setTries((n) => n + 1)
     } catch (err) {
       setRefused(err)
     } finally {
+      setStarting(false)
+    }
+  }
+  const stay = async () => {
+    setStarting(true)
+    try {
+      const session = await chatMoves.stay(chat.id, chat.executor)
+      takeSession(chat.id, { ...session, executor: session.executor ?? chat.executor ?? null })
+      onClose()
+    } catch (err) {
+      setRefused(err)
       setStarting(false)
     }
   }
@@ -132,7 +165,7 @@ export default function MoveAwayModal({ chat, onClose }) {
       <div className="ma-bar" role="progressbar" aria-label="How far the move is" aria-valuemin={0} aria-valuemax={100}
         aria-valuenow={move.step === 'packing' ? undefined : Math.round(share * 100)}><i style={{ scale: `${share} 1` }} /></div>
       {refused ? <p className="ma-problem" role="alert">{moveTrouble(refused, { to: to ?? { id: move.to, name: move.name }, from: source, app }).text}</p>
-        : !there && <p className="ma-quiet">You can close this window. The move goes on, and the chat stays here until it is over there.</p>}
+        : !there && <p className="ma-quiet">{move.unsure ? 'RMA keeps asking, and nothing is lost. Continue here if you do not want to wait: then there may be two chats.' : 'You can close this window. The move goes on, and the chat stays here until it is over there.'}</p>}
     </div>
   } else if (trouble) {
     says = <div className="ma-way">
@@ -141,10 +174,10 @@ export default function MoveAwayModal({ chat, onClose }) {
     </div>
   } else if (look?.seen) {
     says = <dl className="ma-lines">
-      {lookLines(look.seen, { app }).map(({ label, path, text, tone }) => (
-        <div key={label}>
+      {lookLines(look.seen, { app }).map(({ label, before, path, text, tone }) => (
+        <div key={label || path}>
           <dt>{label}</dt>
-          <dd data-tone={tone}>{path && <span className="ma-path pv">{path}</span>}{path && text ? ', ' : ''}{text}</dd>
+          <dd data-tone={tone}>{before}{path && <span className="ma-path pv">{path}</span>}{path && text ? ', ' : ''}{text}</dd>
         </div>
       ))}
     </dl>
@@ -164,11 +197,11 @@ export default function MoveAwayModal({ chat, onClose }) {
           </button>
         </div>
         <p className="dv-modal-hint pv">{chat.title}</p>
-        <fieldset className="ma-machines" disabled={Boolean(under) || starting}>
+        <fieldset className="ma-machines" data-under={under ? '' : undefined} disabled={Boolean(under) || starting}>
           <legend className="ma-hidden">Machine</legend>
           {machines.map((machine) => (
             <label key={machine.id} data-off={!machine.online || machine.keyChanged || undefined}>
-              <input type="radio" name="ma-machine" value={machine.id} checked={machine.id === to?.id}
+              <input type="radio" name="ma-machine" value={machine.id} checked={machine.id === to?.id} data-dialog-initial={machine.id === to?.id ? '' : undefined}
                 disabled={!machine.online || machine.keyChanged} onChange={() => pick(machine.id)} />
               <SystemMark device={machine} size={18} />
               <span className="ma-name pv">{opening(machine.name)}</span>
@@ -179,7 +212,9 @@ export default function MoveAwayModal({ chat, onClose }) {
         <div className="ma-says">{says}</div>
         <div className="ctx-modal-actions">
           {under ? <>
-            {!there && <button type="button" className="pn-btn" onClick={callOff} disabled={starting || move.step === 'opening'}>Call off</button>}
+            {!there && (move.unsure
+              ? <button type="button" className="pn-btn" onClick={stay} disabled={starting}>Continue here</button>
+              : <button type="button" className="pn-btn" onClick={callOff} disabled={starting || move.step === 'opening'}>Call off</button>)}
             <button type="button" className="pn-btn" onClick={onClose}>Close</button>
           </> : <>
             <button type="button" className="pn-btn" onClick={onClose}>Cancel</button>

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::parcel::{self, Manifest};
-use super::repo::{self, How, Lands, Placed, Repo};
+use super::repo::{self, How, Laid, Lands, Placed, Repo};
 use super::send::{blocking, sweep};
 use super::{Trouble, held};
 use crate::app::App;
@@ -67,29 +67,94 @@ fn refusal(why: &Trouble) -> Value {
 pub(crate) fn serve(app: &Arc<App>, peer: &PeerContext, header: &Value, channel: Channel) {
     let from = peer.device_id;
     let id = |field: &str| header[field].as_str().and_then(SessionId::parse);
-    let expected = id("chat").is_some_and(|chat| app.moves.expects(from, chat));
+    let (was, chat) = (id("chat"), id("as"));
+    let step = header["step"].as_str().unwrap_or_default().to_string();
+    let coming = chat.filter(|_| step == "send");
+    let expected = was.is_some_and(|was| app.moves.expects(from, was, coming));
     let refused = crate::http::not_driven_by(app, Some(&from)).filter(|_| !expected);
-    if let Some((_, said)) = refused {
-        let why = said["error"].as_str().unwrap_or_default().to_string();
-        let _ = channel.sender.head(&refusal(&Trouble::Refused(why)));
-        return;
-    }
+    let refused = refused.map(|(_, said)| said["error"].as_str().unwrap_or_default().to_string());
     let app = Arc::clone(app);
-    match header["step"].as_str() {
-        Some("look") => {
-            tokio::spawn(async move { look(&app, channel).await });
+    let coming = Coming {
+        from,
+        was,
+        chat,
+        size: header["size"].as_u64().unwrap_or(u64::MAX),
+        sha: header["sha"].as_str().unwrap_or_default().to_string(),
+    };
+    tokio::spawn(async move {
+        // What became of a chat is told to whoever sent it, also when nothing
+        // more is taken from them.
+        if let ("send" | "there", Some(chat)) = (step.as_str(), chat) {
+            // A chat being laid out is waited for: this may be the same one.
+            drop(app.moves.opening.lock().await);
+            let landed = here(&app, chat);
+            if landed.is_some() || step == "there" {
+                let _ = channel.sender.head(&json!({"landed": landed}));
+                return;
+            }
         }
-        Some("send") => {
-            let coming = Coming {
-                from,
-                chat: id("as"),
-                size: header["size"].as_u64().unwrap_or(u64::MAX),
-                sha: header["sha"].as_str().unwrap_or_default().to_string(),
-            };
-            tokio::spawn(async move { take(&app, coming, channel).await });
+        if let Some(why) = refused {
+            let _ = channel.sender.head(&refusal(&Trouble::Refused(why)));
+            return;
         }
-        _ => channel.sender.refuse("not supported"),
+        match step.as_str() {
+            "look" => look(&app, channel).await,
+            "send" => take(&app, coming, channel).await,
+            "drop" => drop_rest(&app, &coming, &channel),
+            _ => channel.sender.refuse("not supported"),
+        }
+    });
+}
+
+/// The rest of a parcel does not come.
+fn drop_rest(app: &App, coming: &Coming, channel: &Channel) {
+    if let Some(chat) = coming.chat {
+        // The connection that brings it ends with this.
+        held(&app.moves.receiving).remove(&chat);
+        let parts = format!("{chat}-");
+        for entry in files(app) {
+            if entry.file_name().to_string_lossy().starts_with(&parts) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
+    if let Some(was) = coming.was {
+        app.moves.no_longer_expects(coming.from, was);
+    }
+    let _ = channel.sender.head(&json!({}));
+}
+
+fn files(app: &App) -> impl Iterator<Item = std::fs::DirEntry> {
+    let dir = std::fs::read_dir(app.data_dir.join(ARRIVING));
+    dir.into_iter().flatten().flatten()
+}
+
+/// Parcels nobody finished sending.
+pub(super) fn forget(app: &App) {
+    sweep(&app.data_dir.join(ARRIVING), FORGOTTEN);
+}
+
+/// Takes back what was half laid out when RMA stopped.
+pub(super) async fn tidy(app: &Arc<App>) {
+    let _one = app.moves.opening.lock().await;
+    for entry in files(app) {
+        let path = entry.path();
+        if path.extension().is_none_or(|kind| kind != "json") {
+            continue;
+        }
+        let chat = path.file_stem().and_then(|name| name.to_str());
+        let laid = std::fs::read(&path).ok();
+        let laid = laid.and_then(|raw| serde_json::from_slice::<Laid>(&raw).ok());
+        if let Some((chat, laid)) = chat.and_then(SessionId::parse).zip(laid) {
+            if app.supervisor.session(&chat).is_err() {
+                laid.take_back_later().await;
+                let _ = chat_git::drop_record(&app.data_dir, &chat);
+                let _ = app.supervisor.blobs().release(chat);
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+    forget(app);
 }
 
 async fn look(app: &Arc<App>, mut channel: Channel) {
@@ -153,6 +218,8 @@ pub(super) fn usual_home(projects: &[PathBuf]) -> PathBuf {
 /// A parcel as its sender announces it.
 struct Coming {
     from: DeviceId,
+    /// The id it has there.
+    was: Option<SessionId>,
     /// The id of the chat it becomes.
     chat: Option<SessionId>,
     size: u64,
@@ -169,16 +236,9 @@ async fn take(app: &Arc<App>, coming: Coming, mut channel: Channel) {
     if coming.size > MAX_PARCEL {
         return refuse(channel, &Trouble::Failed("the chat is too large".into()));
     }
-    // A chat being laid out is waited for: this may be the same one.
-    drop(app.moves.opening.lock().await);
-    if let Some(landed) = here(app, chat) {
-        let _ = channel.sender.head(&json!({"landed": landed}));
-        return;
-    }
     let received = async {
         let dir = app.data_dir.join(ARRIVING);
         openremote_core::fsx::create_private_dir(&dir)?;
-        sweep(&dir, FORGOTTEN);
         let path = dir.join(format!("{chat}-{}.part", &coming.sha[..16]));
         receive(app, &path, chat, coming.size, &mut channel).await?;
         Ok::<_, Trouble>(path)
@@ -202,6 +262,9 @@ async fn take(app: &Arc<App>, coming: Coming, mut channel: Channel) {
     audit::note(app, Some(&device), "moves", "arrive", &target, outcome);
     let answer = match opened {
         Ok(landed) => {
+            if let Some(was) = coming.was {
+                app.moves.no_longer_expects(coming.from, was);
+            }
             app.notify_data_changed("sessions", None);
             json!(landed)
         }
@@ -219,6 +282,8 @@ async fn take(app: &Arc<App>, coming: Coming, mut channel: Channel) {
 
 fn here(app: &App, chat: SessionId) -> Option<Landed> {
     let session = app.supervisor.session(&chat).ok()?;
+    // Never a word about one that no other device knows of.
+    session.executor?;
     Some(Landed {
         chat,
         folder: session.workspace,
@@ -304,11 +369,26 @@ async fn open(
     made
 }
 
+/// Lays a parcel out. What was put where is written down until the chat is
+/// there, for the case that RMA stops half way.
 async fn lay_out(
     app: &Arc<App>,
     chat: SessionId,
     me: DeviceId,
     opened: parcel::Opened,
+) -> Result<Landed, Trouble> {
+    let journal = app.data_dir.join(ARRIVING).join(format!("{chat}.json"));
+    let made = lay_out_as(app, chat, me, opened, &journal).await;
+    let _ = std::fs::remove_file(&journal);
+    made
+}
+
+async fn lay_out_as(
+    app: &Arc<App>,
+    chat: SessionId,
+    me: DeviceId,
+    opened: parcel::Opened,
+    journal: &Path,
 ) -> Result<Landed, Trouble> {
     let parcel::Opened {
         manifest,
@@ -330,7 +410,12 @@ async fn lay_out(
                     "the project is no longer where it was on that machine; try again".into(),
                 ));
             }
-            Some(repo::place(&app.data_dir, work, lands, rest).await?)
+            let journal = journal.to_path_buf();
+            let begun = move |laid: &Laid| {
+                let raw = serde_json::to_vec(laid).map_err(|e| e.to_string())?;
+                openremote_core::fsx::write_private(&journal, &raw).map_err(|e| e.to_string())
+            };
+            Some(repo::place(&app.data_dir, work, lands, rest, begun).await?)
         }
         None => None,
     };
@@ -353,7 +438,9 @@ async fn lay_out(
         events,
         note,
     };
-    let record = placed.as_ref().and_then(|placed| placed.record.clone());
+    let record = placed
+        .as_ref()
+        .and_then(|placed| placed.laid.record.clone());
     let kept = match record {
         Some(record) => chat_git::put_record(&app.data_dir, &chat, record).map_err(Trouble::from),
         None => Ok(()),
@@ -361,14 +448,14 @@ async fn lay_out(
     let made = kept.and_then(|()| Ok(app.supervisor.arrive(arrived, me)?));
     if let Err(why) = made {
         if let Some(placed) = &placed {
-            placed.take_back().await;
+            placed.laid.take_back().await;
             let _ = chat_git::drop_record(&app.data_dir, &chat);
         }
         return Err(why);
     }
-    if let Some(new) = placed.filter(|placed| placed.how == How::New) {
+    if let Some(new) = placed.filter(|placed| placed.laid.how == How::New) {
         // Already one of the projects here, or it becomes one.
-        let _ = app.supervisor.save_project(vec![new.top]);
+        let _ = app.supervisor.save_project(vec![new.laid.top]);
     }
     Ok(Landed { chat, folder })
 }
@@ -383,7 +470,7 @@ fn note(manifest: &Manifest, placed: Option<&Placed>) -> String {
     let folder = placed.start.display();
     let branch = placed.branch.as_deref();
     let on = branch.map_or_else(String::new, |branch| format!(", on branch {branch}"));
-    said.push_str(&match placed.how {
+    said.push_str(&match placed.laid.how {
         How::Worktree => {
             format!(" It works in its own worktree{on}. The project folder here stays as it is.")
         }
@@ -396,6 +483,12 @@ fn note(manifest: &Manifest, placed: Option<&Placed>) -> String {
     if work.stays > 0 {
         said.push_str(&format!(
             " Files that Git ignores, such as .env, stayed on {from}."
+        ));
+    }
+    if !work.own_git.is_empty() {
+        said.push_str(&format!(
+            " {} stayed on {from}, because it has its own Git history.",
+            work.own_git.join(", ")
         ));
     }
     if work.lfs {

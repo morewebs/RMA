@@ -37,7 +37,10 @@ test('the look says where it works, what goes and what stays', () => {
     load: { changed: 2, new: 0, bytes: 5 * 1024 * 1024, stays: ['node_modules/', '.env', 'dist/', 'tmp/'], stays_total: 6 },
   }, { app: 'Codex' })
   assert.deepEqual(lines.map((line) => line.label), ['Works in', 'Goes along', 'Stays', 'Sign-in'])
-  assert.equal(lines[0].path, '/srv/shop')
+  assert.deepEqual([lines[0].before, lines[0].path, lines[0].text], ['A worktree of ', '/srv/shop', 'which stays as it is'])
+  const inPlace = lookLines({ signed_in: true, private: true, lands: { how: 'folder', folder: '/srv/shop' }, load: { changed: 1, new: 0, stays: [], stays_total: 0, own_git: ['vendor/lib'] } }, { app: 'Codex' })
+  assert.equal(inPlace[0].text, 'where your unsaved changes are added')
+  assert.deepEqual(inPlace.slice(2).map((line) => [line.label, line.path]), [['Stays', 'vendor/lib'], ['Seen by', undefined]])
   assert.match(lines[1].text, /^The conversation, 1 commit and 2 changed files, 5/)
   assert.deepEqual([lines[2].path, lines[2].text], ['node_modules, .env, dist', 'and 3 more, ignored by Git'])
   const talk = lookLines({ signed_in: true, lands: null, load: null, commits: 0 }, { app: 'Codex' })
@@ -57,6 +60,7 @@ test('each refusal names the machine that can be helped', () => {
 test('how far it is', () => {
   const names = { to: 'box', from: 'this computer' }
   assert.equal(moveWords({ step: 'opening' }, names), 'Opening it on box')
+  assert.equal(moveWords({ step: 'opening', unsure: true }, names), 'It may be on box already. Waiting for box to answer')
   assert.equal(moveWords({ step: 'sending', sent: 1, total: 2, away: true }, names), 'Waiting for this computer to answer')
   assert.deepEqual([{ step: 'packing' }, { step: 'sending', sent: 1, total: 4 }, { step: 'sending', sent: 0, total: 0 }, { step: 'opening' }].map(moveShare), [0, 0.25, 0, 1])
 })
@@ -89,7 +93,7 @@ function bench(kept) {
   }
   return { moves, asked, ended, answers, connect, tick, saved: () => box.get('rma-moving-chats') ?? null, waits: () => due.length }
 }
-const wanted = { chat: 'a', title: 'Fix it', harness: 'codex', from: 'attic', to: 'box', name: 'box' }
+const wanted = { chat: 'a', title: 'Fix it', harness: 'codex', from: 'attic', to: 'box', name: 'box', asked: true }
 
 test('a move is followed to its end, and what ended is the chat that left', async () => {
   const { moves, answers, connect, tick, ended, saved } = bench()
@@ -138,14 +142,14 @@ test('a daemon that forgot the move left the chat where it was', async () => {
 })
 
 test('calling off never undoes a move that has just arrived', async () => {
-  const { moves, asked, answers, connect } = bench([wanted])
+  const { moves, ended, answers, connect } = bench([wanted])
   connect()
+  answers['DELETE /sessions/a/move'] = Object.assign(new Error('there'), { status: 409, code: 'arrived' })
   answers['GET /sessions/a/move'] = { move: { machine: 'box', step: 'done', chat: 'b' } }
   assert.equal(await moves.callOff('a'), null)
-  assert.ok(!asked.some((line) => line.includes('DELETE')))
+  assert.equal(ended[0].there, 'b')
   const other = bench([wanted])
   other.connect()
-  other.answers['GET /sessions/a/move'] = { move: { machine: 'box', step: 'sending', sent: 1, total: 2 } }
   other.answers['DELETE /sessions/a/move'] = { id: 'a' }
   assert.deepEqual(await other.moves.callOff('a'), { id: 'a' })
   assert.equal(other.moves.read().size, 0)
@@ -162,4 +166,44 @@ test('a window that follows a move keeps its end until it is left', async () => 
   assert.equal(moves.read().get('a').there, 'b')
   leave()
   assert.equal(moves.read().size, 0)
+})
+
+test('a move that may have arrived is waited for, or the chat goes on here', async () => {
+  const { moves, asked, answers, connect, tick } = bench([wanted])
+  connect()
+  answers['GET /sessions/a/move'] = { move: null }
+  answers['GET /sessions/a'] = { id: 'a', moving_to: { device: 'box', chat: 'b' } }
+  await tick()
+  assert.deepEqual([moves.read().get('a').step, moves.read().get('a').unsure], ['opening', true])
+  answers['POST /sessions/a/move/stay'] = { id: 'a' }
+  assert.deepEqual(await moves.stay('a', 'attic'), { id: 'a' })
+  assert.ok(asked.includes('attic POST /sessions/a/move/stay'))
+  assert.equal(moves.read().size, 0)
+})
+
+test('a move begun elsewhere is followed too, and leaves quietly when it was called off', async () => {
+  const { moves, answers, connect, tick, ended } = bench()
+  connect()
+  const { asked: _asked, ...seen } = wanted
+  moves.adopt(seen)
+  answers['GET /sessions/a/move'] = { move: { machine: 'box', step: 'sending', sent: 1, total: 2 } }
+  await tick()
+  moves.adopt(seen)
+  assert.equal(moves.read().get('a').sent, 1, 'it is not begun anew')
+  answers['GET /sessions/a/move'] = { move: null }
+  answers['GET /sessions/a'] = { id: 'a' }
+  await tick()
+  assert.deepEqual([ended.length, moves.read().size], [0, 0])
+})
+
+test('two windows keep each other\'s moves', async () => {
+  const { moves, answers, connect, saved } = bench([{ ...wanted, chat: 'z' }])
+  answers['POST /sessions/a/move'] = { machine: 'box', step: 'packing', sent: 0, total: 0 }
+  answers['DELETE /sessions/a/move'] = { id: 'a' }
+  const leave = connect()
+  await moves.start(wanted)
+  assert.deepEqual(JSON.parse(saved()).map((row) => row.chat).sort(), ['a', 'z'])
+  await moves.callOff('a')
+  assert.deepEqual(JSON.parse(saved()).map((row) => row.chat), ['z'])
+  leave()
 })

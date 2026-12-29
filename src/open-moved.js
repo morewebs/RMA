@@ -11,7 +11,7 @@ const APART_MS = 1200
 /** What was written in a chat and not sent. */
 const unsentIn = (chat) => {
   const key = composerDrafts.keys().find((each) => composerChatId(each) === chat)
-  return key ? composerDrafts.read(key) : ''
+  return (key && composerDrafts.read(key)) || undefined
 }
 
 /**
@@ -30,6 +30,6 @@ export async function openMoved(to, { api, known = null, from = null }) {
     }
   }
   if (!session) return false
-  requestApp('open-chat', { chatId: to.chat, session: { ...session, executor: session.executor ?? to.device }, draft: from ? unsentIn(from) : '' })
+  requestApp('open-chat', { chatId: to.chat, session: { ...session, executor: session.executor ?? to.device }, draft: from ? unsentIn(from) : undefined })
   return true
 }

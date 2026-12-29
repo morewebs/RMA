@@ -217,6 +217,7 @@ impl Supervisor {
             pinned: false,
             limit: None,
             moved_to: None,
+            moving_to: None,
         };
         // Before the chat is there: one without its link could not tell what
         // the App adds to the log, or that it is a copy.

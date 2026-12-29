@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use openremote_core::{
-    APP_SOURCE, DeviceId, Event, EventPayload, MovedTo, Session, SessionId, SessionStatus,
-    TitleSource, now_ms,
+    APP_SOURCE, DeviceId, Event, EventPayload, MovedTo, MovingTo, Session, SessionId,
+    SessionStatus, TitleSource, now_ms,
 };
 
 use super::guards::{Moving, StopFor, refuse_busy};
@@ -85,6 +85,37 @@ impl Supervisor {
         Ok(held)
     }
 
+    /// Whether this computer is the one the chat runs on, or ran on before it
+    /// moved.
+    pub(crate) fn is_ours(&self, id: &SessionId) -> Result<(), SupervisorError> {
+        if self.with_store(|s| s.session(id).map(|session| s.executes_here(session)))? {
+            return Ok(());
+        }
+        Err(SupervisorError::Conflict(
+            "this chat runs on another of your machines".into(),
+        ))
+    }
+
+    /// Says on every device that the chat is on its way, or no longer.
+    pub(crate) fn on_its_way(
+        &self,
+        id: &SessionId,
+        to: Option<MovingTo>,
+    ) -> Result<(), SupervisorError> {
+        let events = self
+            .with_store(|store| {
+                let mut session = store.session(id)?.clone();
+                if session.moving_to == to {
+                    return Ok(Vec::new());
+                }
+                session.moving_to = to;
+                store.append_batch(*id, vec![EventPayload::SessionUpdated { session }])
+            })
+            .map_err(store_error)?;
+        self.publish_batch(id, &events);
+        Ok(())
+    }
+
     /// The chat goes on in `to`. Here it can only be read from now on.
     pub(crate) fn gone_to(
         &self,
@@ -98,10 +129,14 @@ impl Supervisor {
     /// The chat goes on here after all, beside the one it became.
     pub(crate) fn goes_on_here(&self, id: &SessionId) -> Result<Session, SupervisorError> {
         let session = self.session(id)?;
-        if session.moved_to.is_none() {
-            return Ok(session);
-        }
-        let note = "Continued on this machine. The chat on the other machine stays as it is.";
+        let note = if session.moved_to.is_some() {
+            "Continued on this machine. The chat on the other machine stays as it is."
+        } else if session.moving_to.is_some_and(|to| to.chat.is_some()) {
+            "Continued on this machine. The other machine may have a copy of this chat too."
+        } else {
+            self.on_its_way(id, None)?;
+            return self.session(id);
+        };
         self.mark_moved(id, None, note.into())
     }
 
@@ -115,6 +150,7 @@ impl Supervisor {
             .with_store(|store| {
                 let mut session = store.session(id)?.clone();
                 session.moved_to = to;
+                session.moving_to = None;
                 session.updated_at = now_ms();
                 store.append_batch(
                     *id,

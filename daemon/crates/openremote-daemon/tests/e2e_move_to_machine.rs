@@ -161,7 +161,11 @@ async fn a_chat_moves_with_its_project_and_goes_on_there() {
     let refused = prompt(&desk, &id, "hello?").await;
     assert_eq!(refused.status, 409, "{}", refused.raw);
     assert!(here.join("new.txt").exists());
-    let back = call(&desk, "DELETE", &at, None).await;
+    // Calling off is not a way back: it came too late.
+    let late = call(&desk, "DELETE", &at, None).await;
+    assert_eq!(late.status, 409, "{}", late.raw);
+    assert_eq!(late.body["code"], "arrived");
+    let back = call(&desk, "POST", &format!("{at}/stay"), Some(json!({}))).await;
     assert_eq!(back.status, 200, "{}", back.raw);
     assert!(back.body["moved_to"].is_null(), "{}", back.raw);
     let sent = prompt(&desk, &id, "go on").await;
@@ -170,15 +174,35 @@ async fn a_chat_moves_with_its_project_and_goes_on_there() {
     // Back to the desk, which is no machine: only when its own user asks.
     let at = format!("/devices/{machine_id}/sessions/{new}/move");
     let to = Some(json!({"machine": desk_id}));
+    let expect = |what: &str| {
+        let body = json!({"from": machine_id, "chat": new, "for": what});
+        call(&desk, "POST", "/moves/expect", Some(body))
+    };
     let refused = call(&desk, "POST", &format!("{at}/look"), to.clone()).await;
     assert_eq!(refused.status, 403, "{}", refused.raw);
-    let expected = json!({"from": machine_id, "chat": new});
-    let expected = call(&desk, "POST", "/moves/expect", Some(expected)).await;
+    let expected = expect("look").await;
     assert_eq!(expected.status, 204, "{}", expected.raw);
-    let seen = call(&desk, "POST", &format!("{at}/look"), to).await;
+    let seen = call(&desk, "POST", &format!("{at}/look"), to.clone()).await;
     assert_eq!(seen.status, 200, "{}", seen.raw);
+    // To look is not to come.
+    let started = call(&desk, "POST", &at, to.clone()).await;
+    assert_eq!(started.status, 202, "{}", started.raw);
+    let refused = moved(&desk, &at).await;
+    assert_eq!(refused["code"], "refused", "{refused}");
+    let expected = expect("move").await;
+    assert_eq!(expected.status, 204, "{}", expected.raw);
+    let started = call(&desk, "POST", &at, to.clone()).await;
+    assert_eq!(started.status, 202, "{}", started.raw);
+    let done = moved(&desk, &at).await;
+    assert_eq!(done["step"], "done", "{done}");
+    let home = format!("/sessions/{}", done["chat"].as_str().unwrap());
+    let home = call(&desk, "GET", &home, None).await;
+    assert_eq!(home.status, 200, "{}", home.raw);
+    // It came once. The next one is asked for again.
+    let refused = call(&desk, "POST", &format!("{at}/look"), to).await;
+    assert_eq!(refused.status, 409, "{}", refused.raw);
     let not_a_row = format!("/devices/{machine_id}/moves/expect");
-    let refused = json!({"from": desk_id, "chat": id});
+    let refused = json!({"from": desk_id, "chat": id, "for": "move"});
     let refused = call(&desk, "POST", &not_a_row, Some(refused)).await;
     assert_eq!(refused.status, 404, "{}", refused.raw);
 }

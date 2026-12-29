@@ -443,6 +443,7 @@ pub(super) fn session() -> Session {
         pinned: false,
         limit: None,
         moved_to: None,
+        moving_to: None,
         parent: None,
     }
 }

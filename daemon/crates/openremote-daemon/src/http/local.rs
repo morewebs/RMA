@@ -824,6 +824,7 @@ mod bot_mcp_policy_tests {
             pinned: false,
             limit: None,
             moved_to: None,
+            moving_to: None,
         };
         store
             .append(

@@ -3107,6 +3107,7 @@ mod tests {
             pinned: false,
             limit: None,
             moved_to: None,
+            moving_to: None,
         };
         store
             .append_batch(

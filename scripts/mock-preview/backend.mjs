@@ -1381,7 +1381,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         const other = scenario === 'machines' && device !== DEVICE && url.pathname.startsWith('/devices/') ? device : null
         const chat = sessions.find(s => s.id === id && (!other || s.machine === other))
         if (!chat) return reply(res, { error: 'No such preview chat' }, 404)
-        if (action === 'move/look' || action === 'move') {
+        if (['move', 'move/look', 'move/stay'].includes(action)) {
           const answer = await mockMoves.answer({ method, chat, action, body, machine: device })
           return reply(res, answer.body, answer.status)
         }

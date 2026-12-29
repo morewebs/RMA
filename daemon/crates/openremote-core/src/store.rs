@@ -2119,6 +2119,7 @@ impl Store {
             pinned: false,
             limit: None,
             moved_to: None,
+            moving_to: None,
         };
 
         let mut payloads = Vec::with_capacity(1 + copied_messages);

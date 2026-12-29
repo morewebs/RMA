@@ -651,6 +651,18 @@ pub struct Session {
     /// one is kept to be read, and takes nothing more until that is undone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<MovedTo>,
+    /// The chat is on its way to another machine, and takes nothing meanwhile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving_to: Option<MovingTo>,
+}
+
+/// A move to another machine that has not ended.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct MovingTo {
+    pub device: crate::ids::DeviceId,
+    /// The chat it becomes there, from the moment it may exist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<SessionId>,
 }
 
 /// Where a chat that moved to another machine goes on.

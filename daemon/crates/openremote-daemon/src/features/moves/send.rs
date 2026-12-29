@@ -1,13 +1,15 @@
 //! The end a chat leaves from: what goes along, the way there, and the mark it
 //! gets once it goes on over there.
 
+use std::collections::HashMap;
+use std::future::Future;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openremote_cloud::Mesh;
-use openremote_core::{DeviceId, MovedTo, Session, SessionId};
+use openremote_core::{DeviceId, MovedTo, MovingTo, Session, SessionId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -15,7 +17,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use super::arrive::{Answer, Ask, Landed};
 use super::parcel::{self, Chat, Manifest, Picture, Work};
 use super::repo::{self, Load, Source};
-use super::{Job, OP, Progress, Step, Trouble, held, history};
+use super::{Job, OP, Ordering, Partly, Progress, Step, Trouble, held, history};
 use crate::app::App;
 use crate::chat_git;
 
@@ -25,8 +27,10 @@ const LEAVING: &str = "departures";
 const ANSWER: Duration = Duration::from_secs(60);
 /// Laying out a large project takes a while.
 const OPENING: Duration = Duration::from_secs(45 * 60);
-/// How long a move waits for a machine that went away.
+/// How long a move waits for a machine that went away before all was sent.
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
+/// How often a machine that may have the chat already is asked.
+const ASK_AGAIN: Duration = Duration::from_secs(10);
 const PIECE: usize = 64 * 1024;
 
 /// What the console shows before anything moves.
@@ -38,6 +42,8 @@ pub(super) struct Seen {
     load: Option<Load>,
     /// Commits the machine does not have yet.
     commits: usize,
+    /// Only this computer has the chat now. There, every device gets to see it.
+    private: bool,
 }
 
 fn mesh(app: &App) -> Result<Arc<Mesh>, Trouble> {
@@ -112,6 +118,7 @@ pub(super) async fn look(app: &App, id: SessionId, machine: DeviceId) -> Result<
         answer,
         load: source.map(|source| source.load),
         commits,
+        private: session.executor.is_none(),
     })
 }
 
@@ -124,45 +131,162 @@ pub(super) fn start(app: &Arc<App>, id: SessionId, machine: DeviceId) -> Result<
         ));
     }
     let mut jobs = held(&app.moves.jobs);
-    if let Some(job) = jobs.get(&id) {
-        if !matches!(job.progress.step, Step::Done | Step::Failed) {
-            return Ok(job.progress.clone());
-        }
+    if let Some(job) = jobs.get(&id).filter(|job| !job.progress.ended()) {
+        return Ok(job.progress.clone());
     }
-    let progress = Progress {
-        machine,
-        step: Step::Packing,
-        sent: 0,
-        total: 0,
-        chat: None,
-        folder: None,
-        error: None,
-        code: None,
-    };
+    // One whose end is not known comes first.
+    let left = app.supervisor.session(&id)?.moving_to;
+    if let Some((device, chat)) = left.and_then(|to| Some((to.device, to.chat?))) {
+        return Ok(go_after(app, &mut jobs, id, device, chat));
+    }
     let owned = Arc::clone(app);
+    let progress = Progress::new(machine, Step::Packing);
+    Ok(begin(app, &mut jobs, id, progress, |turn| async move {
+        run(&owned, &mesh, id, turn, machine).await
+    }))
+}
+
+/// Puts a move among the others and lets it run to its end.
+fn begin<F>(
+    app: &Arc<App>,
+    jobs: &mut HashMap<SessionId, Job>,
+    id: SessionId,
+    progress: Progress,
+    work: impl FnOnce(u64) -> F,
+) -> Progress
+where
+    F: Future<Output = Result<Landed, Trouble>> + Send + 'static,
+{
+    let turn = app.moves.turns.fetch_add(1, Ordering::Relaxed);
+    let (owned, work) = (Arc::clone(app), work(turn));
     let task = tokio::spawn(async move {
-        let moved = run(&owned, &mesh, id, machine).await;
+        let moved = work.await;
         if let Err(why) = &moved {
             eprintln!("moving chat {id}: {why}");
         }
-        owned.moves.update(&id, |progress| match moved {
-            Ok(landed) => {
-                progress.step = Step::Done;
-                progress.chat = Some(landed.chat);
-                progress.folder = landed.folder;
+        let _ = owned.moves.with(&id, turn, |progress| {
+            progress.unsure = false;
+            match moved {
+                Ok(landed) => {
+                    progress.step = Step::Done;
+                    progress.chat = Some(landed.chat);
+                    progress.folder = landed.folder;
+                }
+                Err(why) => {
+                    progress.step = Step::Failed;
+                    progress.code = Some(why.code());
+                    progress.error = Some(why.to_string());
+                    owned.supervisor.on_its_way(&id, None)?;
+                }
             }
-            Err(why) => {
-                progress.step = Step::Failed;
-                progress.code = Some(why.code());
-                progress.error = Some(why.to_string());
-            }
+            Ok(())
         });
     });
     // The task waits for the lock on its first word, so the job is there.
     let task = Some(task.abort_handle());
     let begun = progress.clone();
-    jobs.insert(id, Job { progress, task });
-    Ok(begun)
+    let job = Job {
+        progress,
+        task,
+        turn,
+    };
+    jobs.insert(id, job);
+    begun
+}
+
+/// Finds out how a move ended that a restart cut short.
+fn go_after(
+    app: &Arc<App>,
+    jobs: &mut HashMap<SessionId, Job>,
+    id: SessionId,
+    machine: DeviceId,
+    chat: SessionId,
+) -> Progress {
+    let owned = Arc::clone(app);
+    let progress = Progress::new(machine, Step::Opening);
+    begin(app, jobs, id, progress, |turn| async move {
+        // Nobody writes in it until that is known.
+        let _still = owned.supervisor.hold_still(&id).await.ok();
+        loop {
+            match is_there(&owned, id, machine, chat).await {
+                Ok(Some(landed)) => {
+                    let place = moved_note(&owned, machine, &landed);
+                    settle(&owned, id, turn, machine, &landed, place)?;
+                    return Ok(landed);
+                }
+                Ok(None) => return Err(Trouble::CutShort),
+                Err(_) => {}
+            }
+            owned.moves.with(&id, turn, |progress| {
+                progress.unsure = true;
+                Ok(())
+            })?;
+            tokio::time::sleep(ASK_AGAIN).await;
+        }
+    })
+}
+
+/// Whether the machine has the chat a move made there. It answers once it is
+/// done with whatever it lays out.
+async fn is_there(
+    app: &App,
+    id: SessionId,
+    machine: DeviceId,
+    chat: SessionId,
+) -> Result<Option<Landed>, Trouble> {
+    let mut header = header("there", id);
+    header["as"] = json!(chat);
+    let asked = async {
+        let mut channel = mesh(app)?.open_channel(machine, &header).await?;
+        Ok::<_, Trouble>(channel.receiver.head().await?.unwrap_or_default())
+    };
+    let answer = tokio::time::timeout(OPENING, asked)
+        .await
+        .map_err(|_| Trouble::Offline("that machine did not answer".into()))??;
+    match answer.get("landed") {
+        Some(Value::Null) => Ok(None),
+        Some(landed) => said(landed.clone()).map(Some),
+        None => said(answer).map(Some),
+    }
+}
+
+/// Takes up the moves a restart cut short.
+pub(super) async fn take_up(app: &Arc<App>) {
+    // Whatever was packed then is packed anew.
+    sweep(&app.data_dir.join(LEAVING), Duration::ZERO);
+    for session in app.supervisor.sessions() {
+        let Some(to) = session.moving_to else {
+            continue;
+        };
+        if app.supervisor.is_ours(&session.id).is_err() {
+            continue;
+        }
+        match to.chat {
+            Some(chat) => {
+                let mut jobs = held(&app.moves.jobs);
+                if !jobs.contains_key(&session.id) {
+                    go_after(app, &mut jobs, session.id, to.device, chat);
+                }
+            }
+            None => {
+                let _ = app.supervisor.on_its_way(&session.id, None);
+            }
+        }
+    }
+}
+
+/// Tells a machine that the rest of a parcel does not come.
+pub(super) fn never_mind(app: &Arc<App>, id: SessionId, parcel: Partly) {
+    let app = Arc::clone(app);
+    tokio::spawn(async move {
+        let mut header = header("drop", id);
+        header["as"] = json!(parcel.chat);
+        if let Ok(mesh) = mesh(&app) {
+            if let Ok(mut channel) = mesh.open_channel(parcel.machine, &header).await {
+                let _ = tokio::time::timeout(ANSWER, channel.receiver.head()).await;
+            }
+        }
+    });
 }
 
 /// A file that goes when the move ends, however it ends.
@@ -191,20 +315,25 @@ async fn run(
     app: &Arc<App>,
     mesh: &Arc<Mesh>,
     id: SessionId,
+    turn: u64,
     machine: DeviceId,
 ) -> Result<Landed, Trouble> {
     let still = app.supervisor.hold_still(&id).await?;
+    let to = MovingTo {
+        device: machine,
+        chat: None,
+    };
+    app.moves.with(&id, turn, |_| {
+        Ok(app.supervisor.on_its_way(&id, Some(to))?)
+    })?;
     let session = app.supervisor.can_leave(&id)?;
     let source = survey(&session).await?;
     let answer = ask(app, machine, &session, source.as_ref()).await?;
 
     let events = app.supervisor.turn_events(&id);
-    let at = app.supervisor.with_store(|store| store.next_seq(&id));
-    let chat = app.moves.chat_there(id, machine, at);
     let dir = app.data_dir.join(LEAVING);
     openremote_core::fsx::create_private_dir(&dir)?;
-    sweep(&dir, Duration::from_secs(24 * 60 * 60));
-    let parcel = Parcel(dir.join(format!("{chat}.parcel")));
+    let parcel = Parcel(dir.join(format!("{id}-{turn}.parcel")));
     let from = mesh.peer(mesh.me()).map(|me| me.name);
     let from = from.unwrap_or_else(|| "another machine".into());
     let have = answer.lands.and_then(|lands| lands.have);
@@ -213,41 +342,58 @@ async fn run(
 
     let path = parcel.0.clone();
     let (size, sha) = blocking(move || parcel::measure(&path)).await??;
-    app.moves.update(&id, |progress| {
+    let chat = app.moves.chat_there(id, machine, &sha);
+    app.moves.with(&id, turn, |progress| {
         progress.step = Step::Sending;
         progress.total = size;
-    });
+        Ok(())
+    })?;
     let trip = Trip {
         app,
         mesh,
         id,
+        turn,
         chat,
         machine,
         size,
         sha,
     };
     let landed = trip.there(&parcel.0).await?;
+    let mut note = moved_note(app, machine, &landed);
+    if stays > 0 {
+        note.push_str(" Files that Git ignores stayed here.");
+    }
+    settle(app, id, turn, machine, &landed, note)?;
+    drop(still);
+    Ok(landed)
+}
 
-    let name = mesh.peer(machine).map(|peer| peer.name);
-    let name = name.unwrap_or_else(|| "another machine".into());
-    let place = match &landed.folder {
-        Some(folder) => format!(", where it works in {}", folder.display()),
-        None => String::new(),
-    };
-    let left = if stays > 0 {
-        " Files that Git ignores stayed here."
-    } else {
-        ""
-    };
-    let note = format!("Moved to {name}{place}.{left}");
+fn moved_note(app: &App, machine: DeviceId, landed: &Landed) -> String {
+    let peer = app.cloud.mesh().and_then(|mesh| mesh.peer(machine));
+    let name = peer.map_or_else(|| "another machine".into(), |peer| peer.name);
+    match &landed.folder {
+        Some(folder) => format!("Moved to {name}, where it works in {}.", folder.display()),
+        None => format!("Moved to {name}."),
+    }
+}
+
+/// The chat is there, so the one here is to be read.
+fn settle(
+    app: &App,
+    id: SessionId,
+    turn: u64,
+    machine: DeviceId,
+    landed: &Landed,
+    note: String,
+) -> Result<(), Trouble> {
     let to = MovedTo {
         device: machine,
         chat: landed.chat,
     };
-    app.supervisor.gone_to(&id, to, note)?;
-    app.moves.heard(&id);
-    drop(still);
-    Ok(landed)
+    app.moves
+        .with(&id, turn, |_| Ok(app.supervisor.gone_to(&id, to, note)?))?;
+    held(&app.moves.partly).remove(&id);
+    Ok(())
 }
 
 pub(super) async fn blocking<T: Send + 'static>(
@@ -282,6 +428,7 @@ async fn pack(
                 base_branch: own.and_then(|own| own.base_branch),
                 lfs: source.load.lfs,
                 stays: source.load.stays_total,
+                own_git: source.load.own_git,
                 repo: source.repo,
             };
             top = Some(source.top);
@@ -342,42 +489,86 @@ struct Trip<'a> {
     app: &'a App,
     mesh: &'a Arc<Mesh>,
     id: SessionId,
+    turn: u64,
     chat: SessionId,
     machine: DeviceId,
     size: u64,
     sha: String,
 }
 
+/// How far a parcel came, over all its connections.
+#[derive(Default)]
+struct Way {
+    sent: u64,
+    /// All of it was sent once. From then on the chat may be there, whatever
+    /// is heard of it.
+    whole: bool,
+}
+
+/// What the other machine says of the chat it was sent. Anything unclear is
+/// no answer, and asked for again.
+fn verdict(value: Value) -> Result<Result<Landed, Trouble>, Trouble> {
+    let clear = value["error"].is_string() || value["chat"].is_string();
+    if clear {
+        Ok(said(value))
+    } else {
+        Err(Trouble::Offline("it did not answer clearly".into()))
+    }
+}
+
 impl Trip<'_> {
     /// Sends it, going on where it was after a lost connection.
     async fn there(&self, path: &Path) -> Result<Landed, Trouble> {
+        let mut way = Way::default();
         let mut heard = Instant::now();
         let mut furthest = 0;
         loop {
-            let mut sent = 0;
-            let why = match self.once(path, &mut sent).await {
-                Err(Trouble::Offline(why)) => why,
-                ended => return ended,
-            };
-            if sent > furthest {
-                furthest = sent;
-                heard = Instant::now();
-            }
-            if heard.elapsed() > PATIENCE {
-                return Err(Trouble::Offline(why));
+            match self.once(path, &mut way).await {
+                Ok(answer) => return answer,
+                Err(why) if way.whole => {
+                    eprintln!("moving chat {}: {why}; asking again", self.id);
+                    self.at(|progress| progress.unsure = true)?;
+                    tokio::time::sleep(ASK_AGAIN).await;
+                    continue;
+                }
+                Err(Trouble::Offline(why)) => {
+                    if way.sent > furthest {
+                        furthest = way.sent;
+                        heard = Instant::now();
+                    }
+                    if heard.elapsed() > PATIENCE {
+                        return Err(Trouble::Offline(why));
+                    }
+                }
+                Err(why) => return Err(why),
             }
             tokio::time::sleep(Duration::from_secs(3)).await;
         }
     }
 
-    fn at(&self, step: Step, sent: u64) {
-        self.app.moves.update(&self.id, |progress| {
-            progress.step = step;
-            progress.sent = sent;
-        });
+    fn at(&self, change: impl FnOnce(&mut Progress)) -> Result<(), Trouble> {
+        self.app.moves.with(&self.id, self.turn, |progress| {
+            change(progress);
+            Ok(())
+        })
     }
 
-    async fn once(&self, path: &Path, sent: &mut u64) -> Result<Landed, Trouble> {
+    /// Nothing is called off from here on: the chat may be there any moment.
+    fn all_sent(&self) -> Result<(), Trouble> {
+        self.app.moves.with(&self.id, self.turn, |progress| {
+            let to = MovingTo {
+                device: self.machine,
+                chat: Some(self.chat),
+            };
+            self.app.supervisor.on_its_way(&self.id, Some(to))?;
+            progress.step = Step::Opening;
+            Ok(())
+        })
+    }
+
+    /// One connection's worth. The outer error is a way that broke off, the
+    /// inner one what the machine says.
+    async fn once(&self, path: &Path, way: &mut Way) -> Result<Result<Landed, Trouble>, Trouble> {
         let mut header = header("send", self.id);
         header["as"] = json!(self.chat);
         header["size"] = json!(self.size);
@@ -388,33 +579,40 @@ impl Trip<'_> {
             .await
             .map_err(|_| Trouble::Offline("that machine did not answer".into()))??
             .unwrap_or_default();
+        self.at(|progress| progress.unsure = false)?;
         if head["landed"].is_object() {
-            return said(head["landed"].clone());
+            return verdict(head["landed"].clone());
         }
         let Some(at) = head["at"].as_u64().filter(|at| *at <= self.size) else {
-            return said(head);
+            return verdict(head);
         };
         channel.sender.bulk();
         let mut file = tokio::fs::File::open(path).await?;
         file.seek(SeekFrom::Start(at)).await?;
-        *sent = at;
-        self.at(Step::Sending, at);
+        way.sent = at;
+        self.at(|progress| progress.sent = at)?;
         let mut piece = vec![0; PIECE];
-        while *sent < self.size {
+        while way.sent < self.size {
             let count = file.read(&mut piece).await?;
             if count == 0 {
                 return Err(Trouble::Failed("the parcel changed on its way".into()));
             }
             if let Err(gone) = channel.sender.send(&piece[..count]).await {
                 // Its own reason, when it had one to stop.
-                while channel.receiver.receive().await?.is_some() {}
-                return Err(gone.into());
+                let mut why = Vec::new();
+                while let Some(bytes) = channel.receiver.receive().await? {
+                    why.extend(bytes);
+                }
+                return match serde_json::from_slice(&why) {
+                    Ok(why) => verdict(why),
+                    Err(_) => Err(gone.into()),
+                };
             }
-            *sent += count as u64;
-            self.at(Step::Sending, *sent);
+            way.sent += count as u64;
+            self.at(|progress| progress.sent = way.sent)?;
         }
-        // Nothing is called off from here on: it may be there already.
-        self.at(Step::Opening, *sent);
+        self.all_sent()?;
+        way.whole = true;
         channel.sender.end()?;
         let mut answer = Vec::new();
         let all = async {
@@ -425,7 +623,7 @@ impl Trip<'_> {
         };
         tokio::time::timeout(OPENING, all)
             .await
-            .map_err(|_| Trouble::Failed("that machine did not finish".into()))??;
-        said(serde_json::from_slice(&answer).unwrap_or_default())
+            .map_err(|_| Trouble::Offline("that machine did not finish".into()))??;
+        verdict(serde_json::from_slice(&answer).unwrap_or_default())
     }
 }

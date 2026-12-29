@@ -729,7 +729,7 @@ export default function ChatView({
   const away = access === 'offline' || access === 'cut-off'
   // One that moves, or moved, takes nothing here.
   const move = useChatMove(chat.id)
-  const leaves = Boolean(chat.movedTo) || (move != null && !['done', 'failed'].includes(move.step))
+  const leaves = Boolean(chat.movedTo ?? chat.movingTo) || (move != null && !['done', 'failed'].includes(move.step))
   const canHold = away && Boolean(cloud?.account?.id) && !bot && !shared && !paired && !chat.over && !leaves && (!['stopped', 'failed'].includes(chat.status) || Boolean(chat.resumable))
   // What can be done comes first: a long name is cut at the end of the field.
   const isAway = (name) => (canHold ? `Write for later. ${name} is offline.` : `Read-only while ${name} is offline.`)

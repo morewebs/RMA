@@ -242,6 +242,20 @@ test('a chat that moved says where it goes on, and an older poll does not take t
   assert.equal(mergeSessionIntoChat(moved, session({ updated_at: 2500 })).movedTo, null, 'continued here')
 })
 
+test('a chat on its way to another machine says so on every device, until it moved or stays', () => {
+  const box = { device: 'box', chat: 'b' }
+  const leaving = foldEvents(chatFromSession(session({ updated_at: 1000 })), [{
+    ...event(1, { type: 'session.updated', session: session({ moving_to: box, updated_at: 2000 }) }),
+    at: 2000,
+  }])
+  assert.deepEqual(leaving.movingTo, box)
+  assert.deepEqual(mergeSessionIntoChat(leaving, session({ updated_at: 1500 })).movingTo, box, 'an older poll')
+  assert.equal(mergeSessionIntoChat(leaving, session({ updated_at: 2500 })).movingTo, null, 'it stays here')
+  const moved = mergeSessionIntoChat(leaving, session({ moved_to: box, updated_at: 2500 }))
+  assert.equal(moved.movingTo, null)
+  assert.deepEqual(moved.movedTo, box)
+})
+
 test('a late poll cannot undo a saved next-turn permission', () => {
   const chat = chatFromSession(session({ permission_mode: 'default', updated_at: 1000 }))
   const changed = foldEvents(chat, [{

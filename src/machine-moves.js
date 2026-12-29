@@ -59,16 +59,18 @@ const starts = (words) => words.charAt(0).toUpperCase() + words.slice(1)
 export const opening = (name) => (name === 'this computer' ? 'This computer' : name)
 
 /**
- * What the machine answered, as `{ label, text, path, tone }` lines in the
- * order they matter. `path` is a folder there.
+ * What the machine answered, as `{ label, before, path, text, tone }` lines in
+ * the order they matter. `path` is a folder there, or names here.
  */
-export function lookLines({ signed_in: signedInThere, lands, load, commits = 0 }, { app }) {
+export function lookLines({ signed_in: signedInThere, lands, load, commits = 0, private: isPrivate = false }, { app }) {
   const lines = []
+  const unsaved = (load?.changed ?? 0) + (load?.new ?? 0) > 0
   if (lands) {
     lines.push({
       label: 'Works in',
+      before: lands.how === 'worktree' ? 'A worktree of ' : null,
       path: lands.folder,
-      text: lands.how === 'new' ? 'a new folder' : lands.how === 'worktree' ? 'in a worktree, so the folder there stays as it is' : null,
+      text: lands.how === 'new' ? 'a new folder' : lands.how === 'worktree' ? 'which stays as it is' : unsaved ? 'where your unsaved changes are added' : null,
     })
   }
   const goes = [
@@ -85,6 +87,9 @@ export function lookLines({ signed_in: signedInThere, lands, load, commits = 0 }
     const more = total - named.length
     lines.push({ label: 'Stays', path: named.join(', '), text: `${more > 0 ? `and ${more} more, ` : ''}ignored by Git` })
   }
+  const own = list(load?.own_git)
+  if (own.length) lines.push({ label: total > 0 ? '' : 'Stays', path: own.slice(0, 3).join(', '), text: `${own.length > 3 ? `and ${own.length - 3} more, ` : ''}with Git history of ${own.length === 1 ? 'its' : 'their'} own` })
+  if (isPrivate) lines.push({ label: 'Seen by', text: 'All your devices from then on. Now only this computer has the chat.' })
   if (!signedInThere) lines.push({ label: 'Sign-in', text: `${app} is not signed in there. You can sign in after the move.`, tone: 'attention' })
   return lines
 }
@@ -115,7 +120,8 @@ export function moveTrouble(error, { to, from, app }) {
 }
 
 /** One line on how far a move is. */
-export function moveWords({ step, sent = 0, total = 0, away = false }, { to, from }) {
+export function moveWords({ step, sent = 0, total = 0, away = false, unsure = false }, { to, from }) {
+  if (unsure) return `It may be on ${to} already. Waiting for ${to} to answer`
   if (away) return `Waiting for ${from} to answer`
   if (step === 'sending') return total > 0 ? `Sending ${sizeWord(Math.min(sent, total))} of ${sizeWord(total)}` : 'Sending'
   if (step === 'opening') return `Opening it on ${to}`
@@ -131,10 +137,11 @@ const route = (chat) => `/sessions/${encodeURIComponent(chat)}/move`
 
 /**
  * The moves this console follows. One is `{ chat, title, harness, from, to, name,
- * step, sent, total, there, error, code, away }`: `from` is the device the chat is on
+ * step, sent, total, there, error, code, away, unsure }`: `from` is the device the chat is on
  * (null: this computer), `there` the new chat. `connect` hands over the way to
- * the daemons: `call(device, method, path, body)` and `ended(move, seen)`,
- * where `seen` says that a window follows the move and shows its end itself.
+ * the daemons: `call(device, method, path, body)`, `ended(move, seen)`, where
+ * `seen` says that a window follows the move and shows its end itself, and
+ * `letIn(move, what)`, which tells this computer what it may let in.
  */
 export function createMoves({ storage = globalThis.localStorage, later = setTimeout, cancel = clearTimeout } = {}) {
   let moves = new Map()
@@ -152,9 +159,15 @@ export function createMoves({ storage = globalThis.localStorage, later = setTime
       return []
     }
   }
-  const keep = () => {
+  // Every window writes only about the move it knows more of.
+  const keep = (chat) => {
     try {
-      const rows = [...moves.values()].filter((move) => !isOver(move)).map(({ chat, title, harness, from, to, name }) => ({ chat, title, harness, from, to, name }))
+      const move = moves.get(chat)
+      const rows = kept().filter((row) => row.chat !== chat)
+      if (move && !isOver(move)) {
+        const { title, harness, from, to, name, asked } = move
+        rows.push({ chat, title, harness, from, to, name, asked })
+      }
       if (rows.length) storage?.setItem(KEPT, JSON.stringify(rows))
       else storage?.removeItem(KEPT)
     } catch {
@@ -165,12 +178,18 @@ export function createMoves({ storage = globalThis.localStorage, later = setTime
     moves = new Map(moves)
     if (move) moves.set(chat, move)
     else moves.delete(chat)
-    keep()
+    keep(chat)
     for (const listener of [...listeners]) listener()
   }
   const change = (chat, news) => {
     const now = moves.get(chat)
     if (now) put(chat, { ...now, ...news })
+  }
+
+  const leave = (chat) => {
+    cancel(timers.get(chat))
+    timers.delete(chat)
+    put(chat, null)
   }
 
   function finish(chat, news) {
@@ -183,16 +202,19 @@ export function createMoves({ storage = globalThis.localStorage, later = setTime
     if (move.step === 'done' && !watched.has(chat)) put(chat, null)
   }
 
-  /** What the daemon says of a move, or that it knows none. */
+  /** What the daemon says of a move. Null: there is none, and nobody here waits for one. */
   async function read(move) {
     const { move: now } = await ways.call(move.from, 'GET', route(move.chat))
     if (now && now.machine === move.to) {
-      const { step, sent, total, error, code, chat: there = null } = now
-      return { step, sent, total, error, code, there }
+      const { step, sent, total, error, code, unsure = false, chat: there = null } = now
+      return { step, sent, total, error, code, unsure, there }
     }
     // It was started again meanwhile. Then the chat says how it ended.
     const session = await ways.call(move.from, 'GET', `/sessions/${encodeURIComponent(move.chat)}`)
     if (session?.moved_to?.device === move.to) return { step: 'done', there: session.moved_to.chat }
+    if (session?.moving_to?.device === move.to) return { step: session.moving_to.chat ? 'opening' : 'packing', sent: 0, total: 0, unsure: Boolean(session.moving_to.chat) }
+    // Somebody else's, called off where it was begun.
+    if (!move.asked) return null
     return { step: 'failed', code: 'cut-short', error: 'RMA was restarted during the move, so the chat stayed where it is.' }
   }
 
@@ -203,8 +225,10 @@ export function createMoves({ storage = globalThis.localStorage, later = setTime
       if (!move || isOver(move) || !ways || asking.has(chat)) return
       asking.add(chat)
       let news = null
+      let gone = false
       try {
         news = await read(move)
+        gone = !news
       } catch (error) {
         news = error?.status === 404 ? { step: 'failed', code: 'unknown', error: 'This chat is gone.' } : null
       } finally {
@@ -212,23 +236,29 @@ export function createMoves({ storage = globalThis.localStorage, later = setTime
       }
       // Called off, or begun anew, while the answer was on its way.
       if (!ways || moves.get(chat)?.started !== move.started) return
-      if (!news) {
+      if (gone) leave(chat)
+      else if (!news) {
         change(chat, { away: true })
         follow(chat, AWAY_MS)
       } else if (isOver(news)) finish(chat, news)
       else {
-        const { step, sent, total } = news
-        change(chat, { step, sent, total, away: false })
+        const { step, sent, total, unsure } = news
+        change(chat, { step, sent, total, unsure, away: false })
         follow(chat)
       }
     }, wait))
   }
 
+  const taken = (row) => ({ ...row, step: 'packing', sent: 0, total: 0, away: false, unsure: false, started: Symbol('move') })
+
   return {
     connect(next) {
       ways = next
       for (const row of kept()) {
-        if (!moves.has(row.chat)) put(row.chat, { ...row, step: 'packing', sent: 0, total: 0, away: false, started: Symbol('move') })
+        if (moves.has(row.chat)) continue
+        put(row.chat, taken(row))
+        // This computer forgets what it lets in when RMA restarts.
+        if (row.asked) void ways.letIn?.(row, 'move')
       }
       for (const move of moves.values()) if (!isOver(move)) follow(move.chat, 0)
       return () => { if (ways === next) ways = null }
@@ -236,26 +266,42 @@ export function createMoves({ storage = globalThis.localStorage, later = setTime
 
     /** Begins a move. Refused, it throws and nothing is followed. */
     async start({ chat, title, harness = null, from = null, to, name }) {
+      const row = { chat, title, harness, from, to, name, asked: true }
+      await ways.letIn?.(row, 'move')
       const begun = await ways.call(from, 'POST', route(chat), { machine: to })
       if (begun?.machine !== to) throw Object.assign(new Error('This chat is moving to another machine already.'), { status: 409, code: 'not-now' })
-      put(chat, { chat, title, harness, from, to, name, step: begun.step, sent: begun.sent, total: begun.total, away: false, started: Symbol('move') })
+      put(chat, { ...taken(row), step: begun.step, sent: begun.sent, total: begun.total })
       follow(chat)
+    },
+
+    /** Follows a move that another window or device began. */
+    adopt(row) {
+      const known = moves.get(row.chat)
+      if (known && (!isOver(known) || known.to !== row.to)) return
+      put(row.chat, taken(row))
+      if (ways) follow(row.chat, 0)
     },
 
     /** Stops a move that has not arrived. Too late, it throws and the move goes on. */
     async callOff(chat) {
       const move = moves.get(chat)
       if (!move) return null
-      // One that arrived just now would be undone by this.
-      const news = await read(move)
-      if (isOver(news)) {
-        finish(chat, news)
+      try {
+        const session = await ways.call(move.from, 'DELETE', route(chat))
+        leave(chat)
+        return session
+      } catch (error) {
+        if (error?.code !== 'arrived') throw error
+        const news = await read(move)
+        if (news && isOver(news)) finish(chat, news)
         return null
       }
-      const session = await ways.call(move.from, 'DELETE', route(chat))
-      cancel(timers.get(chat))
-      timers.delete(chat)
-      put(chat, null)
+    },
+
+    /** Goes on with the chat where it is, whatever became of the move. */
+    async stay(chat, from) {
+      const session = await ways.call(from, 'POST', `${route(chat)}/stay`, {})
+      leave(chat)
       return session
     },
 

@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { captureOpener, focusables, focusOpener, inertOthers, tabTarget } from './dialog-focus.js'
+import { captureOpener, focusables, focusOpener, inertOthers, keepMenuOpener, tabTarget } from './dialog-focus.js'
 
 test('Tab wraps at both ends and leaves the middle to the browser', () => {
   // Three stops, focus on the first: Shift+Tab wraps to the last.
@@ -200,4 +200,13 @@ test('the body is never remembered, and the name a person reads is the fallback'
   assert.equal(captureOpener(null, doc), null)
   const labelled = doc.add('BUTTON', 'New chat Ctrl+N', { label: 'New chat' })
   assert.equal(captureOpener(labelled, doc).label, 'New chat', 'an aria-label beats the visible shortcut')
+})
+
+test('a dialog from a menu hands the keyboard back to what opened the menu', () => {
+  const doc = { body: {} }
+  const button = { tagName: 'BUTTON', textContent: 'Chat actions' }
+  const menu = { tagName: 'DIV' }
+  const opener = captureOpener(button, doc)
+  keepMenuOpener(menu, opener)
+  assert.equal(captureOpener({ tagName: 'BUTTON', textContent: 'Move', parentElement: menu }, doc), opener)
 })

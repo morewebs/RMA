@@ -127,6 +127,9 @@ html .ma-modal[data-phone-sheet] .ma-go { flex: 1.6; min-height: 48px; border-ra
 /* A phone on its side: one list that scrolls, with its buttons in reach. */
 @media (max-height: 480px) {
   html .ma-modal[data-phone-sheet] .ma-machines { max-height: none; }
+  /* While it moves, how far it is comes before where it could have gone. */
+  html .ma-modal[data-phone-sheet] .ma-machines[data-under] label:not(:has(:checked)) { display: none; }
+  html .ma-modal[data-phone-sheet] .dv-modal-close { width: var(--control-touch); height: var(--control-touch); }
   html .ma-modal[data-phone-sheet] .ma-says { min-height: 0; }
   html .ma-modal[data-phone-sheet] .ctx-modal-actions {
     position: sticky;
@@ -135,6 +138,8 @@ html .ma-modal[data-phone-sheet] .ma-go { flex: 1.6; min-height: 48px; border-ra
     margin-top: 8px;
     padding-top: 8px;
     background: var(--surface-raised);
+    /* Down to the edge of the sheet, over its padding. */
+    box-shadow: 0 var(--space-8) 0 var(--surface-raised);
   }
 }
 .is-mobile .ma-line .pn-btn { min-height: var(--control-touch); }

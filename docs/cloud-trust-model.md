@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-330 rows: 5 Sync, 268 Machine, 53 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+331 rows: 5 Sync, 268 Machine, 54 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier
@@ -396,7 +396,8 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `POST /sessions/{id}/move/look` | Chat | ask another of the account's machines whether it can take a synced chat, and read what would go along: how many commits and unsaved files, and the names of up to 12 files and folders git ignores, which stay | look at a private chat (404), or name a folder on either machine |
 | `POST /sessions/{id}/move` | Chat | send a synced chat, its commits and its unsaved changes to another of the account's machines, which decides for itself whether this computer may (see `move` under the channels). The chat here can then only be read | move a private chat (404), a bot's or a worker's; send it to another account; send sign-ins, keys, model connections or a file git ignores |
 | `GET /sessions/{id}/move` | Chat | follow that move | follow a private chat's (404) |
-| `DELETE /sessions/{id}/move` | Chat | call the move off, or go on here with a chat that moved | touch the chat on the other machine |
+| `DELETE /sessions/{id}/move` | Chat | call off a move that has not arrived | undo one that has, or that may have (409) |
+| `POST /sessions/{id}/move/stay` | Chat | go on here with a chat that moved, or whose move has no known end because the other machine does not answer | touch the chat on the other machine |
 | `GET /sessions/{id}/file` | Chat | read one file inside the folder of a synced chat running here, for a preview: a picture, a PDF, or text, up to 10 MB | reach a file outside that folder, also through a link in it (links are followed before the check, `media.rs`), a network path, a secrets file (`.env*`, private keys) or anything in `.git`, or read from a private chat (404) |
 | `GET /sessions/{id}/git` | Chat | read the git status of a synced chat's own folder: branch, upstream, ahead and behind, changed files, the remote (its URL without credentials), and the chat's RMA worktree | name a folder (the chat's own is the only one), or read a private chat (404) |
 | `GET /sessions/{id}/git/diff` | Chat | read the diff of that folder against `HEAD`, untracked files included, through a copy of the index (the staging area is untouched), capped at 512 KB | name a folder, or change anything |
@@ -538,8 +539,10 @@ itself. There are two kinds.
   as well. A device's first look at a port, and one after half an hour away, goes in the audit log.
 - `move` (`features/moves/arrive.rs`) takes in a chat that moves here from another device of the account: its
   history, its pictures, and its project with the unsaved changes. It asks what the Machine tier asks. On a
-  computer that is no machine, it takes only a chat that the person at this computer asked for in the last day
-  (`POST /moves/expect`, which is local only and not a row). The sender never names a path: this computer finds
+  computer that is no machine, it takes only a chat that the person at this computer asked for in the last day, and takes
+  it once (`POST /moves/expect`, which is local only and not a row). Opening the window that asks lets the other
+  machine learn where the chat would land here, for ten minutes, and nothing more. Whether a chat it sent is here is
+  told in any case. The sender never names a path: this computer finds
   the project among the folders it already has, or makes a new one beside them, and never writes over
   files that are there. What arrives is checked against its size and its hash first. The chat uses this computer's own
   sign-ins. Each arrival goes in the audit log.

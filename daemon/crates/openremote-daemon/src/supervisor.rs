@@ -3313,6 +3313,7 @@ impl Supervisor {
             pinned: false,
             limit: None,
             moved_to: None,
+            moving_to: None,
             parent,
         };
         Ok(Draft {

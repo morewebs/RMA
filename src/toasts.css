@@ -138,7 +138,7 @@
 .is-phone .tst-title { font-size: 15px; line-height: 20px; -webkit-line-clamp: 1; }
 .is-phone .tst-from { display: none; }
 .is-phone .tst-body { font-size: 13px; line-height: 18px; -webkit-line-clamp: 2; }
-.is-phone .tst-action { min-height: 40px; border-radius: 20px; font-size: 14px; }
+.is-phone .tst-action { min-height: var(--control-touch); border-radius: 22px; font-size: 14px; }
 .is-phone .tst-actions:has(> [data-opens]:only-child) { margin: 0; }
 
 .is-phone .tst-action[data-opens] {

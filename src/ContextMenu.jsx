@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CaretLeft, CaretRight, Check } from '@phosphor-icons/react'
-import { captureOpener, focusOpener } from './dialog-focus.js'
+import { captureOpener, focusOpener, keepMenuOpener } from './dialog-focus.js'
 import { useBack } from './use-back.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { usePhoneSheet } from './phone/sheet.js'
@@ -68,6 +68,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
     // again when the row it was has been re-rendered under the menu. Once,
     // on open: a re-render must not pull the focus back out of a submenu.
     const opener = captureOpener(typeof document === 'undefined' ? null : document.activeElement)
+    keepMenuOpener(ref.current, opener)
     ref.current?.focus()
     return () => {
       // A row that opens a dialog focuses it in that dialog's own effect, so

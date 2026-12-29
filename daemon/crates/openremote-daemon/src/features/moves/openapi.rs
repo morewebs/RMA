@@ -77,12 +77,25 @@ pub(super) fn paths() -> Value {
             "delete": {
                 "operationId": "undoMove",
                 "tags": ["Moves"],
-                "summary": "Call off a move, or go on here with a chat that moved",
+                "summary": "Call off a move that has not arrived",
                 "parameters": chat(),
                 "responses": {
                     "200": answer("The chat, which goes on here", "Session"),
                     "404": answer("No such chat", "MoveTrouble"),
-                    "409": answer("The other machine is opening it already", "MoveTrouble")
+                    "409": answer("The other machine is opening it, or has it already", "MoveTrouble")
+                }
+            }
+        },
+        "/sessions/{id}/move/stay": {
+            "post": {
+                "operationId": "stayAfterMove",
+                "tags": ["Moves"],
+                "summary": "Go on here with a chat that moved, or whose move has no known end",
+                "parameters": chat(),
+                "responses": {
+                    "200": answer("The chat, which goes on here beside its copy", "Session"),
+                    "404": answer("No such chat", "MoveTrouble"),
+                    "409": answer("It is still moving", "MoveTrouble")
                 }
             }
         },
@@ -94,14 +107,18 @@ pub(super) fn paths() -> Value {
                 "requestBody": {
                     "required": true,
                     "content": { "application/json": { "schema": {
-                        "type": "object", "required": ["from", "chat"],
+                        "type": "object", "required": ["from", "chat", "for"],
                         "properties": {
                             "from": { "type": "string", "format": "uuid", "description": "The machine it is on" },
-                            "chat": { "type": "string", "format": "uuid" }
+                            "chat": { "type": "string", "format": "uuid" },
+                            "for": {
+                                "type": "string", "enum": ["look", "move", "nothing"],
+                                "description": "`look` lets that machine ask where the chat would land, for ten minutes. `move` lets the chat arrive once within a day. `nothing` takes either back"
+                            }
                         }
                     } } }
                 },
-                "responses": { "204": { "description": "Expected for a day" } }
+                "responses": { "204": { "description": "Noted" } }
             }
         }
     })
@@ -120,12 +137,13 @@ pub(super) fn schemas() -> Value {
                 "chat": { "type": "string", "format": "uuid", "description": "The chat there, once it is" },
                 "folder": { "type": "string", "description": "Where it works there" },
                 "error": { "type": "string" },
-                "code": { "type": "string" }
+                "code": { "type": "string" },
+                "unsure": { "type": "boolean", "description": "The chat may be there already, and the machine does not answer. It is asked again until it does" }
             }
         },
         "MoveSeen": {
             "type": "object",
-            "required": ["signed_in", "lands", "load", "commits"],
+            "required": ["signed_in", "lands", "load", "commits", "private"],
             "properties": {
                 "signed_in": { "type": "boolean", "description": "Whether the chat's App is signed in there" },
                 "lands": {
@@ -138,7 +156,8 @@ pub(super) fn schemas() -> Value {
                     }
                 },
                 "load": { "type": ["object", "null"], "description": "The unsaved changes, and what stays" },
-                "commits": { "type": "integer", "description": "Commits the machine does not have yet" }
+                "commits": { "type": "integer", "description": "Commits the machine does not have yet" },
+                "private": { "type": "boolean", "description": "Only this computer has the chat now; there, the account's other devices get it too" }
             }
         },
         "MoveTrouble": {
@@ -148,7 +167,8 @@ pub(super) fn schemas() -> Value {
                 "error": { "type": "string" },
                 "code": { "type": "string", "enum": [
                     "unknown", "offline", "too-old", "refused", "not-now", "no-git", "no-commit",
-                    "unfinished", "too-big", "lfs", "shallow", "no-app", "failed"
+                    "unfinished", "too-big", "lfs", "shallow", "no-app", "arrived",
+                    "cut-short", "failed"
                 ] }
             }
         }

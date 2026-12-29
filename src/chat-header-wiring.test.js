@@ -22,7 +22,7 @@ test('composer actions are icon-only, stop interrupts cleanly, and sending auto-
   assert.match(view, /const runControl = \(action\) => control\(action, \{ report: setRunError, lockComposer: false \}\)/)
   assert.match(view, /const interruptReply = \(\) => runControl\(\(\) => interruptChat\(chat\.id\)\)/)
   assert.match(view, /const endRun = \(\) => runControl\(\(\) => stopChat\(chat\.id\)\)/)
-  assert.match(view, /const canCompose = alive \|\| Boolean\(chat\.resumable\)/)
+  assert.match(view, /const canCompose = !leaves && \(alive \|\| Boolean\(chat\.resumable\)\)/)
   assert.match(view, /if \(!alive && chat\.resumable\)[\s\S]*await resumeChat\(chat\.id\)/)
   assert.doesNotMatch(view, /Resume this chat to continue/)
   const actions = read('./ChatSendActions.jsx')

@@ -7,10 +7,15 @@
 //! that chat is there does the one here become one to read. Whatever goes
 //! wrong before leaves it as it was.
 //!
+//! Once everything is sent, the chat may be there although nobody heard so.
+//! From then on this computer asks until it knows, also after a restart
+//! ([`Session::moving_to`](openremote_core::Session::moving_to)).
+//!
 //! Logins, model connections and files git ignores never go along.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -21,7 +26,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use openremote_cloud::MeshError;
 use openremote_cloud::channel::ChannelError;
-use openremote_core::{DeviceId, SessionId};
+use openremote_core::{DeviceId, Session, SessionId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::task::AbortHandle;
@@ -45,6 +50,8 @@ pub(crate) use arrive::serve;
 pub(crate) const OP: &str = "move";
 /// How long this computer waits for a chat its own console asked for.
 const EXPECTED: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long another machine may ask where such a chat would land here.
+const LOOKED_AT: Duration = Duration::from_secs(10 * 60);
 
 pub(super) const REGISTRATION: Registration = Registration {
     id: "moves",
@@ -56,6 +63,7 @@ pub(super) const REGISTRATION: Registration = Registration {
                     "/sessions/{id}/move",
                     post(start).get(progress).delete(undo),
                 )
+                .route("/sessions/{id}/move/stay", post(stay))
                 .route("/moves/expect", post(expect)),
         )
     },
@@ -93,29 +101,69 @@ pub(super) struct Progress {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<&'static str>,
+    /// The chat may be there already, and that machine does not answer.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
+}
+
+impl Progress {
+    fn new(machine: DeviceId, step: Step) -> Self {
+        Self {
+            machine,
+            step,
+            sent: 0,
+            total: 0,
+            chat: None,
+            folder: None,
+            error: None,
+            code: None,
+            unsure: false,
+        }
+    }
+
+    fn ended(&self) -> bool {
+        matches!(self.step, Step::Done | Step::Failed)
+    }
 }
 
 struct Job {
     progress: Progress,
     task: Option<AbortHandle>,
+    /// Which move of the chat this is.
+    turn: u64,
 }
 
-/// A move whose end was never heard of. Asked for again while the chat is the
-/// same, it is the same move, so the other machine never makes two chats.
-#[derive(Clone, Copy, PartialEq)]
-struct Unheard {
+/// A parcel that may be there in part. The same one, sent again, goes on
+/// where it stopped.
+#[derive(Clone, PartialEq)]
+struct Partly {
     machine: DeviceId,
-    /// How far the chat had come.
-    at: u64,
+    sha: String,
+    /// The chat it becomes.
     chat: SessionId,
+}
+
+/// What this computer's own console asked of another machine for one chat.
+struct Expected {
+    since: Instant,
+    comes: Comes,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Comes {
+    /// Only to be told where it would land.
+    Looks,
+    /// To arrive once, as the chat named by the first parcel.
+    Arrives(Option<SessionId>),
 }
 
 #[derive(Default)]
 pub(crate) struct Moves {
+    /// Always locked before the store, never after it.
     jobs: Mutex<HashMap<SessionId, Job>>,
-    unheard: Mutex<HashMap<SessionId, Unheard>>,
-    /// Chats this computer's own console asked another machine to send.
-    expected: Mutex<HashMap<(DeviceId, SessionId), Instant>>,
+    turns: AtomicU64,
+    partly: Mutex<HashMap<SessionId, Partly>>,
+    expected: Mutex<HashMap<(DeviceId, SessionId), Expected>>,
     /// Which connection brings an arriving chat now, for each of them.
     pub(super) receiving: Mutex<HashMap<SessionId, u64>>,
     /// One arriving chat is laid out at a time.
@@ -127,34 +175,101 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Moves {
-    fn update(&self, id: &SessionId, change: impl FnOnce(&mut Progress)) {
-        if let Some(job) = held(&self.jobs).get_mut(id) {
-            change(&mut job.progress);
+    /// Does `work` with a move, unless it was called off. Nothing calls it
+    /// off meanwhile.
+    fn with<T>(
+        &self,
+        id: &SessionId,
+        turn: u64,
+        work: impl FnOnce(&mut Progress) -> Result<T, Trouble>,
+    ) -> Result<T, Trouble> {
+        match held(&self.jobs).get_mut(id) {
+            Some(job) if job.turn == turn => work(&mut job.progress),
+            _ => Err(Trouble::NotNow("The move was called off.".into())),
         }
     }
 
-    /// The id of the chat a move makes there.
-    fn chat_there(&self, id: SessionId, machine: DeviceId, at: u64) -> SessionId {
-        let mut unheard = held(&self.unheard);
-        let before = unheard.get(&id).copied();
-        match before.filter(|b| b.machine == machine && b.at == at) {
-            Some(before) => before.chat,
-            None => {
-                let chat = SessionId::new();
-                unheard.insert(id, Unheard { machine, at, chat });
-                chat
+    /// The id of the chat a parcel becomes there.
+    fn chat_there(&self, id: SessionId, machine: DeviceId, sha: &str) -> SessionId {
+        let mut partly = held(&self.partly);
+        let before = partly.get(&id);
+        if let Some(same) = before.filter(|b| b.machine == machine && b.sha == sha) {
+            return same.chat;
+        }
+        let chat = SessionId::new();
+        let sha = sha.to_string();
+        partly.insert(id, Partly { machine, sha, chat });
+        chat
+    }
+
+    /// Whether this computer's own user asked for the chat. `coming` is the
+    /// chat it would become, when it is about to arrive.
+    fn expects(&self, from: DeviceId, chat: SessionId, coming: Option<SessionId>) -> bool {
+        let mut expected = held(&self.expected);
+        expected.retain(|_, each| {
+            let long = match each.comes {
+                Comes::Looks => LOOKED_AT,
+                Comes::Arrives(_) => EXPECTED,
+            };
+            each.since.elapsed() < long
+        });
+        let Some(each) = expected.get_mut(&(from, chat)) else {
+            return false;
+        };
+        match (coming, each.comes) {
+            (None, _) => true,
+            (Some(_), Comes::Looks) => false,
+            (Some(new), Comes::Arrives(named)) => {
+                each.comes = Comes::Arrives(named.or(Some(new)));
+                named.is_none_or(|named| named == new)
             }
         }
     }
 
-    fn heard(&self, id: &SessionId) {
-        held(&self.unheard).remove(id);
+    /// The chat is gone, so nothing of it moves any more.
+    pub(crate) fn chat_gone(&self, id: &SessionId) {
+        if let Some(task) = held(&self.jobs).remove(id).and_then(|job| job.task) {
+            task.abort();
+        }
+        held(&self.partly).remove(id);
     }
 
-    fn expects(&self, from: DeviceId, chat: SessionId) -> bool {
-        let mut expected = held(&self.expected);
-        expected.retain(|_, since| since.elapsed() < EXPECTED);
-        expected.contains_key(&(from, chat))
+    fn no_longer_expects(&self, from: DeviceId, chat: SessionId) {
+        held(&self.expected).remove(&(from, chat));
+    }
+}
+
+/// Takes up what a restart cut short, on both ends, and keeps the folders of
+/// parcels tidy.
+pub(crate) fn start_up(app: &Arc<App>) {
+    let app = Arc::downgrade(app);
+    tokio::spawn(async move {
+        if let Some(app) = app.upgrade() {
+            arrive::tidy(&app).await;
+            send::take_up(&app).await;
+        }
+        loop {
+            tokio::time::sleep(Duration::from_secs(24 * 60 * 60)).await;
+            let Some(app) = app.upgrade() else {
+                return;
+            };
+            arrive::forget(&app);
+        }
+    });
+}
+
+/// Ends the move of a chat that is being deleted. Refused while the chat may
+/// be coming to life on the other machine.
+pub(crate) fn before_delete(app: &Arc<App>, id: SessionId) -> Result<(), String> {
+    if app.supervisor.is_ours(&id).is_err() {
+        return Ok(());
+    }
+    match call_off(app, id) {
+        Err(Trouble::NotNow(_)) => Err(
+            "The other machine is opening this chat. Wait until it has moved, or continue here, then delete it."
+                .into(),
+        ),
+        _ => Ok(()),
     }
 }
 
@@ -189,6 +304,10 @@ pub(super) enum Trouble {
     Shallow,
     #[error("{0} is not installed on that machine.")]
     NoApp(String),
+    #[error("The chat is on the other machine already.")]
+    Arrived,
+    #[error("RMA was restarted during the move, so the chat stayed where it is.")]
+    CutShort,
     #[error("{0}")]
     Failed(String),
 }
@@ -208,6 +327,8 @@ impl Trouble {
             Self::Lfs => "lfs",
             Self::Shallow => "shallow",
             Self::NoApp(_) => "no-app",
+            Self::Arrived => "arrived",
+            Self::CutShort => "cut-short",
             Self::Failed(_) => "failed",
         }
     }
@@ -319,43 +440,87 @@ async fn progress(State(app): State<Arc<App>>, Path(id): Path<String>) -> Respon
     Json(json!({"move": jobs.get(&id).map(|job| &job.progress)})).into_response()
 }
 
-/// Calls off a move that has not arrived, or goes on with a chat that moved.
+/// Ends a move that cannot have arrived yet.
+fn call_off(app: &Arc<App>, id: SessionId) -> Result<Session, Trouble> {
+    app.supervisor.is_ours(&id)?;
+    let mut jobs = held(&app.moves.jobs);
+    let session = app.supervisor.session(&id)?;
+    if session.moved_to.is_some() {
+        return Err(Trouble::Arrived);
+    }
+    if session.moving_to.is_some_and(|to| to.chat.is_some()) {
+        return Err(Trouble::NotNow(
+            "The other machine is opening the chat already.".into(),
+        ));
+    }
+    if let Some(task) = jobs.remove(&id).and_then(|job| job.task) {
+        task.abort();
+    }
+    app.supervisor.on_its_way(&id, None)?;
+    drop(jobs);
+    if let Some(parcel) = held(&app.moves.partly).remove(&id) {
+        send::never_mind(app, id, parcel);
+    }
+    Ok(app.supervisor.session(&id)?)
+}
+
 async fn undo(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
-    let undone = || {
+    match chat(&id).and_then(|id| call_off(&app, id)) {
+        Ok(session) => Json(session).into_response(),
+        Err(trouble) => trouble.into_response(),
+    }
+}
+
+/// Goes on here with a chat that moved, or that may have.
+async fn stay(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    let stays = || {
         let id = chat(&id)?;
-        {
-            let mut jobs = held(&app.moves.jobs);
-            match jobs.get(&id).map(|job| job.progress.step) {
-                Some(Step::Opening) => {
-                    return Err(Trouble::NotNow(
-                        "The other machine is opening the chat already.".into(),
-                    ));
-                }
-                Some(_) => {
-                    if let Some(task) = jobs.remove(&id).and_then(|job| job.task) {
-                        task.abort();
-                    }
-                }
-                None => {}
+        app.supervisor.is_ours(&id)?;
+        let mut jobs = held(&app.moves.jobs);
+        if let Some(job) = jobs.get(&id) {
+            if !job.progress.ended() && !job.progress.unsure {
+                return Err(Trouble::NotNow("The chat is still moving.".into()));
             }
+        }
+        if let Some(task) = jobs.remove(&id).and_then(|job| job.task) {
+            task.abort();
         }
         Ok(app.supervisor.goes_on_here(&id)?)
     };
-    match undone() {
+    match stays() {
         Ok(session) => Json(session).into_response(),
         Err(trouble) => trouble.into_response(),
     }
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum For {
+    Look,
+    Move,
+    Nothing,
+}
+
+#[derive(Deserialize)]
 struct Expect {
     from: DeviceId,
     chat: SessionId,
+    #[serde(rename = "for")]
+    what: For,
 }
 
 /// The person at this computer wants a chat of another machine here. That
-/// lets this one chat in on a computer nobody else may drive.
+/// lets this one chat in, once, on a computer nobody else may drive.
 async fn expect(State(app): State<Arc<App>>, Json(body): Json<Expect>) -> StatusCode {
-    held(&app.moves.expected).insert((body.from, body.chat), Instant::now());
+    let comes = match body.what {
+        For::Look => Comes::Looks,
+        For::Move => Comes::Arrives(None),
+        For::Nothing => {
+            app.moves.no_longer_expects(body.from, body.chat);
+            return StatusCode::NO_CONTENT;
+        }
+    };
+    let since = Instant::now();
+    held(&app.moves.expected).insert((body.from, body.chat), Expected { since, comes });
     StatusCode::NO_CONTENT
 }

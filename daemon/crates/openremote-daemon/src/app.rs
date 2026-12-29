@@ -1085,6 +1085,7 @@ impl App {
             app.limits.start();
             crate::features::shared_chats::SharedChats::start(&app);
             crate::features::machine::ThisMachine::start(&app);
+            crate::features::moves::start_up(&app);
             crate::plugin_runtime::updates::start(&app);
             app.start_cloud();
         }
@@ -1754,6 +1755,7 @@ mod tests {
                     pinned: false,
                     limit: None,
                     moved_to: None,
+                    moving_to: None,
                 };
                 store
                     .append_batch(
@@ -2177,6 +2179,7 @@ mod tests {
                 pinned: false,
                 limit: None,
                 moved_to: None,
+                moving_to: None,
             };
             store
                 .append(

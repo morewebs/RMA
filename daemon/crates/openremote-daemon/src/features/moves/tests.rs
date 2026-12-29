@@ -7,7 +7,7 @@ use openremote_core::{
 use super::arrive::usual_home;
 use super::parcel::{self, Chat, Manifest, Picture, Work};
 use super::repo::{self, How, folder_name, is_address, without_password};
-use super::{Moves, history};
+use super::{Comes, Expected, Moves, held, history};
 
 fn message(turn: u64, role: MessageRole, text: &str) -> EventPayload {
     let message = ChatMessage {
@@ -201,13 +201,32 @@ fn a_new_project_goes_where_most_of_them_are() {
 fn a_move_asked_for_again_makes_the_same_chat() {
     let moves = Moves::default();
     let (chat, there) = (SessionId::new(), openremote_core::DeviceId::new());
-    let first = moves.chat_there(chat, there, 7);
-    assert_eq!(moves.chat_there(chat, there, 7), first);
-    // The chat went on in between, so it is another one.
-    let second = moves.chat_there(chat, there, 9);
-    assert_ne!(second, first);
-    moves.heard(&chat);
-    assert_ne!(moves.chat_there(chat, there, 9), second);
+    let first = moves.chat_there(chat, there, "one");
+    assert_eq!(moves.chat_there(chat, there, "one"), first);
+    // Something changed in between, so it is another one.
+    assert_ne!(moves.chat_there(chat, there, "two"), first);
+}
+
+#[test]
+fn a_chat_that_was_asked_for_comes_once_and_only_after_the_press() {
+    let moves = Moves::default();
+    let (from, chat) = (openremote_core::DeviceId::new(), SessionId::new());
+    let (first, second) = (SessionId::new(), SessionId::new());
+    let ask = |comes| {
+        let since = std::time::Instant::now();
+        held(&moves.expected).insert((from, chat), Expected { since, comes });
+    };
+    assert!(!moves.expects(from, chat, None));
+    ask(Comes::Looks);
+    assert!(moves.expects(from, chat, None));
+    assert!(!moves.expects(from, chat, Some(first)));
+    ask(Comes::Arrives(None));
+    assert!(moves.expects(from, chat, Some(first)));
+    assert!(moves.expects(from, chat, Some(first)));
+    assert!(!moves.expects(from, chat, Some(second)));
+    assert!(!moves.expects(from, second, Some(first)));
+    moves.no_longer_expects(from, chat);
+    assert!(!moves.expects(from, chat, Some(first)));
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -283,6 +302,7 @@ impl Two {
             base_branch: None,
             lfs: false,
             stays: 0,
+            own_git: Vec::new(),
             repo: source.repo,
         };
         let parcel = self.data.join("commits");
@@ -291,7 +311,7 @@ impl Two {
             repo::pack(&source.top, &work, file).await.unwrap();
         }
         let commits = std::fs::File::open(&parcel).unwrap();
-        repo::place(&self.data, &work, lands, commits).await
+        repo::place(&self.data, &work, lands, commits, |_| Ok(())).await
     }
 
     fn arrived(&self, top: &Path) {
@@ -326,11 +346,11 @@ async fn a_project_that_is_not_there_gets_a_folder_of_its_own() {
     // Something else has the name.
     std::fs::create_dir(two.there.join("shop")).unwrap();
     let placed = two.go(Vec::new(), false).await.unwrap();
-    assert_eq!(placed.how, How::New);
-    assert_eq!(placed.top, two.there.join("shop-2"));
+    assert_eq!(placed.laid.how, How::New);
+    assert_eq!(placed.laid.top, two.there.join("shop-2"));
     assert_eq!(placed.branch.as_deref(), Some("main"));
-    two.arrived(&placed.top);
-    placed.take_back().await;
+    two.arrived(&placed.laid.top);
+    placed.laid.take_back().await;
     assert!(!two.there.join("shop-2").exists());
     assert!(two.there.join("shop").exists());
 }
@@ -341,9 +361,9 @@ async fn a_project_in_the_same_state_takes_the_changes_in_place() {
     let clone = two.clone();
     two.unsaved();
     let placed = two.go(vec![clone.clone()], false).await.unwrap();
-    assert_eq!((placed.how, &placed.top), (How::Folder, &clone));
+    assert_eq!((placed.laid.how, &placed.laid.top), (How::Folder, &clone));
     two.arrived(&clone);
-    placed.take_back().await;
+    placed.laid.take_back().await;
     assert_eq!(git(&clone, &["status", "--porcelain", "-uall"]), "");
     assert!(clone.join("gone.txt").exists());
 }
@@ -360,13 +380,13 @@ async fn a_project_that_is_in_use_or_differs_stays_as_it_is() {
     let before = git(&clone, &["rev-parse", "HEAD"]);
 
     let placed = two.go(vec![clone.clone()], false).await.unwrap();
-    assert_eq!(placed.how, How::Worktree);
-    two.arrived(&placed.top);
+    assert_eq!(placed.laid.how, How::Worktree);
+    two.arrived(&placed.laid.top);
     assert_eq!(git(&clone, &["rev-parse", "HEAD"]), before);
     let mine = std::fs::read_to_string(clone.join("a.txt")).unwrap();
     assert_eq!(mine, "mine\n");
-    placed.take_back().await;
-    assert!(!placed.top.exists());
+    placed.laid.take_back().await;
+    assert!(!placed.laid.top.exists());
     let left = git(&clone, &["branch", "--format=%(refname:short)"]);
     assert_eq!(left, "main");
 }
@@ -377,8 +397,8 @@ async fn a_folder_another_chat_works_in_is_left_alone() {
     let clone = two.clone();
     two.unsaved();
     let placed = two.go(vec![clone.clone()], true).await.unwrap();
-    assert_eq!(placed.how, How::Worktree);
-    two.arrived(&placed.top);
+    assert_eq!(placed.laid.how, How::Worktree);
+    two.arrived(&placed.laid.top);
 }
 
 #[tokio::test]
@@ -391,4 +411,96 @@ async fn a_project_in_the_middle_of_a_merge_does_not_move() {
     let plain = tempfile::TempDir::new().unwrap();
     let refused = repo::survey(plain.path()).await.err().unwrap();
     assert_eq!(refused.code(), "no-git");
+}
+
+#[tokio::test]
+async fn a_file_that_only_git_there_ignores_is_never_written_over() {
+    let two = Two::new();
+    let clone = two.clone();
+    std::fs::write(clone.join(".git/info/exclude"), "new.txt\n").unwrap();
+    std::fs::write(clone.join("new.txt"), "mine\n").unwrap();
+    two.unsaved();
+    let placed = two.go(vec![clone.clone()], false).await.unwrap();
+    assert_eq!(placed.laid.how, How::Worktree);
+    let mine = std::fs::read_to_string(clone.join("new.txt")).unwrap();
+    assert_eq!(mine, "mine\n");
+    placed.laid.take_back().await;
+    assert!(clone.join("new.txt").exists());
+}
+
+#[tokio::test]
+async fn a_folder_whose_settings_hide_its_new_files_is_left_alone() {
+    let two = Two::new();
+    let clone = two.clone();
+    git(&clone, &["config", "status.showUntrackedFiles", "no"]);
+    std::fs::write(clone.join("own.txt"), "mine\n").unwrap();
+    two.unsaved();
+    let placed = two.go(vec![clone.clone()], false).await.unwrap();
+    assert_eq!(placed.laid.how, How::Worktree);
+}
+
+#[tokio::test]
+async fn a_repository_inside_the_project_is_named_as_staying() {
+    let two = Two::new();
+    let inner = two.here.join("vendor");
+    std::fs::create_dir(&inner).unwrap();
+    git(&inner, &["init", "-q", "-b", "main"]);
+    std::fs::write(inner.join("b.txt"), "b\n").unwrap();
+    git(&inner, &["add", "-A"]);
+    git(&inner, &["commit", "-q", "-m", "inner"]);
+    let named = |load: repo::Load| (load.own_git, load.new);
+    let load = repo::survey(&two.here).await.unwrap().load;
+    assert_eq!(named(load), (vec!["vendor".to_string()], 0));
+    git(&two.here, &["add", "vendor"]);
+    git(&two.here, &["commit", "-q", "-m", "with it"]);
+    std::fs::write(inner.join("b.txt"), "changed\n").unwrap();
+    let load = repo::survey(&two.here).await.unwrap().load;
+    assert_eq!(named(load), (vec!["vendor".to_string()], 0));
+}
+
+#[tokio::test]
+async fn a_folder_somebody_made_meanwhile_is_theirs() {
+    let two = Two::new();
+    two.unsaved();
+    let source = repo::survey(&two.here).await.unwrap();
+    let lands = repo::find(&source.repo, &source.trail, Vec::new(), &two.there, |_| {
+        false
+    });
+    let lands = lands.await.unwrap();
+    std::fs::create_dir(&lands.folder).unwrap();
+    std::fs::write(lands.folder.join("theirs.txt"), "theirs\n").unwrap();
+    let work = Work {
+        packed: false,
+        changes: None,
+        have: None,
+        base_sha: None,
+        base_branch: None,
+        lfs: false,
+        stays: 0,
+        own_git: Vec::new(),
+        repo: source.repo,
+    };
+    let commits = std::fs::File::open(two.here.join("a.txt")).unwrap();
+    let theirs = lands.folder.join("theirs.txt");
+    let placed = repo::place(&two.data, &work, lands, commits, |_| Ok(())).await;
+    assert!(placed.is_err());
+    assert!(theirs.exists());
+}
+
+#[tokio::test]
+async fn what_a_restart_left_half_done_is_taken_back_unless_it_was_used() {
+    let two = Two::new();
+    let clone = two.clone();
+    two.unsaved();
+    let placed = two.go(vec![clone.clone()], true).await.unwrap();
+    let raw = serde_json::to_vec(&placed.laid).unwrap();
+    let laid: repo::Laid = serde_json::from_slice(&raw).unwrap();
+    laid.take_back_later().await;
+    assert!(!placed.laid.top.exists());
+
+    let used = two.go(vec![clone.clone()], true).await.unwrap();
+    git(&used.laid.top, &["add", "-A"]);
+    git(&used.laid.top, &["commit", "-q", "-m", "mine now"]);
+    used.laid.take_back_later().await;
+    assert!(used.laid.top.exists());
 }

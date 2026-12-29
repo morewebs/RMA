@@ -19,12 +19,18 @@ export default function MoveWatcher() {
   at.current = {
     of: (device) => apiFor(device && device !== thisDevice ? device : null),
     takeSession,
+    here: thisDevice,
   }
   const connected = connection.state === 'connected'
   useEffect(() => {
     if (!connected) return undefined
     return chatMoves.connect({
       call: (device, method, path, body = null) => at.current.of(device).call(method, path, body, PATIENCE),
+      // This computer lets in the one chat its person asked for.
+      letIn(move, what) {
+        const { of, here } = at.current
+        return move.to === here ? of(null).call('POST', '/moves/expect', { from: move.from, chat: move.chat, for: what }) : null
+      },
       ended(move, seen) {
         const { of } = at.current
         // The chat here is one to read from now on, and leaves the lists.

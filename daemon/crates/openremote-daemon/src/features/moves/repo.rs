@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use openremote_machine::git::in_main;
+use openremote_machine::git::{Links, in_main};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
@@ -54,6 +54,8 @@ pub(super) struct Load {
     /// Some of the files and folders git ignores, which stay behind.
     pub stays: Vec<String>,
     pub stays_total: usize,
+    /// Folders with a repository of their own. What is in them stays too.
+    pub own_git: Vec<String>,
     /// Large files that git keeps elsewhere (Git LFS).
     pub lfs: bool,
 }
@@ -217,6 +219,10 @@ async fn load(top: &Path) -> Result<Load, Trouble> {
         let Some(path) = entry.splitn(words + 1, ' ').nth(words) else {
             continue;
         };
+        if new && path.ends_with('/') {
+            load.own_git.push(path.trim_end_matches('/').to_string());
+            continue;
+        }
         if new {
             load.new += 1;
         } else {
@@ -228,6 +234,10 @@ async fn load(top: &Path) -> Result<Load, Trouble> {
     if load.bytes > MAX_BYTES {
         return Err(Trouble::TooBig);
     }
+    let listed = Links::read(top, &ask(top, Links::LIST).await?)?;
+    let inside = listed.filled(top).into_iter().map(str::to_string);
+    load.own_git.extend(inside);
+    load.own_git.truncate(MAX_STAYS);
     // A file of settings matters more than a folder that is built again.
     load.stays
         .sort_by_key(|name| (name.ends_with('/'), name.clone()));
@@ -415,15 +425,25 @@ pub(super) async fn find(
     })
 }
 
+/// All that is not as committed, whatever the repository's settings hide.
+const STATUS: [&str; 4] = [
+    "--no-optional-locks",
+    "status",
+    "--porcelain",
+    "--untracked-files=all",
+];
+
 /// Whether `main` is at the same commit and branch, with nothing unsaved.
 async fn is_like(main: &Path, repo: &Repo) -> bool {
     let at = git_place::place(main);
     repo.branch.is_some()
         && at.is_some_and(|at| at.branch == repo.branch && !at.worktree)
         && line(main, &["rev-parse", "HEAD"]).await.as_deref() == Some(&repo.head)
-        && ask(main, &["--no-optional-locks", "status", "--porcelain"])
+        && ask(main, &STATUS).await.is_ok_and(|said| said.is_empty())
+        // Files git was told not to look at may have been changed.
+        && ask(main, &["ls-files", "-v"])
             .await
-            .is_ok_and(|said| said.is_empty())
+            .is_ok_and(|said| said.lines().all(|line| line.starts_with("H ")))
         && matches!(chat_git::in_progress(main).await, Ok(None))
 }
 
@@ -448,27 +468,37 @@ pub(super) fn folder_name(raw: &str) -> String {
 }
 
 /// What was put on this machine for a chat, and how to take it back.
-pub(super) struct Placed {
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Laid {
     pub how: How,
+    /// The top of the chat's working files.
+    pub top: PathBuf,
+    pub record: Option<ChatWorktree>,
+    /// The commit it is at.
+    head: String,
+    /// The unsaved changes laid over it.
+    changes: Option<String>,
+}
+
+pub(super) struct Placed {
     /// The folder the chat works in.
     pub start: PathBuf,
-    /// The top of its working files.
-    pub top: PathBuf,
     pub branch: Option<String>,
-    pub record: Option<ChatWorktree>,
-    changes: Option<String>,
+    pub laid: Laid,
 }
 
 fn is_sha(text: &str) -> bool {
     crate::snapshots::is_valid_sha(text)
 }
 
-/// Takes in the commits and lays out the files.
+/// Takes in the commits and lays out the files. `begun` is told what is there
+/// to take back before anything more is done.
 pub(super) async fn place(
     data_dir: &Path,
     work: &Work,
     lands: Lands,
     commits: File,
+    begun: impl Fn(&Laid) -> Result<(), String>,
 ) -> Result<Placed, String> {
     let shas = [Some(&work.repo.head), work.changes.as_ref()];
     if shas.into_iter().flatten().any(|sha| !is_sha(sha)) {
@@ -477,65 +507,105 @@ pub(super) async fn place(
     let branch = work.repo.branch.as_deref();
     let branch = branch.and_then(|name| chat_git::valid_branch(name).ok());
     let folder = lands.folder;
-    let placed = match lands.how {
-        How::New => {
-            let made = begin(&folder, work, branch, commits).await;
-            match made {
-                Ok(branch) => Placed {
-                    how: How::New,
-                    start: folder.clone(),
-                    top: folder,
-                    branch: Some(branch),
-                    record: None,
-                    changes: None,
-                },
-                Err(why) => {
-                    let _ = std::fs::remove_dir_all(&folder);
-                    return Err(why);
-                }
+    let mut laid = Laid {
+        how: lands.how,
+        top: folder.clone(),
+        record: None,
+        head: work.repo.head.clone(),
+        changes: work.changes.clone(),
+    };
+    let branch = if laid.how == How::New {
+        // One that appeared here since is somebody else's.
+        make_folder(&folder)?;
+        let made = async {
+            begun(&laid)?;
+            fill(&folder, work, branch, commits).await
+        };
+        match made.await {
+            Ok(branch) => Some(branch),
+            Err(why) => {
+                laid.take_back().await;
+                return Err(why);
             }
         }
-        how => {
-            take_in(&folder, work, commits).await?;
-            if how == How::Folder {
-                Placed {
-                    how,
-                    start: folder.clone(),
-                    top: folder,
-                    branch,
-                    record: None,
-                    changes: None,
-                }
-            } else {
-                in_worktree(data_dir, &folder, work, branch).await?
+    } else {
+        take_in(&folder, work, commits).await?;
+        if laid.how == How::Folder && in_the_way(&folder, work).await? {
+            laid.how = How::Worktree;
+        }
+        if laid.how == How::Folder {
+            begun(&laid)?;
+            branch
+        } else {
+            let record = in_worktree(data_dir, &folder, work, branch).await?;
+            laid.top.clone_from(&record.path);
+            let branch = record.branch.clone();
+            laid.record = Some(record);
+            if let Err(why) = begun(&laid) {
+                laid.take_back().await;
+                return Err(why);
             }
+            Some(branch)
         }
     };
-    lay_over(placed, work).await
-}
-
-/// The unsaved changes, unsaved again, and the chat in its own folder.
-async fn lay_over(mut placed: Placed, work: &Work) -> Result<Placed, String> {
-    if let Some(changes) = &work.changes {
-        placed.changes = Some(changes.clone());
-        let done = async {
-            let _ = ask(&placed.top, &REFRESH).await;
-            ask(&placed.top, &["read-tree", "-m", "-u", "HEAD", changes]).await?;
-            ask(&placed.top, &["reset", "-q"]).await
-        };
-        if let Err(why) = done.await {
-            placed.take_back().await;
-            return Err(format!("the unsaved changes do not fit there: {why}"));
-        }
+    if let Err(why) = lay_over(&laid).await {
+        laid.take_back().await;
+        return Err(format!("the unsaved changes do not fit there: {why}"));
     }
     let inside = Path::new(&work.repo.inside);
     let plain = inside
         .components()
         .all(|c| matches!(c, Component::Normal(_)));
-    if plain && placed.top.join(inside).is_dir() && !work.repo.inside.is_empty() {
-        placed.start = placed.top.join(inside);
+    let own = laid.top.join(inside);
+    let start = if plain && !work.repo.inside.is_empty() && own.is_dir() {
+        own
+    } else {
+        laid.top.clone()
+    };
+    Ok(Placed {
+        start,
+        branch,
+        laid,
+    })
+}
+
+/// Whether a file that the changes add is there already. Git ignores it
+/// there, or it would have said so, and would write over it.
+async fn in_the_way(top: &Path, work: &Work) -> Result<bool, String> {
+    let Some(changes) = &work.changes else {
+        return Ok(false);
+    };
+    let args = [
+        "diff-tree",
+        "-r",
+        "-z",
+        "--no-renames",
+        "--name-only",
+        "--diff-filter=A",
+        "HEAD",
+        changes,
+    ];
+    let added = ask(top, &args).await?;
+    let taken = |name: &str| {
+        Path::new(name).ancestors().any(|part| {
+            let there = top.join(part).symlink_metadata();
+            // Folders on the way to it may be there, and only folders.
+            there.is_ok_and(|there| part == Path::new(name) || !there.is_dir())
+        })
+    };
+    Ok(added
+        .split('\0')
+        .any(|name| !name.is_empty() && taken(name)))
+}
+
+/// The unsaved changes, unsaved again.
+async fn lay_over(laid: &Laid) -> Result<(), String> {
+    if let Some(changes) = &laid.changes {
+        let _ = ask(&laid.top, &REFRESH).await;
+        ask(&laid.top, &["read-tree", "-m", "-u", "HEAD", changes]).await?;
+        ask(&laid.top, &["reset", "-q"]).await?;
     }
-    Ok(placed)
+    Ok(())
 }
 
 async fn take_in(repo: &Path, work: &Work, commits: File) -> Result<(), String> {
@@ -560,19 +630,22 @@ async fn take_in(repo: &Path, work: &Work, commits: File) -> Result<(), String> 
     Ok(())
 }
 
-/// A new folder with the project in it. The branch it is on.
-async fn begin(
+fn make_folder(folder: &Path) -> Result<(), String> {
+    let could_not = |e| format!("could not make {}: {e}", folder.display());
+    if let Some(parent) = folder.parent() {
+        std::fs::create_dir_all(parent).map_err(could_not)?;
+    }
+    std::fs::create_dir(folder).map_err(could_not)
+}
+
+/// Puts the project in its new folder. The branch it is on.
+async fn fill(
     folder: &Path,
     work: &Work,
     branch: Option<String>,
     commits: File,
 ) -> Result<String, String> {
     let branch = branch.unwrap_or_else(chat_git::chat_branch);
-    let could_not = |e| format!("could not make {}: {e}", folder.display());
-    if let Some(parent) = folder.parent() {
-        std::fs::create_dir_all(parent).map_err(could_not)?;
-    }
-    std::fs::create_dir(folder).map_err(could_not)?;
     if work.repo.head.len() == 64 {
         ask(folder, &["init", "-q", "--object-format=sha256"]).await?;
     } else {
@@ -610,32 +683,24 @@ async fn in_worktree(
     main: &Path,
     work: &Work,
     wanted: Option<String>,
-) -> Result<Placed, String> {
+) -> Result<ChatWorktree, String> {
     let head = &work.repo.head;
     let (path, branch) = chat_git::add_worktree(data_dir, main, head, wanted.as_deref()).await?;
     let base = work.base_sha.as_ref().or(work.have.as_ref());
     let base = base.filter(|sha| is_sha(sha)).unwrap_or(head);
     let there = git_place::place(main).and_then(|place| place.branch);
-    let record = ChatWorktree {
-        path: path.clone(),
-        branch: branch.clone(),
+    Ok(ChatWorktree {
+        path,
+        branch,
         base_sha: base.clone(),
         base_branch: work.base_branch.clone().or(there),
         repo: main.to_path_buf(),
         origin: main.to_path_buf(),
         created_at: openremote_core::now_ms(),
-    };
-    Ok(Placed {
-        how: How::Worktree,
-        start: path.clone(),
-        top: path,
-        branch: Some(branch),
-        record: Some(record),
-        changes: None,
     })
 }
 
-impl Placed {
+impl Laid {
     /// Leaves this machine as it was before.
     pub async fn take_back(&self) {
         match self.how {
@@ -658,6 +723,15 @@ impl Placed {
         }
     }
 
+    /// The same after a restart. Somebody may have found the new folder or
+    /// worktree meanwhile and committed in it. Then it is theirs.
+    pub async fn take_back_later(&self) {
+        let at = line(&self.top, &["rev-parse", "--verify", "-q", "HEAD"]).await;
+        if at.is_none_or(|at| at == self.head) {
+            self.take_back().await;
+        }
+    }
+
     /// Takes the unsaved changes out again, and nothing else.
     async fn clean(&self) {
         let Some(changes) = &self.changes else {
@@ -668,7 +742,12 @@ impl Placed {
             &REFRESH,
             &["read-tree", "-m", "-u", changes, "HEAD"],
         ] {
-            let _ = ask(&self.top, args).await;
+            if let Err(why) = ask(&self.top, args).await {
+                eprintln!(
+                    "taking a chat's changes out of {}: {why}",
+                    self.top.display()
+                );
+            }
         }
     }
 }

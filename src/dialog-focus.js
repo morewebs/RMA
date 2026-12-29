@@ -57,9 +57,17 @@ export function focusables(root) {
 // the keyboard on the body.
 const nameOf = (el) => (el.getAttribute?.('aria-label') ?? el.textContent ?? '').trim().replace(/\s+/g, ' ')
 
+// Who opened each menu that is open. A dialog opened from a menu's row outlives
+// the row, so it hands the keyboard back to where the menu came from.
+const menuOpeners = new WeakMap()
+export function keepMenuOpener(menu, opener) {
+  if (menu && opener) menuOpeners.set(menu, opener)
+}
+
 /** Remember the opener: its node and the name that can find it again. */
 export function captureOpener(el, doc = typeof document === 'undefined' ? null : document) {
   if (!el || !doc || el === doc.body) return null
+  for (let at = el; at; at = at.parentElement) if (menuOpeners.has(at)) return menuOpeners.get(at)
   return { node: el, tag: el.tagName ?? '', label: nameOf(el) }
 }
 
