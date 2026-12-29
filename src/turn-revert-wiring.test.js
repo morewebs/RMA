@@ -97,7 +97,7 @@ test('a fork opens as itself, with its own permission, wherever it is made', () 
   // The chip says the chat's word before the App's list or its account is read,
   // and only opens once both are.
   assert.match(chat, /attachmentHarness\s*\? permissionItems\.length > 0 && Boolean\(permissionValue \|\| !waitingForBoundAccount\)\s*: Boolean\(permissionValue\)/)
-  assert.match(chat, /const canPickPermission = permissionItems\.length > 0 && !waitingForBoundAccount/)
+  assert.match(chat, /const canPickPermission = !shared && permissionItems\.length > 0 && !waitingForBoundAccount/)
   assert.match(chat, /lastCapabilities\?\.\(chat\.executor\)/)
   for (const file of ['state/console.jsx', 'web/console.jsx']) {
     assert.match(source(file), /takeSession\(chatId, reply\?\.result \?\? reply\)/, `${file} folds a saved setting into the chat`)
