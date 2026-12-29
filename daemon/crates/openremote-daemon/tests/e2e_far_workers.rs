@@ -38,6 +38,9 @@ fn project(dir: &Path) {
     git(dir, &["config", "core.autocrlf", "false"]);
     std::fs::write(dir.join(".gitignore"), "fixture-*\n").unwrap();
     std::fs::write(dir.join("tax.txt"), "7%\n").unwrap();
+    // Two projects made in the same second would have the same first commit,
+    // and so be the same project.
+    std::fs::write(dir.join("where.txt"), dir.to_str().unwrap()).unwrap();
     commit(dir, "first");
 }
 
@@ -91,16 +94,19 @@ fn first_line(text: &str) -> Value {
 
 /// The nth report a lead got, once it has.
 async fn report(daemon: &TestDaemon, lead: &str, nth: usize) -> String {
-    until("the report", || async {
-        let at = format!("/sessions/{lead}/events?limit=500");
-        let events = common::sse_collect(daemon, &at, 1).await;
-        events
+    let at = format!("/sessions/{lead}/events");
+    let mut need = 1;
+    loop {
+        // Waits for one event more than last time, and gives up by itself.
+        let events = common::sse_collect(daemon, &at, need).await;
+        let mut reports = events
             .iter()
-            .filter(|(_, e)| e["message"]["origin"]["report"] == true)
-            .nth(nth)
-            .map(|(_, e)| e["message"]["text"].as_str().unwrap().to_string())
-    })
-    .await
+            .filter(|(_, e)| e["message"]["origin"]["report"] == true);
+        if let Some((_, e)) = reports.nth(nth) {
+            return e["message"]["text"].as_str().unwrap().to_string();
+        }
+        need = events.len() + 1;
+    }
 }
 
 #[tokio::test]
