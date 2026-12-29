@@ -133,10 +133,10 @@ export default function AddMachineModal({ onClose, web = false, onNewChat = null
           </div>
           <footer className="mc-dialog-foot">
             <p>{moving && 'You can close this. It goes on, and Machines shows it.'}</p>
-            <button type="button" className="mc-do" onClick={() => go('start')}>Add another</button>
+            <button type="button" className="dv-act" onClick={() => go('start')}>Add another</button>
             {first && onNewChat
               ? <button type="button" className="mc-main" onClick={chat(first)}>New chat on {ready[0].host}</button>
-              : <button type="button" className="mc-do" onClick={onClose}>Close</button>}
+              : <button type="button" className="dv-act" onClick={onClose}>Close</button>}
           </footer>
         </>}
 
@@ -147,10 +147,10 @@ export default function AddMachineModal({ onClose, web = false, onNewChat = null
               : <p role="status">It has your account now. Waiting for it to come online.</p>}
           </div>
           <footer className="mc-dialog-foot">
-            <button type="button" className="mc-do" onClick={() => { setJoinedId(null); go('start') }}>Add another</button>
+            <button type="button" className="dv-act" onClick={() => { setJoinedId(null); go('start') }}>Add another</button>
             {first && onNewChat
               ? <button type="button" className="mc-main" onClick={chat(first)}>New chat</button>
-              : <button type="button" className="mc-do" onClick={onClose}>Close</button>}
+              : <button type="button" className="dv-act" onClick={onClose}>Close</button>}
           </footer>
         </>}
       </div>

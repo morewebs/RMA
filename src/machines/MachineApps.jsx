@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Plus } from '@phosphor-icons/react'
 import HarnessManagerModal from '../HarnessManagerModal.jsx'
 import SignInModal from '../SignInModal.jsx'
 import { HarnessMark } from '../brand-marks.jsx'
@@ -7,6 +8,7 @@ import { harnessRows } from '../harness-manager.js'
 import { useConsole } from '../state/console.jsx'
 import { useAppAccounts } from '../use-app-accounts.js'
 import { appLine } from './app-words.js'
+import { Row } from './parts.jsx'
 
 const FIRST = ['claude', 'codex']
 
@@ -48,12 +50,14 @@ function InstalledApp({ row, deviceId, target, revision, onOpen, onSignIn }) {
   useEffect(() => { if (known) keptAccounts.set(key, known) }, [key, known])
   const line = appLine(row, known)
   return (
-    <li className="mc-app">
-      <button type="button" className="mc-line mc-open" onClick={() => onOpen(row.id)}>
-        <span className="mc-line-name"><HarnessMark harness={row.id} size={15} />{row.name}</span>
-        <span className="mc-line-note">{line.text}</span>
-      </button>
-      {line.signIn && <button type="button" className="mc-do" onClick={() => onSignIn(row.id)}>Sign in<span className="mc-sr"> to {row.name}</span></button>}
+    <li>
+      {line.signIn ? (
+        <Row mark={<HarnessMark harness={row.id} size={18} />} name={row.name} meta="Not signed in">
+          <button type="button" className="dv-act" onClick={() => onSignIn(row.id)}>Sign in<span className="mc-sr"> to {row.name}</span></button>
+        </Row>
+      ) : (
+        <Row mark={<HarnessMark harness={row.id} size={18} />} name={row.name} meta={line.text || 'Installed'} action="Accounts" onOpen={() => onOpen(row.id)} />
+      )}
     </li>
   )
 }
@@ -104,21 +108,20 @@ export default function MachineApps({ device, online = true, wanted = null, mana
               return <InstalledApp key={row.id} row={row} deviceId={device.id} target={target} revision={revision} onOpen={setManaging} onSignIn={setSignIn} />
             }
             return (
-              <li className="mc-line" key={row.id}>
-                <span className="mc-line-name"><HarnessMark harness={row.id} size={15} />{row.name}</span>
-                <span className="mc-line-note" role={failed?.id === row.id ? 'alert' : undefined}>
-                  {failed?.id === row.id ? failed.text
-                    : working ? 'Installing' : ''}
-                </span>
-                {!working && !row.installed && (
-                  <button type="button" className="mc-do" disabled={Boolean(busy)} onClick={() => install(row)}>Install<span className="mc-sr"> {row.name}</span></button>
-                )}
+              <li key={row.id}>
+                <Row mark={<HarnessMark harness={row.id} size={18} />} name={row.name}
+                  tone={failed?.id === row.id ? 'bad' : undefined}
+                  meta={failed?.id === row.id ? <span role="alert">{failed.text}</span> : working ? 'Installing' : 'Not installed'}>
+                  {!working && !row.installed && (
+                    <button type="button" className="dv-act" disabled={Boolean(busy)} onClick={() => install(row)}>Install<span className="mc-sr"> {row.name}</span></button>
+                  )}
+                </Row>
               </li>
             )
           })}
         </ul>
       )}
-      {manage && (rows || error) && <button type="button" className="mc-do" onClick={() => setManaging('')}>Manage Apps</button>}
+      {manage && (rows || error) && <Row mark={<Plus size={17} />} name="Add an App" meta="Install another coding App on this machine" onOpen={() => setManaging('')} />}
       {signIn && (
         <SignInModal
           harnessId={signIn}

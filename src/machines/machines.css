@@ -249,20 +249,9 @@
 .mc-line-note:not([data-tone]) { color: var(--text-3); }
 .mc-line-note[data-tone='quiet'] { color: var(--text-2); }
 
-/* One host being set up. What it says, asks and holds keeps one edge. */
-.mc-run {
-  display: grid;
-  grid-template-columns: 148px minmax(0, 1fr);
-  gap: 0 16px;
-  padding-block: 7px;
-  font: 400 var(--type-ui) var(--font-sans);
-}
-/* Room for what a host may ask, so that the ones under it stay where they are. */
-.mc-runs .mc-run { min-height: 66px; }
-.mc-run-name { color: var(--text-1); font-weight: 500; overflow-wrap: anywhere; }
-.mc-run-says { min-width: 0; color: var(--text-2); }
-.mc-run-says > .mc-key { margin-top: 4px; }
-.mc-run-says > :is(.mc-lines, .mc-paste) { margin-top: 4px; }
+/* One host being set up: what it asks and holds stands under its name. */
+.mc-run-more { padding-inline-start: 34px; }
+.mc-run-more > :last-child { padding-bottom: 12px !important; }
 
 .mc-open {
   box-sizing: content-box;
@@ -275,13 +264,6 @@
   text-align: start;
 }
 .mc-open:hover { background: var(--bg-hover); }
-
-/* Its sign-in stands where the other lines say how they are. */
-.mc-app { display: flex; align-items: center; gap: 16px; }
-.mc-app > .mc-open { flex: 1; min-width: 0; }
-.mc-app > .mc-open:not(:last-child) { flex: 0 1 200px; margin-inline-end: 0; padding-inline-end: 0; }
-.mc-app > .mc-open:not(:last-child) .mc-line-name { flex: 1; }
-.mc-app > .mc-do { margin-inline-start: -8px; }
 
 .mc-under {
   display: grid;
@@ -516,7 +498,7 @@ p.mc-part { margin-top: 12px !important; }
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px 32px;
+  gap: 8px;
   padding: 12px 24px 20px;
   color: var(--text-3);
   font: 400 var(--type-ui) var(--font-sans);
@@ -524,7 +506,7 @@ p.mc-part { margin-top: 12px !important; }
 /* Its two presses keep their places while the work goes on over them. */
 .mc-dialog-foot > p { flex: 1 1 100%; }
 .mc-dialog-foot > p:not(.mc-problem) { min-height: 20px; }
-.mc-dialog-foot > p ~ .mc-do:first-of-type { margin-inline-end: auto; }
+.mc-dialog-foot > p ~ .dv-act:first-of-type { margin-inline-end: auto; }
 
 .mc-way { padding-bottom: 28px; }
 .mc-way h3 { margin-bottom: 4px; color: var(--text-1); font: 600 var(--type-label) var(--font-sans); }
@@ -539,10 +521,8 @@ p.mc-part { margin-top: 12px !important; }
 .mc-filter { width: 100%; margin-bottom: 4px; }
 
 .mc-hosts .mc-line { min-height: 36px; }
-.mc-line .mc-do { margin-inline-start: 0; }
-.mc-paste .mc-line-name { flex-basis: 120px; }
-.mc-line > .mc-line-name + .mc-do,
-.mc-line > .mc-line-note:empty + .mc-do { margin-inline-start: -8px; }
+.mc-copy { justify-content: center; min-width: 124px; }
+.mc-paste .mc-under { margin-inline-start: 34px; }
 .enroll-machine input[type='checkbox'] { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--switch-on); }
 
 .mc-apps { display: flex; flex-wrap: wrap; gap: 0 20px; min-width: 0; margin-top: 24px !important; border: 0; }
@@ -568,7 +548,6 @@ p.mc-part { margin-top: 12px !important; }
 [data-phone-screen] .mc-do { min-width: 44px; min-height: 44px; font-size: 15px; line-height: 20px; }
 [data-phone-screen] :is(.mc-line, .mc-part, .mc-help, .mc-facts, .mc-quiet, .mc-under, .mc-problem, .dv-actions-note, .mc-dialog-body, .mc-dialog-foot) { font-size: 15px; line-height: 20px; }
 [data-phone-screen] .mc-line { min-height: 48px; }
-[data-phone-screen] .mc-run { grid-template-columns: minmax(0, 1fr); gap: 2px; padding-block: 10px; font-size: 15px; line-height: 20px; }
 [data-phone-screen] .mc-main { min-height: 48px; font-size: 16px; }
 [data-phone-screen] :is(.mc-address, .mc-rename) input,
 [data-phone-screen] .mc-filter { height: 48px; font-size: 16px; }
@@ -583,10 +562,13 @@ p.mc-part { margin-top: 12px !important; }
 .mc-phone-page .mc-page-head { position: sticky; top: 0; z-index: 1; flex-wrap: nowrap; gap: 4px 8px; min-height: 56px; background: var(--bg-app); }
 .mc-phone-page > .mc-says { font-size: 16px; line-height: 22px; }
 .mc-phone-page > .mc-main { width: 100%; margin-top: 16px; }
+[data-phone-screen] .mc-row .dv-act,
 .mc-phone-page :is(.dv-act, .mc-app-title button) { min-height: 44px; }
 .mc-phone-page .dv-apps-icon-button { width: 44px; height: 44px; }
-.mc-phone-page .mc-row:has(.dv-apps-account-controls > :nth-child(2), .mc-choice) > .dv-apps-account-controls { flex-basis: 100%; }
+.is-mobile .mc-row:has(.dv-apps-account-controls > :nth-child(2), .mc-choice) > .dv-apps-account-controls { flex-basis: 100%; }
+[data-phone-screen] .mc-row .dv-apps-account-name,
 .mc-phone-page .dv-apps-account-name { font-size: 15px; line-height: 20px; }
+[data-phone-screen] .mc-row .dv-apps-account-meta,
 .mc-phone-page .dv-apps-account-meta { font-size: 13px; line-height: 18px; }
 .mc-phone-page .mc-app-title button { font: 600 16px/22px var(--font-sans); }
 .mc-phone-page .mc-disk { grid-template-columns: auto auto 1fr; font-size: 15px; }
@@ -599,7 +581,7 @@ p.mc-part { margin-top: 12px !important; }
 .enroll-machine[data-phone-screen] .mc-dialog-foot .mc-main { flex: 1 1 100%; }
 
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) :is([data-arrives], .mc-run-says > .mc-actions) {
+  html:not([data-reduce-motion]) :is([data-arrives], .mc-run-more > .mc-lines) {
     interpolate-size: allow-keywords;
     overflow: clip;
     overflow-clip-margin: 12px;

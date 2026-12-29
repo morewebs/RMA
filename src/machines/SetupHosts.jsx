@@ -1,11 +1,13 @@
 // The two steps of installing over SSH: which machines, and how each one goes.
 
 import { useRef, useState } from 'react'
+import { Desktop } from '@phosphor-icons/react'
 import { errorCopy } from '../error-copy.js'
 import { harnessLabel } from '../harness-names.js'
 import { useConsole } from '../state/console.jsx'
 import MachineApps from './MachineApps.jsx'
 import PasteCommand from './PasteCommand.jsx'
+import { Row } from './parts.jsx'
 import { readAddress, runLine } from './setup-words.js'
 
 const APPS_KEY = 'openremote-machine-apps'
@@ -50,7 +52,7 @@ export function AddressField({ onAdd, autoFocus = false }) {
         spellCheck={false}
         onChange={(event) => { setValue(event.target.value); setBad(false) }}
       />
-      <button type="submit" className="mc-do" disabled={!value.trim()}>Add</button>
+      <button type="submit" className="dv-act" disabled={!value.trim()}>Add</button>
       {bad && <p className="mc-problem" role="alert">Type it like user@192.168.1.20 or a host name.</p>}
     </form>
   )
@@ -129,8 +131,8 @@ export function HostList({ hosts, added, reading, problem, ticked, onTick, onAdd
   )
 }
 
-/** One host: its name, then everything about it on one edge beside it. */
-export function RunLine({ run, onAct, onPaste = null, children = null }) {
+/** One host being set up: the row of a machine, and under it what it asks. */
+function RunLine({ run, onAct, onPaste = null, children = null }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const line = runLine(run)
@@ -147,27 +149,27 @@ export function RunLine({ run, onAct, onPaste = null, children = null }) {
   }
   return (
     <div className="mc-run">
-      <span className="mc-run-name pv">{run.host}</span>
-      <div className="mc-run-says">
-        <p data-tone={line.tone} role="status">{line.text}</p>
+      <Row
+        mark={<Desktop size={20} />}
+        name={<span className="pv">{run.host}</span>}
+        tone={line.tone}
+        meta={<span role="status">{line.text}</span>}
+      >
+        {run.state === 'confirm_host' ? <>
+          <button type="button" className="dv-act" disabled={busy} onClick={act('cancel')}>Skip</button>
+          <button type="button" className="dv-act" disabled={busy} onClick={act('trust', { fingerprint: run.fingerprint })}>Yes, connect</button>
+        </> : run.state === 'failed' ? <>
+          <button type="button" className="dv-act" disabled={busy} onClick={act('cancel')}>Dismiss</button>
+          {line.paste && onPaste && <button type="button" className="dv-act" aria-expanded={children ? true : undefined} onClick={onPaste}>Use a command</button>}
+          {line.retry && <button type="button" className="dv-act" disabled={busy} onClick={act('retry')}>Try again</button>}
+        </> : null}
+      </Row>
+      <div className="mc-run-more">
         {run.state === 'confirm_host' && <>
           <p className="mc-key">{run.fingerprint}</p>
           <p className="mc-quiet">To compare, run this on it: <span className="mc-key">ssh-keygen -lf /etc/ssh/ssh_host_{run.key_type ?? 'ed25519'}_key.pub</span></p>
         </>}
         {run.state === 'failed' && run.detail && <p className="mc-quiet">{run.detail}</p>}
-        {run.state === 'confirm_host' && (
-          <div className="mc-actions">
-            <button type="button" className="mc-do" disabled={busy} onClick={act('trust', { fingerprint: run.fingerprint })}>Yes, connect</button>
-            <button type="button" className="mc-do is-quiet" disabled={busy} onClick={act('cancel')}>Skip</button>
-          </div>
-        )}
-        {run.state === 'failed' && (
-          <div className="mc-actions">
-            {line.paste && onPaste && <button type="button" className="mc-do" aria-expanded={children ? true : undefined} onClick={onPaste}>Use a command</button>}
-            {line.retry && <button type="button" className="mc-do" disabled={busy} onClick={act('retry')}>Try again</button>}
-            <button type="button" className="mc-do is-quiet" disabled={busy} onClick={act('cancel')}>Dismiss</button>
-          </div>
-        )}
         {error && <p className="mc-problem" role="alert">{error}</p>}
         {children}
       </div>

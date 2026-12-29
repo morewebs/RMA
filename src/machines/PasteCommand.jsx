@@ -8,6 +8,7 @@ import { useConsole } from '../state/console.jsx'
 import { useCloudSignIn } from '../use-cloud-sign-in.js'
 import CommandText from './CommandText.jsx'
 import { windowsCommand } from './machine-line.js'
+import { Row, SystemMark } from './parts.jsx'
 
 const KINDS = [['unix', 'Linux or Mac', 'in a terminal'], ['windows', 'Windows', 'in PowerShell']]
 const commandFor = (enrollment, kind) => (kind === 'windows' ? windowsCommand(enrollment.install_command) : enrollment.install_command)
@@ -98,12 +99,11 @@ export default function PasteCommand({ onJoined }) {
       <ul className="mc-lines">
         {KINDS.map(([id, name, where]) => (
           <li key={id}>
-            <div className="mc-line">
-              <span className="mc-line-name">{name}</span>
-              <button type="button" className="mc-do" disabled={busy} onClick={() => show(id)}>
+            <Row mark={<SystemMark device={{ platform: id === 'windows' ? 'windows' : 'linux' }} />} name={name} meta={`Runs ${where}`}>
+              <button type="button" className="dv-act mc-copy" disabled={busy} onClick={() => show(id)}>
                 {copied && kind === id && !over ? 'Copied' : 'Copy command'}<span className="mc-sr"> for {name}</span>
               </button>
-            </div>
+            </Row>
             {kind === id && command && !over && (
               <div className="mc-under">
                 <CommandText key={command} command={command} label={`Command for ${name}`} bare />
@@ -118,10 +118,10 @@ export default function PasteCommand({ onJoined }) {
                 {signIn.alertFor(signInText) && <p className="mc-problem" role="alert">{signIn.alertFor(signInText)}</p>}
                 <div className="mc-actions">
                   {signIn.signingIn ? <>
-                    <button type="button" className="mc-do" disabled={!signIn.ready} onClick={signIn.open}>Open browser</button>
-                    <button type="button" className="mc-do" disabled={!signIn.ready} onClick={signIn.copy}>{signIn.copied ? 'Link copied' : 'Copy link'}</button>
-                    <button type="button" className="mc-do is-quiet" onClick={signIn.cancel}>Cancel</button>
-                  </> : <button type="button" className="mc-do" disabled={!signIn.ready} onClick={signIn.start}>Sign in again</button>}
+                    <button type="button" className="dv-act" disabled={!signIn.ready} onClick={signIn.open}>Open browser</button>
+                    <button type="button" className="dv-act" disabled={!signIn.ready} onClick={signIn.copy}>{signIn.copied ? 'Link copied' : 'Copy link'}</button>
+                    <button type="button" className="dv-act" onClick={signIn.cancel}>Cancel</button>
+                  </> : <button type="button" className="dv-act" disabled={!signIn.ready} onClick={signIn.start}>Sign in again</button>}
                 </div>
                 {signIn.link && <CloudSignInLink link={signIn.link} />}
               </div>
