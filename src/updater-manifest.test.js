@@ -64,7 +64,7 @@ test('the platform jobs stage each signature at the release root beside its inst
   const keyLines = wf.split('\n').filter((l) => /^\s+TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?:/.test(l))
   const stableKeyLines = keyLines.filter((l) => l.includes('secrets.TAURI_SIGNING_PRIVATE_KEY'))
   const nightlyKeyLines = keyLines.filter((l) => l.includes('secrets.NIGHTLY_TAURI_SIGNING_PRIVATE_KEY'))
-  assert.equal(stableKeyLines.length, 8, 'three stable builds and the stable update delta, two secrets each')
+  assert.equal(stableKeyLines.length, 14, 'three stable builds, the stable update delta and the server program of three systems, two secrets each')
   assert.equal(nightlyKeyLines.length, 4, 'windows and linux nightly companion builds, two secrets each')
   assert.equal(keyLines.length, stableKeyLines.length + nightlyKeyLines.length)
   for (const line of keyLines) {

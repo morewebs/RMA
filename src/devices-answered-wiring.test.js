@@ -43,7 +43,7 @@ test('a remote chat is unknown until the device list has answered', () => {
 })
 
 test('Machines does not count zero devices, or hide its own row, before an answer', () => {
-  assert.match(machines, /!devicesAnswered && <p[^>]*>Checking your devices…/)
+  assert.match(machines, /!devicesAnswered && <span[^>]*>Checking your devices…/)
   assert.match(machines, /devicesAnswered && runs\.length === 0 && !rows\.some/)
   // The self row survives an unanswered list through the account view's device.
   assert.match(machines, /const me = cloud\?\.device\s+return splitDevices\(me\?\.id && !rows\.some/)

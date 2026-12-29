@@ -11,9 +11,12 @@ use serde_json::{Value, json};
 /// Asking the system starts programs, and the answers rarely change.
 const RISKS_FOR: Duration = Duration::from_secs(10 * 60);
 
+/// When it was looked at, how RMA was kept available then, and what was found.
+type Risks = (Instant, &'static str, Vec<&'static str>);
+
 #[derive(Default)]
 pub(super) struct Facts {
-    risks: Arc<Mutex<Option<(Instant, &'static str, Vec<&'static str>)>>>,
+    risks: Arc<Mutex<Option<Risks>>>,
 }
 
 impl Facts {
