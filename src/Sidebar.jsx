@@ -858,9 +858,9 @@ export default function Sidebar({
   const lists = new Map([[PINNED, { shown: pinned }]])
   if (chatsExpanded) lists.set('flat', flatPlan)
   // A computer that holds no projects yet is listed too, once it has said so: a
-  // chat or a project can start there.
+  // chat or a project can start there. So is one that is on and does not say.
   const machineHeads = machineGroups(grouped.projects, byApp || searching || filtering ? [] : machineOrder.filter((id) => (
-    id ? catalogById.get(id)?.projects : localProjectsAnswered)))
+    id ? catalogById.get(id)?.projects || !phoneProjectNotice && catalogById.get(id)?.failed && !machineAway(id) : localProjectsAnswered)))
   for (const { project } of grouped.projects) {
     if (!folded(project.id) && !(machineHeads && machineFolded(project.projectMachine))) lists.set(projectGroup(project.id), projectPlans.get(project.id))
   }
@@ -2255,7 +2255,7 @@ export default function Sidebar({
             <Fragment key={machine ?? HERE}>
               {machineHead(machine, items, isFolded)}
               <MotionFold open={!isFolded}>{!isFolded && (items.length ? items.map(projectSection)
-                : <p className="sb-empty sb-machine-empty">No projects yet.</p>)}</MotionFold>
+                : <p className="sb-empty sb-machine-empty">{machine && !catalogById.get(machine)?.projects ? 'Could not load its projects. Retrying…' : 'No projects yet.'}</p>)}</MotionFold>
             </Fragment>
           )
         }) : grouped.projects.map(projectSection)}
