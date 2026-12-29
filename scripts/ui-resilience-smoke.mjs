@@ -1410,7 +1410,8 @@ try {
         `document.querySelector('[data-project-machine="${id}"]')?.innerText.includes('${id} project chat')`
       await wait(inProject('desktop'))
       await wait(inProject('workstation'))
-      await wait(showsChat('Could not load LAPTOP projects'))
+      await wait("document.querySelector('[data-machine-head=laptop]')?.innerText.includes('Reconnecting')")
+      await wait(showsChat('Could not load its projects. Retrying'))
       assert.equal(await evalPage("Boolean(document.querySelector('[data-project-machine=laptop]'))"), false)
       phoneProjects = 'healthy'
       await wait(inProject('laptop'))
