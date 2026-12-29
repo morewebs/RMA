@@ -356,7 +356,7 @@ impl Supervisor {
         let told = &self.team.told;
         let id = told
             .sent_before(caller, machine.id, start_id.as_deref())
-            .unwrap_or_else(SessionId::new);
+            .unwrap_or_default();
         told.sent(
             id,
             Away {
