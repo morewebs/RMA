@@ -192,6 +192,12 @@ async fn status(State(app): State<Arc<App>>) -> Response {
         "update": update::view(&app),
         "keeps": keeps,
     });
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let terminals = app.terminals.clone();
+        let running = tokio::task::spawn_blocking(move || super::terminals::running(&terminals));
+        body["terminals"] = running.await.unwrap_or(0).into();
+    }
     if let (Value::Object(body), Value::Object(facts)) = (&mut body, facts) {
         body.extend(facts);
     }

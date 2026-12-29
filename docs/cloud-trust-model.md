@@ -106,6 +106,12 @@ sessions.
 | `GET /machine/files/upload` | Machine | read how much of an upload arrived, to go on from there | read what arrived |
 | `PUT /machine/files/upload` | Machine | send one part of a file, up to 1 MB. The file gets its name when the last part is in | replace a file, unless the person chose to (409). Written to the audit log when it is whole |
 | `DELETE /machine/files/upload` | Machine | give up an upload, which deletes what arrived | delete anything else |
+| `GET /machine/terminals` | Machine | list the terminals open on this computer, their titles and folders, and the shells it can open | read what is on their screens |
+| `POST /machine/terminals` | Machine | start one of this computer's own shells in a folder, as the account RMA runs in. A shell can do whatever that account can, reading RMA's data folder included, so this row is as much power as SSH to that account | start another program, become another account, or open more than 32. RMA's own keys and tokens are not in the shell's environment. Written to the audit log, without what is typed |
+| `DELETE /machine/terminals/{id}` | Machine | end a terminal's shell and what runs in it | end another program. Written to the audit log |
+| `GET /machine/terminals/{id}/output` | Machine | read a terminal's output, up to its last 1 MB, waiting up to 15 seconds for more | read a terminal that is closed: its output is kept in memory only, and goes with it or an hour after its shell ended |
+| `POST /machine/terminals/{id}/input` | Machine | type into a terminal, 256 KB at most, each numbered part once | start a shell again that ended (404) |
+| `PUT /machine/terminals/{id}/size` | Machine | set a terminal's columns and rows | anything else |
 | `GET /harnesses/{id}/models` | Machine | make this machine probe a harness for its model list (the probe starts the harness CLI briefly) | choose a model, or talk to a harness that is not installed |
 | `POST /harnesses/{id}/catalog/refresh` | Machine | refresh a plugin harness's model catalog on this machine | refresh a harness that is not installed |
 | `GET /harnesses/{id}/settings` | Machine | read an App's native configuration (providers, models, compaction, permissions) and sanitized auth metadata | read API keys, OAuth tokens, or sensitive headers (returned as redacted placeholders) |

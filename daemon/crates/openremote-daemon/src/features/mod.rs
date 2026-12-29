@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::app::App;
 
+mod audit;
 mod context;
 pub(crate) mod files;
 pub(crate) mod machine;
@@ -31,6 +32,9 @@ pub(crate) mod machine_setup;
 pub(crate) mod mcp_apps;
 pub(crate) mod recap;
 pub(crate) mod shared_chats;
+// A phone has no shell to open.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod terminals;
 
 pub use context::{
     DataChangedFn, FeatureContext, FeatureSecret, FeatureSecrets, HubParts, SECRET_REF_PREFIX,
@@ -55,6 +59,8 @@ const REGISTRY: &[Registration] = &[
     files::REGISTRATION,
     mcp_apps::REGISTRATION,
     shared_chats::REGISTRATION,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    terminals::REGISTRATION,
 ];
 
 /// Features that exist only in the daemon's own tests.

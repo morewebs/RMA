@@ -64,6 +64,8 @@ pub async fn leave(app: Arc<App>, why: &str, data_dir: PathBuf) {
     let my_port = app.port.get().copied();
     let sweep = tokio::spawn(async move {
         app.browser.disconnect();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        app.terminals.close_all();
         // Commands agents run here, and the chats: neither waits for the other.
         tokio::join!(app.machine_mcp.shutdown(), app.supervisor.shutdown_all());
         // Plugin programs go with the daemon.

@@ -7,20 +7,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Extension, Path as AxumPath, Query, State};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use openremote_bots::{AuditEvent, CredentialKind, InitiatorKind};
 use openremote_machine::manage::{Files, FilesError, Gone, PART};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::audit::{self, Origin};
 use super::{Mounted, OpenApiPart, Registration};
 use crate::app::App;
 use crate::chat_git::{git_text, parse_porcelain_v2};
-use crate::host::PeerOrigin;
 
 mod openapi;
 mod work;
@@ -118,9 +117,6 @@ async fn ask(
     }
 }
 
-/// Who asks: another of the owner's devices, or the console here.
-type Origin = Option<Extension<PeerOrigin>>;
-
 /// A change, for the audit log.
 struct Change {
     app: Arc<App>,
@@ -135,40 +131,25 @@ impl Change {
             app: Arc::clone(app),
             action,
             target,
-            device: origin
-                .as_ref()
-                .map(|Extension(origin)| origin.0.device_id.to_string()),
+            device: audit::device(origin),
         }
     }
 
     fn done<T>(&self, result: &Result<T, FilesError>) {
-        let peer = self.device.is_some();
-        let _ = self.app.bots.policy.record_audit(&AuditEvent {
-            id: format!("aud-{}", uuid::Uuid::new_v4().simple()),
-            timestamp_ms: openremote_bots::now_ms(),
-            outcome: match result {
-                Ok(_) => "allowed",
-                Err(FilesError::Refused(_)) => "refused",
-                Err(_) => "failed",
-            }
-            .into(),
-            dry_run: false,
-            actor_id: self.device.clone().unwrap_or_else(|| "console".into()),
-            bot_id: None,
-            session_id: None,
-            run_id: None,
-            initiator_kind: InitiatorKind::Person,
-            initiator_id: None,
-            credential_kind: if peer {
-                CredentialKind::PeerMesh
-            } else {
-                CredentialKind::Session
-            },
-            surface: "files".into(),
-            action: format!("files.{}", self.action),
-            target_summary: self.target.clone(),
-            matched_rule_id: None,
-        });
+        let outcome = match result {
+            Ok(_) => "allowed",
+            Err(FilesError::Refused(_)) => "refused",
+            Err(_) => "failed",
+        };
+        let device = self.device.as_deref();
+        audit::note(
+            &self.app,
+            device,
+            "files",
+            self.action,
+            &self.target,
+            outcome,
+        );
     }
 }
 

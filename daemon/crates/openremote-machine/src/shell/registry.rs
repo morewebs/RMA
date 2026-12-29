@@ -4,7 +4,7 @@
 use std::ptr;
 
 use windows_sys::Win32::System::Registry::{HKEY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW};
-pub(super) use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+pub(crate) use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
 /// A whole-number value.
 pub(super) fn number(root: HKEY, key: &str, name: &str) -> Option<u32> {
@@ -28,7 +28,7 @@ pub(super) fn number(root: HKEY, key: &str, name: &str) -> Option<u32> {
 }
 
 /// A text value with its `%VARIABLES%` filled in.
-pub(super) fn text(root: HKEY, key: &str, name: &str) -> Option<String> {
+pub(crate) fn text(root: HKEY, key: &str, name: &str) -> Option<String> {
     let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
     let (key, name) = (wide(key), wide(name));
     let mut buffer = vec![0u16; 4096];

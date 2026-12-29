@@ -158,6 +158,10 @@ pub(super) fn schemas() -> Value {
                         }
                     }
                 },
+                "terminals": {
+                    "type": "integer",
+                    "description": "How many terminals run here. Restarting RMA ends them"
+                },
                 "keeps": {
                     "type": "string", "enum": ["always", "login", "app"],
                     "description": "Whether RMA runs all the time, while its user is signed in, \

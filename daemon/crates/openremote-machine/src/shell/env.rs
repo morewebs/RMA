@@ -48,7 +48,7 @@ fn same_name(have: &OsStr, name: &str) -> bool {
 }
 
 /// Variables that belong to the program this runs in, not to the user.
-fn is_private(name: &OsStr) -> bool {
+pub(crate) fn is_private(name: &OsStr) -> bool {
     let name = name.to_string_lossy().to_ascii_uppercase();
     name.starts_with("OPENREMOTE_") || name.starts_with("RMA_")
 }
@@ -146,9 +146,9 @@ mod login {
 }
 
 #[cfg(windows)]
-pub(super) use platform::search_path;
+pub(crate) use platform::search_path;
 #[cfg(unix)]
-pub(super) use platform::{login_shell, prepare};
+pub(crate) use platform::{login_shell, prepare};
 
 #[cfg(windows)]
 mod platform {

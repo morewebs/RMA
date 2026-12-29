@@ -3,10 +3,10 @@
 //! Every command is a task with its own process tree and log. A call waits
 //! for it a while; what takes longer is handed to the agent as a task.
 
-mod env;
-mod find;
+pub(crate) mod env;
+pub(crate) mod find;
 #[cfg(windows)]
-mod registry;
+pub(crate) mod registry;
 pub(crate) mod system;
 mod task;
 mod tree;

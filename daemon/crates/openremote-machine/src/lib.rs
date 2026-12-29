@@ -20,6 +20,8 @@ mod paths;
 mod project;
 mod result;
 mod shell;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod terminal;
 
 pub use access::Access;
 pub use engine::{

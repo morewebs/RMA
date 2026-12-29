@@ -152,23 +152,32 @@ mod platform {
 
     impl ShellProgram {
         pub fn find() -> Self {
-            git_bash(&search_path(), &usual_folders()).map_or_else(Self::power_shell, |path| Self {
+            Self::git().unwrap_or_else(Self::power_shell)
+        }
+
+        pub fn power_shell() -> Self {
+            Self::newer_power_shell().unwrap_or_else(Self::windows_power_shell)
+        }
+
+        pub fn newer_power_shell() -> Option<Self> {
+            std::env::split_paths(&search_path())
+                .filter(|dir| dir.is_absolute())
+                .map(|dir| dir.join("pwsh.exe"))
+                .find(|path| path.is_file())
+                .map(|path| Self {
+                    path,
+                    kind: Kind::Pwsh,
+                })
+        }
+
+        pub fn git() -> Option<Self> {
+            git_bash(&search_path(), &usual_folders()).map(|path| Self {
                 path,
                 kind: Kind::GitBash,
             })
         }
 
-        pub fn power_shell() -> Self {
-            let newer = std::env::split_paths(&search_path())
-                .filter(|dir| dir.is_absolute())
-                .map(|dir| dir.join("pwsh.exe"))
-                .find(|path| path.is_file());
-            if let Some(path) = newer {
-                return Self {
-                    path,
-                    kind: Kind::Pwsh,
-                };
-            }
+        pub fn windows_power_shell() -> Self {
             let system = std::env::var_os("SystemRoot")
                 .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
             Self {

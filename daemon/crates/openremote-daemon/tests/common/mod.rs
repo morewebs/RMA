@@ -511,6 +511,17 @@ pub async fn call_with_token(
     body: Option<Value>,
 ) -> Reply {
     let body = body.map(|b| b.to_string()).unwrap_or_default();
+    call_with_text(daemon, token, method, path, &body).await
+}
+
+/// A body that goes as it is, for a route that takes bytes.
+pub async fn call_with_text(
+    daemon: &TestDaemon,
+    token: &str,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> Reply {
     let request = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\n\
          Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

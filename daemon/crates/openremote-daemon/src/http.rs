@@ -233,7 +233,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (261)
+    // Machine tier (267)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -266,6 +266,13 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/machine/files/upload", Tier::Machine),
     ("PUT", "/machine/files/upload", Tier::Machine),
     ("DELETE", "/machine/files/upload", Tier::Machine),
+    // Its shells, as the same account.
+    ("GET", "/machine/terminals", Tier::Machine),
+    ("POST", "/machine/terminals", Tier::Machine),
+    ("DELETE", "/machine/terminals/{id}", Tier::Machine),
+    ("GET", "/machine/terminals/{id}/output", Tier::Machine),
+    ("POST", "/machine/terminals/{id}/input", Tier::Machine),
+    ("PUT", "/machine/terminals/{id}/size", Tier::Machine),
     ("GET", "/harnesses/{id}/models", Tier::Machine),
     ("POST", "/harnesses/{id}/catalog/refresh", Tier::Machine),
     ("GET", "/harnesses/{id}/settings", Tier::Machine),

@@ -24,6 +24,10 @@ similar = "2"
 encoding_rs = "0.8"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
+# A phone runs no shells of its own.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+portable-pty = "0.9"
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
