@@ -137,6 +137,7 @@
 
 .fm-name { display: flex; flex: 1; align-items: baseline; gap: 6px; min-width: 0; }
 .fm-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fm-name > .fm-name-end { flex: none; margin-inline-start: -6px; white-space: pre; }
 .fm-name > small { flex: none; color: var(--text-3); font: 400 var(--type-caption) var(--font-sans); }
 :is(.fm-time, .fm-size, .fm-change) { flex: none; color: var(--text-3); font: 400 var(--type-caption) var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fm-change:empty { display: none; }
@@ -200,12 +201,23 @@
 .fm-foot .fm-act { padding: 0 8px; }
 .fm--dense .fm-foot--picked .fm-act { padding: 0 6px; }
 .fm--phone .fm-foot { flex-wrap: wrap; height: auto; padding: 0 8px max(8px, var(--safe-bottom)); font: 400 13px/18px var(--font-sans); }
+.fm--phone .fm-foot--picked:not([role]) { padding-top: 8px; }
 .fm--phone .fm-foot-says { flex: 1; padding-inline-start: 8px; }
 .fm--phone .fm-foot[role='toolbar'] .fm-foot-acts { order: 3; flex: 1 0 100%; justify-content: space-between; }
 .fm-thumb { display: flex; flex: 1 1 0; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 0; height: 56px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: var(--text-1); font: 500 12px/16px var(--font-sans); }
 .fm-thumb:active { background: var(--surface-pressed); }
 .fm-thumb[data-danger] { color: var(--red); }
+.fm-thumb:disabled { color: var(--text-3); }
 
+.fm-said { display: none; flex: none; align-items: center; gap: 4px; min-height: 48px; padding: 0 8px max(4px, var(--safe-bottom)) 16px; color: var(--text-1); font: 400 14px/20px var(--font-sans); }
+.fm-said:not(:empty) { display: flex; }
+.fm-said > .fm-foot-says { flex: 1; }
+.fm-said small { display: block; overflow: hidden; color: var(--text-3); font: 400 13px/18px var(--font-sans); text-overflow: ellipsis; }
+.fm-said [data-bad] > span { color: var(--red); }
+/* Only the last line keeps clear of the edge of the screen. */
+.fm--phone:has(> :is(.fm-said, .fm-jobs):not(:empty)) .fm-foot, .fm--phone:has(> .fm-jobs:not(:empty)) > .fm-said { padding-bottom: 0; }
+
+.fm-jobs:empty { display: none; }
 .fm-jobs { flex: none; padding: 4px 10px 6px var(--fm-edge); }
 .fm-job { position: relative; display: flex; align-items: center; gap: 8px; min-height: 34px; }
 .fm-job > .fm-name { flex: 0 1 auto; }
@@ -225,11 +237,18 @@
 .fm-file-tools { display: flex; flex: none; align-items: center; gap: 4px; }
 .fm--phone .fm-file-head { min-height: 52px; padding: 0 4px; }
 .fm--phone .fm-file-head > h2 { font: 600 16px/22px var(--font-sans); }
+.fm-steps { display: flex; align-items: center; color: var(--text-3); font: 400 var(--type-caption) var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fm--phone .fm-steps { padding-inline: 8px 4px; font-size: 13px; line-height: 18px; }
+.fm-steps > .fm-btn:disabled { opacity: .35; }
 .fm-quiet { color: var(--text-3); }
 .fm-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; padding: 6px 10px 6px var(--fm-edge); color: var(--text-1); }
 .fm-bar > :first-child { flex: 1 1 200px; margin: 0; }
 .fm-bar > span:last-child:not(:first-child) { display: flex; gap: 4px; }
 .fm-bar[role='alert']:not([data-bad]) > p { color: var(--attention); }
+.fm-bar[role='alert'] > p:has(> b) { color: var(--text-1); }
+.fm-bar > p > b { font-weight: 600; }
+.fm-bar > p > b[data-bad] { color: var(--red); }
+.fm-bar > p > b[data-good] { color: var(--green); }
 .fm-bar--quiet { color: var(--text-3); }
 .fm-bar[data-bad] { color: var(--red); }
 .fm-note { padding: 12px var(--fm-edge); margin: 0; color: var(--text-2); }
@@ -257,11 +276,16 @@
 .fm-bin { flex: 1; min-height: 0; padding: 0 8px 16px; overflow-y: auto; outline: none; }
 .fm-bin-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 8px 8px; color: var(--text-3); }
 .fm-bin-head > p { margin: 0; }
+.fm-bin-none { margin: 0; padding: 12px 8px; color: var(--text-2); }
 .fm-bin ul { margin: 0; padding: 0; list-style: none; }
 .fm-bin li { display: flex; align-items: center; gap: 8px; min-height: var(--fm-row); padding: 2px 0 2px 8px; border-radius: var(--radius-compact); }
 @media (hover: hover) { .fm-bin li:hover { background: var(--surface-hover); } }
 .fm-bin-from { flex: 1; min-width: 0; overflow: hidden; color: var(--text-3); text-overflow: ellipsis; white-space: nowrap; }
-.fm--phone .fm-bin-from, .fm--dense .fm-bin-from { display: none; }
+/* With little room, where it was is a line under its name. */
+:is(.fm--phone, .fm--dense) .fm-bin li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; padding-block: 6px; }
+:is(.fm--phone, .fm--dense) .fm-bin-from { grid-area: 2 / 2 / auto / 3; font: 400 var(--type-caption) var(--font-sans); }
+:is(.fm--phone, .fm--dense) .fm-bin li > :not(.fm-name, .fm-bin-from) { grid-row: 1 / span 2; }
+.fm--phone .fm-bin-from { font-size: 13px; line-height: 18px; }
 .fm--phone .fm-bin li { gap: 12px; font-size: 15px; line-height: 20px; }
 
 .dv-modal.fm-question { width: 420px; }
@@ -270,3 +294,11 @@
 .is-mobile .fm-question-foot > .dv-act, [data-phone-screen] .fm-question-foot > .dv-act { min-height: 44px; }
 
 .fm :is(.fm-btn, .fm-act, .fm-more, .fm-tick) { transition: background-color var(--motion-feedback), color var(--motion-feedback); }
+
+/* A phone on its side: what can be done with a choice takes one line. */
+@media (max-height: 480px) {
+  .fm--phone .fm-foot[role='toolbar'] { flex-wrap: nowrap; }
+  .fm--phone .fm-foot[role='toolbar'] > .fm-foot-says { flex: none; }
+  .fm--phone .fm-foot[role='toolbar'] > .fm-foot-acts { order: 0; flex: 1; }
+  .fm-thumb { flex-direction: row; gap: 6px; height: 44px; }
+}

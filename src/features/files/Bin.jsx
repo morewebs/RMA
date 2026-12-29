@@ -1,13 +1,14 @@
 // What was deleted on a machine, newest first, and the way back for each.
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { fileProblem } from './client.js'
 import { EntryIcon } from './icons.jsx'
 import { Loading } from './OpenFile.jsx'
 import { parentOf, shortPath } from './paths.js'
 import { choiceWord, namesWord, timeWord } from './rows.js'
 
-export default function Bin({ client, home, phone, ask, restore, onEmpty }) {
+export default function Bin({ client, machineName, home, phone, ask, restore, onEmpty }) {
+  const box = useRef(null)
   const [state, setState] = useState({ binned: null, error: null })
   const [busy, setBusy] = useState(null)
   const read = useCallback((signal) => client.bin({ signal }).then(
@@ -21,19 +22,18 @@ export default function Bin({ client, home, phone, ask, restore, onEmpty }) {
   }, [read])
   const run = async (key, work) => {
     setBusy(key)
-    try { await work() } finally { await read(); setBusy(null) }
+    try { await work() } finally { await read(); setBusy(null); box.current?.focus({ preventScroll: true }) }
   }
   const { binned, error } = state
-  if (!binned) return error ? <p className="fm-note" role="alert">{fileProblem(error)}</p> : <Loading />
-  if (!binned.length) return <p className="fm-note">The bin is empty.</p>
+  if (!binned) return error ? <p className="fm-note" role="alert">{fileProblem(error, machineName)}</p> : <Loading />
   return (
-    <div className="fm-bin" role="region" aria-label="Bin" tabIndex={-1}>
-      <div className="fm-bin-head">
+    <div className="fm-bin" role="region" aria-label="Bin" tabIndex={-1} ref={box}>
+      {!binned.length ? <p className="fm-bin-none">The bin is empty.</p> : <div className="fm-bin-head">
         <p>What is deleted here stays until the bin is emptied.</p>
         <button type="button" className="fm-act" disabled={busy !== null} onClick={async () => {
           if (await ask({ kind: 'empty-bin' })) await run('all', onEmpty)
         }}>{busy === 'all' ? 'Emptying' : 'Empty the bin'}</button>
-      </div>
+      </div>}
       <ul>
         {binned.map(({ id, at_ms: at, items }) => (
           <li key={id}>

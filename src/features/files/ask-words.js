@@ -15,6 +15,9 @@ export function aboutFiles(folder, rows, workspace = null) {
   return paths.length === 1 ? `\`${paths[0]}\`` : paths.map((path) => `- \`${path}\``).join('\n')
 }
 
+/** What goes after such words, so that the person's own begin on a line of their own, or after a space. */
+export const roomAfter = (words) => (words.includes('\n') ? '\n\n' : ' ')
+
 /** Lines that were marked in an open file, with their place. */
 export function aboutLines({ path, from, to, text }, workspace = null) {
   const anchor = `\`${formatLineAnchor(pathFor(path, workspace), from, to)}\``

@@ -104,6 +104,7 @@ import ChangesButton from './ChangesButton.jsx'
 import ChatFiles from './features/files/ChatFiles.jsx'
 import FilesButton from './features/files/FilesButton.jsx'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
+import { focusAtEnd } from './composer-cursor.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
 import { hasArrived, outbox, placeIn } from './outbox.js'
 import { shownIn, waitingMessages } from './waiting-messages.js'
@@ -1284,7 +1285,7 @@ export default function ChatView({
   // again on focus, so the focused composer wins when panes split.
   const attach = (snippet) => {
     setText((t) => (t ? `${t}\n\n${snippet}` : snippet))
-    requestAnimationFrame(() => inputRef.current?.focus())
+    requestAnimationFrame(() => focusAtEnd(inputRef.current))
   }
   // Both claims belong to this composer and end with it: a chat that closed
   // must not take the browser's text or pictures. A new claim releases the

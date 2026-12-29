@@ -316,9 +316,9 @@ export function mergeAnnotationsIntoDraft(existing, formatted) {
  * Deliver formatted Markdown into the chat's active composer. Uses the live
  * focused inserter when it belongs to `chatId` (so split-pane scoped keys and
  * textarea focus come along), and falls back to the shared draft store keyed
- * by `chatId`.
+ * by `chatId`. `after` is the room left for the person's own words.
  */
-export function deliverAnnotationsToChat(chatId, markdown, { inserterKey, insertToComposer, drafts }) {
+export function deliverAnnotationsToChat(chatId, markdown, { inserterKey, insertToComposer, drafts, after = '' }) {
   const incoming = typeof markdown === 'string' ? markdown.trim() : ''
   if (!chatId || !incoming) return false
   const activeKey = typeof inserterKey === 'function' ? inserterKey() : null
@@ -326,12 +326,15 @@ export function deliverAnnotationsToChat(chatId, markdown, { inserterKey, insert
     const existing = drafts?.read?.(activeKey) ?? ''
     const merged = mergeAnnotationsIntoDraft(existing, incoming)
     if (merged === existing) return true
-    if (typeof insertToComposer === 'function' && insertToComposer(incoming)) return true
-    drafts?.write?.(activeKey, merged)
+    if (typeof insertToComposer === 'function' && insertToComposer(incoming + after)) return true
+    drafts?.write?.(activeKey, merged + after)
     return true
   }
   if (typeof drafts?.write === 'function') {
-    drafts.write(chatId, (prev) => mergeAnnotationsIntoDraft(prev, incoming))
+    drafts.write(chatId, (prev) => {
+      const merged = mergeAnnotationsIntoDraft(prev, incoming)
+      return merged === (prev ?? '') ? merged : merged + after
+    })
     return true
   }
   return false

@@ -10,6 +10,7 @@ import { PageMachinePicker } from '../../PageMachine.jsx'
 import { isMobile } from '../../platform.js'
 import { useConsole } from '../../state/console.jsx'
 import FileManager from './FileManager.jsx'
+import { roomAfter } from './ask-words.js'
 import { onWanted, wantedFolder } from './open-files.js'
 import { closest, samePath } from './paths.js'
 import { useProjectFolders } from './use-projects.js'
@@ -48,6 +49,6 @@ export default function FilesView({ web = false, onStartChat }) {
   return (
     <FileManager key={machine.key} api={api} apiFor={apiFor} machine={machine} machines={machines} projects={projects} account={cloud?.account?.id ?? null}
       phone={phone} request={request} picker={page && (phone ? <MachinePicker className="pm-pick" picker="files-machine" machines={page.machines} machine={id} onMachine={page.onMachine} /> : <PageMachinePicker />)} here={here} hereApi={hasTauri && !isMobile ? own : null}
-      workspaceOf={chatFolder} onAsk={(text, { folder, home }) => startIn(text, chatFolder(folder), home)} onNewChat={(folder, home) => startIn(null, folder, home)} />
+      workspaceOf={chatFolder} onAsk={(text, { folder, home }) => startIn(text + roomAfter(text), chatFolder(folder), home)} onNewChat={(folder, home) => startIn(null, folder, home)} />
   )
 }

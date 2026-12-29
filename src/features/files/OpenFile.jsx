@@ -2,7 +2,7 @@
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowClockwise, ArrowLeft, DotsThree, X } from '@phosphor-icons/react'
+import { ArrowClockwise, ArrowLeft, CaretLeft, CaretRight, DotsThree, X } from '@phosphor-icons/react'
 import { PhoneBack, usePhoneHeader } from '../../phone/PhoneHeader.jsx'
 import { renderMarkdown } from '../../markdown.js'
 import { StrictPage } from '../../chat-media.jsx'
@@ -10,6 +10,7 @@ import { isAway, readWhole, fileProblem } from './client.js'
 import { drafts } from './drafts.js'
 import { joinPath } from './paths.js'
 import { kindOf, looksLike, mimeOf, readsAsText, sizeWord } from './rows.js'
+import { swipeFile } from './swipe-file.js'
 import { useStore } from './use-store.js'
 
 const Editor = lazy(() => import('./Editor.jsx'))
@@ -54,7 +55,7 @@ function Trouble({ error, machineName }) {
   return <div className="fm-note" role="status"><p><span className="pv">{machineName}</span> does not answer.</p><p className="fm-quiet">The file opens here as soon as it is back.</p></div>
 }
 
-export default function OpenFile({ client, machine, machineName, folder, row, line, phone, compact, beside, gone, onClose, onLeave = null, onSaved, onAsk, onMenu, onDownload, onStep }) {
+export default function OpenFile({ client, machine, machineName, folder, row, line, phone, compact, beside, gone, onClose, onLeave = null, onSaved, onAsk, onMenu, onDownload, among = null }) {
   const path = joinPath(folder, row.name)
   const text = readsAsText(row.name)
   const kind = kindOf(row.name)
@@ -63,26 +64,44 @@ export default function OpenFile({ client, machine, machineName, folder, row, li
   // In the list's place it takes the keyboard too, so Escape leads back.
   const section = useRef(null)
   useEffect(() => { if (!beside && !phone) section.current.focus({ preventScroll: true }) }, [beside, phone])
+  const swipe = useRef(null)
+  swipe.current = { among, onClose }
+  useEffect(() => {
+    if (!phone) return undefined
+    return swipeFile(section.current, {
+      near: () => { const { among: all } = swipe.current; return { before: all?.at > 0, after: Boolean(all) && all.at < all.count - 1 } },
+      go: (by) => swipe.current.among?.step(by),
+      back: () => swipe.current.onClose(),
+    })
+  }, [phone])
   const header = usePhoneHeader()
+  // `among` says which of the folder's pictures this is, and leads to the others.
+  const steps = among && (
+    <span className="fm-steps">
+      {!phone && <button type="button" className="fm-btn" aria-label="Previous picture" title="Previous picture (Left)" disabled={!among.at} onClick={() => among.step(-1)}><CaretLeft size={14} /></button>}
+      <span>{among.at + 1} of {among.count}</span>
+      {!phone && <button type="button" className="fm-btn" aria-label="Next picture" title="Next picture (Right)" disabled={among.at === among.count - 1} onClick={() => among.step(1)}><CaretRight size={14} /></button>}
+    </span>
+  )
   const actions = <button type="button" className={header ? 'ph-btn' : 'fm-btn'} aria-label={`Actions for ${row.name}`} title="File actions" aria-haspopup="menu" onClick={(event) => onMenu({ anchor: event.currentTarget }, row)}><DotsThree size={phone ? 20 : 16} weight="bold" /></button>
   return (
     <section className="fm-file" ref={section} tabIndex={-1} aria-label={row.name}>
       {header ? <>
         <PhoneBack onBack={onClose} />
         {createPortal(<h1 className="ph-name fm-ph-name pv">{row.name}</h1>, header.title)}
-        {createPortal(<span className="fm fm--phone fm-ph-tools">{tools}{actions}</span>, header.actions)}
+        {createPortal(<span className="fm fm--phone fm-ph-tools">{steps}{tools}{actions}</span>, header.actions)}
       </> : <header className="fm-file-head">
         {!beside && <button type="button" className="fm-btn" aria-label="Back to the folder" title="Back to the folder" onClick={onClose}><ArrowLeft size={phone ? 20 : 16} /></button>}
         <h2 className="pv" title={path}>{row.name}</h2>
-        <span className="fm-file-tools">{tools}</span>
+        <span className="fm-file-tools">{steps}{tools}</span>
         {actions}
         {beside && <button type="button" className="fm-btn" aria-label="Close the file" title="Close the file" onClick={onClose}><X size={14} /></button>}
         {onLeave && <button type="button" className="fm-btn" aria-label="Close files" title="Close files" onClick={onLeave}><X size={phone ? 20 : 14} /></button>}
       </header>}
       {gone ? <p className="fm-note">{row.name} is not there any more.</p>
         : text || kind === 'text' ? (
-          <TextFile key={path} client={client} machine={machine} machineName={machineName} path={path} row={row} line={line} phone={phone} compact={compact} setTools={setTools} onSaved={onSaved} onAsk={onAsk} onDownload={onDownload} />
-        ) : <Look key={path} client={client} machineName={machineName} path={path} row={row} kind={kind} onDownload={onDownload} onStep={onStep} />}
+          <TextFile key={path} client={client} machine={machine} machineName={machineName} path={path} row={row} line={line} phone={phone} compact={compact} setTools={setTools} onSaved={onSaved} onAsk={onAsk} onDownload={onDownload} onLeave={() => section.current?.focus({ preventScroll: true })} />
+        ) : <Look key={path} client={client} machineName={machineName} path={path} row={row} kind={kind} onDownload={onDownload} among={among} />}
     </section>
   )
 }
@@ -108,7 +127,18 @@ function useRaw(client, path, row, wanted) {
   return state
 }
 
-function Look({ client, machineName, path, row, kind, onDownload, onStep }) {
+function Picture({ url, row, among, onError }) {
+  const box = useRef(null)
+  useEffect(() => { box.current.focus({ preventScroll: true }) }, [])
+  return (
+    <div className="fm-look" tabIndex={-1} ref={box} onKeyDown={(event) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
+      if (step && among) { event.preventDefault(); among.step(step) }
+    }}><img className="pv" src={url} alt={row.name} draggable={false} onError={onError} /></div>
+  )
+}
+
+function Look({ client, machineName, path, row, kind, onDownload, among }) {
   const shows = kind in AT_ONCE && row.size <= HOLDS
   const [asked, setAsked] = useState(false)
   const now = shows && (asked || row.size <= AT_ONCE[kind])
@@ -121,14 +151,7 @@ function Look({ client, machineName, path, row, kind, onDownload, onStep }) {
   if (error) return <Trouble error={error} machineName={machineName} />
   if (!url) return <Loading>{row.size > 1024 * 1024 ? `Loading, ${sizeWord(part)} of ${sizeWord(row.size)}` : 'Loading'}</Loading>
   const failed = () => setBroken(true)
-  if (kind === 'picture') {
-    return (
-      <div className="fm-look" tabIndex={-1} ref={(box) => box?.focus({ preventScroll: true })} onKeyDown={(event) => {
-        const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
-        if (step) { event.preventDefault(); onStep(step) }
-      }}><img className="pv" src={url} alt={row.name} onError={failed} /></div>
-    )
-  }
+  if (kind === 'picture') return <Picture url={url} row={row} among={among} onError={failed} />
   if (kind === 'video') return <div className="fm-look"><video className="pv" src={url} controls playsInline autoPlay={asked} onError={failed} /></div>
   if (kind === 'sound') return <div className="fm-look fm-look--sound"><audio src={url} controls autoPlay={asked} onError={failed} /></div>
   if (navigator.pdfViewerEnabled === false) return <Plain row={row} onDownload={onDownload}>This device cannot show a PDF here.</Plain>
@@ -147,7 +170,7 @@ function Plain({ row, onDownload, children }) {
 
 const lines = (text) => text.replace(/\r\n?/g, '\n')
 
-function TextFile({ client, machine, machineName, path, row, line, phone, compact, setTools, onSaved, onAsk, onDownload }) {
+function TextFile({ client, machine, machineName, path, row, line, phone, compact, setTools, onSaved, onAsk, onDownload, onLeave }) {
   const looks = looksLike(row.name)
   const [held, setHeld] = useState(null)
   const [error, setError] = useState(null)
@@ -188,6 +211,18 @@ function TextFile({ client, machine, machineName, path, row, line, phone, compac
     return () => stop.abort()
   }, [read, row.modified_ms, large])
   useAgain(error, () => void read())
+  // A save that nobody answered is told until the machine is back.
+  useAgain(problem, () => { client.about(path).then(() => setProblem(null), () => {}) })
+  // The button that was pressed goes away, and the keyboard goes back to the text.
+  const settles = useRef(false)
+  useEffect(() => {
+    if (!settles.current || saving) return
+    settles.current = false
+    const at = document.activeElement
+    if (at && at !== document.body && at.isConnected) return
+    if (phone) onLeave()
+    else editor.current?.focus()
+  })
 
   const content = draft?.content ?? held?.content ?? ''
   const dirty = Boolean(draft)
@@ -201,6 +236,7 @@ function TextFile({ client, machine, machineName, path, row, line, phone, compac
     const mine = drafts.read(machine, path)
     if (!mine || saving) return
     setSaving(true)
+    settles.current = true
     setProblem(null)
     try {
       const answer = await client.save(path, mine.content, stamp ?? mine.stamp)
@@ -221,6 +257,7 @@ function TextFile({ client, machine, machineName, path, row, line, phone, compac
     }
   }
   const useTheirs = () => {
+    settles.current = true
     drafts.write(machine, path, null)
     setHeld(theirs)
     setTheirs(null)
@@ -236,7 +273,7 @@ function TextFile({ client, machine, machineName, path, row, line, phone, compac
       <>
         {looks && held && <button type="button" className="fm-act fm-act--quiet" aria-pressed={asText} onClick={() => latest.current.setAsText(!asText)}>{asText ? 'Preview' : 'Text'}</button>}
         {held && phone && asText && !editing && !held.read_only && <button type="button" className="fm-act fm-act--quiet" onClick={() => { latest.current.setEditing(true); requestAnimationFrame(() => editor.current?.focus()) }}>Edit</button>}
-        {(dirty || saving) && <button type="button" className="fm-act fm-act--main" disabled={saving || Boolean(theirs)} title="Ctrl+S" onClick={() => latest.current.save()}>{saving ? 'Saving' : 'Save'}</button>}
+        {(dirty || saving) && <button type="button" className="fm-act fm-act--main" disabled={saving || Boolean(theirs)} title="Ctrl+S" onMouseDown={(event) => event.preventDefault()} onClick={() => latest.current.save()}>{saving ? 'Saving' : 'Save'}</button>}
         {!dirty && !saving && saved && <span className="fm-quiet" role="status">Saved</span>}
       </>,
     )
@@ -252,7 +289,7 @@ function TextFile({ client, machine, machineName, path, row, line, phone, compac
     <>
       {theirs && (
         <div className="fm-bar" role="alert">
-          <p>{row.name} changed on the machine while you were editing.</p>
+          <p>{comparing ? <><b data-bad="">Red</b> is on {machineName}. <b data-good="">Green</b> is yours.</> : `${row.name} changed on the machine while you were editing.`}</p>
           <span>
             <button type="button" className="fm-act" aria-pressed={comparing} onClick={() => { setAsText(true); setComparing((now) => !now) }}>{comparing ? 'Stop comparing' : 'Compare'}</button>
             <button type="button" className="fm-act" onClick={() => save(theirs.stamp)}>Keep mine</button>
@@ -262,13 +299,13 @@ function TextFile({ client, machine, machineName, path, row, line, phone, compac
       )}
       {(problem || (held.read_only && asText) || held.encoding) && (
         <p className="fm-bar fm-bar--quiet" role={problem ? 'alert' : undefined} data-bad={problem ? '' : undefined}>
-          {problem ? fileProblem(problem) : held.read_only ? 'You can read this file, not change it.' : `This file is in ${held.encoding}, and stays that way when you save it.`}
+          {problem ? `${fileProblem(problem, machineName)}${isAway(problem) ? ' Your changes are kept here.' : ''}` : held.read_only ? 'You can read this file, not change it.' : `This file is in ${held.encoding}, and stays that way when you save it.`}
         </p>
       )}
       {asText ? (
         <Suspense fallback={<Loading />}>
           <Editor handle={editor} name={row.name} value={content} round={round} readOnly={readOnly} against={comparing ? theirs.content : null} line={line} wrap={phone || compact || kindOf(row.name) === 'words'}
-            label={`Text of ${row.name}`} onChange={change} onSave={() => (theirs ? null : save())} onSelect={setPicked} />
+            label={`Text of ${row.name}`} onChange={change} onSave={() => (theirs ? null : save())} onSelect={setPicked} onLeave={onLeave} />
         </Suspense>
       ) : kindOf(row.name) === 'words' ? <div className="fm-words cv-agent pv" tabIndex={0} role="region" aria-label={row.name} dangerouslySetInnerHTML={{ __html: preview }} />
         : row.name.toLowerCase().endsWith('.svg') ? <Svg text={content} name={row.name} />

@@ -21,7 +21,12 @@ const LOST_FILE = ['AbortError', 'NotReadableError', 'NotFoundError']
 export const isAway = (err) => !LOST_FILE.includes(err?.name) && !err?.code && (!err?.status || [408, 425, 429, 502, 503, 504].includes(err.status))
 
 /** What went wrong, for a person. A coded answer is already a sentence about their files. */
-export const fileProblem = (err) => (err?.code && err?.status && err.message ? err.message : errorCopy(err))
+export function fileProblem(err, machineName = null) {
+  if (err?.code && err?.status && err.message) return err.message
+  // A machine's own name stays as it is written; `this computer` begins a sentence here.
+  if (machineName && isAway(err)) return `${machineName.replace(/^(this|its) /, (word) => word[0].toUpperCase() + word.slice(1))} does not answer.`
+  return errorCopy(err)
+}
 
 const rest = (ms, signal) => new Promise((resolve, reject) => {
   if (signal?.aborted) return reject(signal.reason)

@@ -133,3 +133,14 @@ test('menus, pickers and dialogs are the one sheet on a phone', () => {
   assert.match(read('../dialog-focus.js'), /attachPage\(/)
   assert.match(read('../ViewPopup.jsx'), /attachPage\(/)
 })
+
+test('a drag that something inside has taken is left to it', () => {
+  const seen = []
+  const target = { closest: () => null, parentElement: null, scrollWidth: 0, clientWidth: 0 }
+  const frame = { contains: () => true, setPointerCapture() {} }
+  const drag = createDrag({ may: () => true, start: () => true, move: (d) => seen.push(d), end: () => {} })
+  const event = (x, more) => ({ pointerId: 1, isPrimary: true, pointerType: 'touch', button: 0, clientX: x, clientY: 0, timeStamp: x, target, currentTarget: frame, ...more })
+  drag.onPointerDown(event(0, { nativeEvent: { dragTaken: true } }))
+  drag.onPointerMove(event(40))
+  assert.deepEqual(seen, [])
+})

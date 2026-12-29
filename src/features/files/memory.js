@@ -59,3 +59,11 @@ export function createFilesMemory(storage) {
 }
 
 export const filesMemory = createFilesMemory(() => globalThis.localStorage)
+
+const left = new Map()
+/** The folder and the file a chat's files were left at, until the window closes. */
+export function leftAt(chat) {
+  if (!left.has(chat)) left.set(chat, { path: null, open: null })
+  return left.get(chat)
+}
+export const forgetLeft = () => left.clear()

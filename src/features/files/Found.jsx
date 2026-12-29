@@ -3,17 +3,29 @@
 import { fileProblem } from './client.js'
 import { EntryIcon } from './icons.jsx'
 
-export default function Found({ found, text, here, opened, phone, onOpen }) {
+// Up and down go through the lines, and out of them at the top.
+const walk = (event, onLeave) => {
+  const by = { ArrowDown: 1, ArrowUp: -1 }[event.key]
+  if (!by || event.ctrlKey || event.metaKey || event.altKey) return
+  const hits = [...event.currentTarget.querySelectorAll('.fm-hit')]
+  const next = hits.indexOf(event.target) + by
+  event.preventDefault()
+  event.stopPropagation()
+  if (next < 0) onLeave()
+  else hits[next]?.focus()
+}
+
+export default function Found({ found, text, here, machineName, opened, phone, onOpen, onLeave }) {
   const { busy, words, error, more } = found
   // Those of this folder are already among its rows.
   const matches = text ? found.matches : found.matches.filter((match) => match.path.includes('/'))
-  if (error) return <p className="fm-foot-note" role="alert">{fileProblem(error)}</p>
+  if (error) return <p className="fm-foot-note" role="alert">{fileProblem(error, machineName)}</p>
   if (!matches.length) {
     if (busy) return <p className="fm-foot-note" role="status">Searching the folders below</p>
     return <p className="fm-foot-note" role="status">{text ? `No file here or below says “${words}”.` : here ? 'Nothing more in the folders below.' : `Nothing here or below is named “${words}”.`}</p>
   }
   return (
-    <div className="fm-found fm-foot-note" data-busy={busy || undefined}>
+    <div className="fm-found fm-foot-note" data-busy={busy || undefined} onKeyDown={(event) => walk(event, onLeave)}>
       <h3>{text ? 'Lines in files' : 'In the folders below'}</h3>
       {matches.map((match) => {
         const at = match.path.lastIndexOf('/')

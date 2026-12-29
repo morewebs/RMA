@@ -15,6 +15,8 @@ import { isMobile } from '../../platform.js'
 import { useConsole } from '../../state/console.jsx'
 import { useBack } from '../../use-back.js'
 import { useLinger } from '../../use-linger.js'
+import { roomAfter } from './ask-words.js'
+import { leftAt } from './memory.js'
 import { onChatFiles } from './open-files.js'
 import { nameOf } from './paths.js'
 import './chat-files.css'
@@ -52,6 +54,8 @@ export default function ChatFiles({ chat, open, onOpen, dock = false, phone = fa
     onOpen(true)
     return true
   }), [chat.id, chat.workspace, machineKey, onOpen])
+  // What was asked for once is not asked again when the files are.
+  useEffect(() => { if (!open) setRequest(null) }, [open])
   // Asked for one file there, the message shows it by itself.
   const old = () => {
     tooOld.current = machineKey
@@ -78,13 +82,13 @@ export default function ChatFiles({ chat, open, onOpen, dock = false, phone = fa
 
   const label = `Files of ${chat.title ?? 'this chat'}`
   const ask = (text) => {
-    deliverAnnotationsToChat(chat.id, text, { inserterKey, insertToComposer, drafts: composerDrafts })
+    deliverAnnotationsToChat(chat.id, text, { inserterKey, insertToComposer, drafts: composerDrafts, after: roomAfter(text) })
     if (!dock) close()
   }
   const files = (
     <Suspense fallback={null}>
       <FileManager key={`${machine.key}\n${chat.workspace}`} dense phone={phone} api={api} apiFor={apiFor} machine={machine} machines={machines} start={chat.workspace} bases={bases} workspaceOf={() => chat.workspace}
-        account={cloud?.account?.id ?? null} request={request} beat={calm} here={here} hereApi={hereApi} onAsk={ask} onOld={old} onClose={close} />
+        account={cloud?.account?.id ?? null} request={request} beat={calm} here={here} hereApi={hereApi} left={leftAt(`${machine.key}\n${chat.id}\n${chat.workspace}`)} onAsk={ask} onOld={old} onClose={close} />
     </Suspense>
   )
   if (dock) {

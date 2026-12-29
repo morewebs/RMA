@@ -3,12 +3,12 @@
 
 import { useEffect, useImperativeHandle, useRef } from 'react'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore } from '@codemirror/commands'
 import { HighlightStyle, bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
 import { unifiedMergeView } from '@codemirror/merge'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState } from '@codemirror/state'
-import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from '@codemirror/view'
+import { Compartment, EditorState, StateEffect, StateField } from '@codemirror/state'
+import { Decoration, EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import { languageOf } from './languages.js'
 
@@ -28,6 +28,7 @@ const theme = EditorView.theme({
   '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--fm-selection)' },
   '.cm-selectionMatch': { backgroundColor: 'var(--surface-hover)' },
   '&.cm-focused .cm-matchingBracket': { backgroundColor: 'var(--surface-pressed)', outline: 'none' },
+  '.cm-found-line': { backgroundColor: 'rgb(242 186 101 / 18%)' },
   '.cm-foldPlaceholder': { border: '0', background: 'none', color: 'var(--text-3)' },
   '.cm-searchMatch': { backgroundColor: 'rgb(242 186 101 / 28%)' },
   '.cm-searchMatch-selected': { backgroundColor: 'rgb(242 186 101 / 55%)' },
@@ -62,6 +63,18 @@ const colours = syntaxHighlighting(HighlightStyle.define([
   { tag: [t.deleted, t.invalid], color: 'var(--red)' },
 ]))
 
+// The line somebody came here for stays marked until they do something.
+const markLine = StateEffect.define()
+const found = StateField.define({
+  create: () => Decoration.none,
+  update(marks, change) {
+    for (const effect of change.effects) if (effect.is(markLine)) return effect.value === null ? Decoration.none : Decoration.set([Decoration.line({ class: 'cm-found-line' }).range(effect.value)])
+    return change.docChanged ? Decoration.none : marks
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+const unmark = (editor) => { if (editor.state.field(found).size) editor.dispatch({ effects: markLine.of(null) }); return false }
+
 /** As the file does it: tabs, or as many spaces as its first indented line. */
 function indentOf(text) {
   const found = text.slice(0, 20_000).match(/^(\t| {2,8})(?=\S)/m)?.[1]
@@ -72,12 +85,14 @@ function indentOf(text) {
  * `value` is taken once, and again whenever `round` moves. `against` shows the
  * changes from another text. `line` is brought into sight.
  */
-export default function Editor({ handle, name, value, round = 0, readOnly = false, against = null, line = null, wrap = false, label, onChange, onSave, onSelect }) {
+export default function Editor({ handle, name, value, round = 0, readOnly = false, against = null, line = null, wrap = false, label, onChange, onSave, onSelect, onLeave }) {
   const box = useRef(null)
   const view = useRef(null)
   const said = useRef({})
-  said.current = { onChange, onSave, onSelect }
+  said.current = { onChange, onSave, onSelect, onLeave }
   const parts = useRef(null)
+  // Tab walks through the page until somebody works in the text, then it indents.
+  const working = useRef(false)
   parts.current ??= { language: new Compartment(), write: new Compartment(), wrap: new Compartment(), merge: new Compartment() }
 
   useEffect(() => {
@@ -92,12 +107,21 @@ export default function Editor({ handle, name, value, round = 0, readOnly = fals
           indentUnit.of(indentOf(value)), theme, colours,
           keymap.of([
             { key: 'Mod-s', preventDefault: true, run: () => { said.current.onSave?.(); return true } },
-            ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab,
+            ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap,
+            { key: 'Tab', run: (view) => working.current && indentMore(view), shift: (view) => working.current && indentLess(view) },
+            { key: 'Escape', run: () => { said.current.onLeave?.(); return true } },
           ]),
-          EditorView.contentAttributes.of({ 'aria-label': label, class: 'pv' }),
+          EditorView.contentAttributes.of({ 'aria-label': label, 'aria-description': 'Escape leaves the text.', class: 'pv' }),
+          EditorView.domEventHandlers({
+            mousedown: (event, view) => { working.current = true; return unmark(view) },
+            keydown: (event, view) => unmark(view),
+            blur: () => { working.current = false },
+          }),
+          found,
           write.of([]), wraps.of([]), language.of([]), merge.of([]),
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((each) => each.isUserEvent('rma'))) said.current.onChange?.(update.state.doc.toString())
+            if (update.view.hasFocus && (update.docChanged || !update.state.selection.main.empty)) working.current = true
             if (update.selectionSet || update.docChanged) {
               const { from, to, empty } = update.state.selection.main
               said.current.onSelect?.(empty ? null : {
@@ -149,9 +173,9 @@ export default function Editor({ handle, name, value, round = 0, readOnly = fals
     if (!line) return
     const editor = view.current
     const at = editor.state.doc.line(Math.min(Math.max(line, 1), editor.state.doc.lines))
-    editor.dispatch({ selection: { anchor: at.from }, effects: EditorView.scrollIntoView(at.from, { y: 'center' }) })
+    editor.dispatch({ selection: { anchor: at.from }, effects: [EditorView.scrollIntoView(at.from, { y: 'center' }), markLine.of(at.from)] })
   }, [line])
-  useImperativeHandle(handle, () => ({ focus: () => view.current?.focus(), text: () => view.current?.state.doc.toString() ?? null }), [])
+  useImperativeHandle(handle, () => ({ focus: () => { view.current?.focus(); working.current = true }, text: () => view.current?.state.doc.toString() ?? null }), [])
 
   return <div className="fm-editor" ref={box} dir="ltr" />
 }

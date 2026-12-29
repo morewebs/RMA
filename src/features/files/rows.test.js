@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { changeWord, choiceWord, deletedNames, kindOf, looksLike, mimeOf, mostlyPictures, namesWord, readsAsText, sizeWord, sortRows, timeWord, visibleRows } from './rows.js'
+import { changeWord, choiceWord, deletedNames, kindOf, looksLike, mimeOf, mostlyPictures, namesWord, readsAsText, sizeWord, sortRows, splitName, timeWord, visibleRows } from './rows.js'
 
 const file = (name, more = {}) => ({ name, folder: false, size: 1, modified_ms: 1, ...more })
 const folder = (name, more = {}) => file(name, { folder: true, ...more })
@@ -64,4 +64,15 @@ test('a choice is named while its names fit', () => {
   assert.equal(namesWord(rows), 'a, b and 2 more')
   assert.equal(choiceWord(rows.slice(0, 1)), 'a')
   assert.equal(choiceWord(rows), '4 items')
+})
+
+test('a long name keeps its ending when it is shortened', () => {
+  assert.deepEqual(splitName('tax.ts'), ['tax.ts', ''])
+  const [head, tail] = splitName('a-report-somebody-exported-final-v2.csv')
+  assert.equal(head + tail, 'a-report-somebody-exported-final-v2.csv')
+  assert.equal(tail, 'l-v2.csv'.slice(-tail.length))
+  assert.ok(tail.endsWith('.csv') && tail.length > 4)
+  assert.equal(splitName('a-folder-with-a-long-name.d', true)[1].length, 4)
+  // Right to left the two halves would trade places.
+  assert.equal(splitName('\u05d0'.repeat(30))[1], '')
 })
