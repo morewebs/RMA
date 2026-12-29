@@ -634,7 +634,7 @@ impl Files {
             }
             stays
         });
-        all.sort_by(|a, b| b.at_ms.cmp(&a.at_ms));
+        all.sort_by_key(|a| std::cmp::Reverse(a.at_ms));
         all
     }
 
