@@ -52,8 +52,9 @@ test('the first frame knows the saved mode, density, motion and sidebar rows', (
   const ready = { 'openremote-onboarded': '1' }
   const prefs = (value) => ({ ...ready, 'openremote-prefs': JSON.stringify(value) })
   const local = boot({ store: ready })
-  assert.deepEqual({ ...local.data }, { boot: 'desktop', bootMore: 'none', bootTools: 'bots board automations skills issues' })
-  assert.deepEqual({ ...boot({ store: ready, app: true }).data }, { boot: 'desktop', bootTools: 'bots board automations skills' }, 'the app has two places left for More')
+  assert.deepEqual({ ...local.data }, { boot: 'desktop', bootTools: 'bots board automations skills' }, 'Issues and Files are left for More')
+  assert.deepEqual({ ...boot({ store: ready, app: true }).data }, { boot: 'desktop', bootTools: 'bots board automations skills' }, 'the app has the browser there too')
+  assert.deepEqual({ ...boot({ store: prefs({ sidebar_tools: ['bots', 'board', 'automations', 'skills', 'files'] }) }).data }, { boot: 'desktop', bootMore: 'none', bootTools: 'bots board automations skills files issues' }, 'one place left over needs no More')
   assert.equal(boot({ store: { ...ready, 'openremote-mode': 'cloud' } }).data.bootMode, 'cloud')
   assert.equal(boot({ web: true }).data.bootMode, 'cloud')
   assert.equal(boot({ store: ready, search: '?mobile' }).data.bootMode, 'cloud', 'a phone is never local')
@@ -64,7 +65,7 @@ test('the first frame knows the saved mode, density, motion and sidebar rows', (
 })
 
 test('the startup rows are the sidebar\'s own rows, in its order', () => {
-  const lists = [undefined, [], ['board'], ['issues', 'bots', 'board'], ['skills', 'machines', 'bots', 'feed'], ['bots', 'board', 'issues', 'skills', 'automations'], ['machines', 'issues'], ['bots', 'board', 'issues', 'skills', 'browser'], ['board', 'issues', 'skills', 'machines']]
+  const lists = [undefined, [], ['board'], ['issues', 'bots', 'board'], ['skills', 'machines', 'bots', 'feed'], ['bots', 'board', 'issues', 'skills', 'automations'], ['machines', 'issues'], ['bots', 'board', 'issues', 'skills', 'browser'], ['board', 'issues', 'skills', 'machines'], ['files', 'bots', 'machines'], ['bots', 'board', 'issues', 'skills', 'files']]
   for (const list of lists) for (const version of [1, 2]) for (const mode of ['local', 'cloud']) for (const app of [false, true]) {
     const where = JSON.stringify({ list, version, mode, app })
     const seen = boot({ app, store: {

@@ -66,7 +66,7 @@ function Step({ onBack }) {
  * says that it is the one being looked at.
  */
 export default function FileManager({
-  api, apiFor, machine, machines = NONE, start = null, bases: given = NONE, projects = NONE, account = null, workspace = null,
+  api, apiFor, machine, machines = NONE, start = null, bases: given = NONE, projects = NONE, account = null, workspaceOf = () => null,
   dense = false, phone = false, request = null, onAsk = null, onNewChat = null, beat = 0, picker = null, onClose = null,
   hereApi = null, here = false,
 }) {
@@ -236,8 +236,8 @@ export default function FileManager({
   const endSearch = () => { setWords(''); setSearching(false); list.current?.focus() }
 
   // ---- words for a chat
-  const askAbout = onAsk && ((these) => onAsk(aboutFiles(path, these, workspace), { folder: path }))
-  const askLines = onAsk && ((lines) => onAsk(aboutLines(lines, workspace), { folder: open.folder }))
+  const askAbout = onAsk && ((these) => onAsk(aboutFiles(path, these, workspaceOf(path)), { folder: path }))
+  const askLines = onAsk && ((lines) => onAsk(aboutLines(lines, workspaceOf(open.folder)), { folder: open.folder }))
 
   // ---- dropping
   useEffect(() => {
@@ -372,8 +372,10 @@ export default function FileManager({
     else return false
     return true
   }
+  // A menu or a question of this page is drawn elsewhere, and has its own keys.
+  const isHere = (event) => root.current?.contains(event.target)
   const onKeyDown = (event) => {
-    if (event.defaultPrevented || phone) return
+    if (event.defaultPrevented || phone || !isHere(event)) return
     const mod = event.ctrlKey || event.metaKey
     const writes = event.target.closest?.('input, textarea, [contenteditable="true"]')
     const letter = event.key.toLowerCase()
@@ -389,7 +391,7 @@ export default function FileManager({
     event.stopPropagation()
   }
   const onPaste = (event) => {
-    if (event.target.closest?.('input, textarea, [contenteditable="true"]') || !event.clipboardData.files.length) return
+    if (!isHere(event) || event.target.closest?.('input, textarea, [contenteditable="true"]') || !event.clipboardData.files.length) return
     event.preventDefault()
     void act.upload([...event.clipboardData.files].map((file) => ({ names: [file.name], file })))
   }
@@ -496,7 +498,7 @@ export default function FileManager({
     </div>
   ) : !phone && (
     <div className="fm-foot">
-      <span className="fm-foot-says" hidden={Boolean(words)}>{itemsWord(rows.length)}{changes?.branch && <>, {changed ? `${changed} changed on` : 'on branch'} <span className="pv">{changes.branch}</span></>}</span>
+      <span className="fm-foot-says" hidden={Boolean(words)}>{listing?.more ? `The first ${itemsWord(rows.length)}` : itemsWord(rows.length)}{changes?.branch && <>, {changed ? `${changed} changed on` : 'on branch'} <span className="pv">{changes.branch}</span></>}</span>
       {offline && <span className="fm-foot-says" role="status">Reconnecting</span>}
     </div>
   ))
@@ -551,7 +553,7 @@ export default function FileManager({
         {withPlaces && !old && <Places groups={groups} path={path} inBin={inBin} onGo={(to) => enter(to)} onBin={() => { setOpen(null); setInBin(true) }} dropOn={dropOn} dropping={dropping} />}
         {showsList && <div className="fm-main">{body}{foot}</div>}
         {showsFile && (
-          <OpenFile key={`${open.folder}\n${open.row.name}\n${open.line ?? ''}\n${open.line ? open.seq : ''}`} client={client} machine={on} folder={open.folder} row={openRow} line={open.line} phone={phone} compact={dense} beside={beside} gone={lost}
+          <OpenFile key={`${open.folder}\n${open.row.name}\n${open.line ?? ''}\n${open.line ? open.seq : ''}`} client={client} machine={on} machineName={machine.name} folder={open.folder} row={openRow} line={open.line} phone={phone} compact={dense} beside={beside} gone={lost}
             onClose={closeFile} onLeave={onClose} onSaved={() => void refresh()} onAsk={askLines} onMenu={(at, row) => setMenu({ ...at, items: actionsFor(row, open.folder) })}
             onDownload={here && canShow ? null : () => act.download([openRow])} onStep={step} />
         )}

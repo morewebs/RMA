@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { crumbsOf, freeName, isInside, joinPath, nameOf, nameProblem, namesBelow, parentOf, samePath, shortPath, stemLength, typedPath } from './paths.js'
+import { closest, crumbsOf, freeName, isInside, joinPath, nameOf, nameProblem, namesBelow, parentOf, samePath, shortPath, stemLength, typedPath } from './paths.js'
 
 test('a path is joined and taken apart the way its own computer writes it', () => {
   assert.equal(joinPath('/srv/shop', 'src', 'a.ts'), '/srv/shop/src/a.ts')
@@ -33,6 +33,8 @@ test('a folder holds only what is really below it', () => {
 
 test('the way to a folder starts at the closest base', () => {
   const bases = [{ name: 'Home', path: '/home/sam' }, { name: 'shop', path: '/home/sam/shop' }]
+  assert.equal(closest(bases, '/home/sam/shop/src').name, 'shop')
+  assert.equal(closest(bases, '/etc'), undefined)
   assert.deepEqual(crumbsOf('/home/sam/shop/src', bases).map(({ name, path }) => [name, path]), [['shop', '/home/sam/shop'], ['src', '/home/sam/shop/src']])
   assert.deepEqual(crumbsOf('/home/sam/notes', bases).map(({ name }) => name), ['Home', 'notes'])
   assert.deepEqual(crumbsOf('/etc/nginx', bases).map(({ path }) => path), ['/', '/etc', '/etc/nginx'])

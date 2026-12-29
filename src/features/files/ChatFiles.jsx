@@ -73,7 +73,7 @@ export default function ChatFiles({ chat, open, onOpen, dock = false, phone = fa
   }
   const files = (
     <Suspense fallback={null}>
-      <FileManager key={`${machine.key}\n${chat.workspace}`} dense phone={phone} api={api} apiFor={apiFor} machine={machine} machines={machines} start={chat.workspace} bases={bases} workspace={chat.workspace}
+      <FileManager key={`${machine.key}\n${chat.workspace}`} dense phone={phone} api={api} apiFor={apiFor} machine={machine} machines={machines} start={chat.workspace} bases={bases} workspaceOf={() => chat.workspace}
         account={cloud?.account?.id ?? null} request={request} beat={calm} here={here} hereApi={hereApi} onAsk={ask} onClose={close} />
     </Suspense>
   )

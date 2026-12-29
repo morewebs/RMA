@@ -52,15 +52,18 @@ export function namesBelow(folder, path) {
 export const isInside = (folder, path) => namesBelow(folder, path) !== null
 export const samePath = (a, b) => namesBelow(a, b)?.length === 0
 
+/** The deepest of `bases` that holds `path`, such as the project a folder is in. */
+export const closest = (bases, path) => bases
+  .filter((base) => base?.path && isInside(base.path, path))
+  .sort((a, b) => cut(b.path).names.length - cut(a.path).names.length)[0]
+
 /**
  * The parts of a path that can each be pressed. Under `base` (a project, or the
  * home folder as `~`) they start there; what is above it is reached with Up.
  */
 export function crumbsOf(path, bases = []) {
   const slash = slashOf(path)
-  const under = bases
-    .filter((base) => base?.path && isInside(base.path, path))
-    .sort((a, b) => cut(b.path).names.length - cut(a.path).names.length)[0]
+  const under = closest(bases, path)
   const { root, names } = cut(path)
   const start = under ? cut(under.path).names.length : 0
   const first = under ? { name: under.name, path: under.path } : { name: root, path: root }

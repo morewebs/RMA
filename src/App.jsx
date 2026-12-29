@@ -1615,7 +1615,8 @@ function Shell() {
 
   // A feature view gets the same few handles the built-in views are handed. A
   // phone runs no chats, so a view whose manifest says `mobileScoped` first
-  // picks the Machine it talks to, as Bots and Automations do.
+  // picks the Machine it talks to, as Bots and Automations do. Files names it in
+  // the line that says where the folder is.
   const featureContent = (id, inPopup = false) => {
     const node = (
       <FeatureView id={id} web={false} paired={false} popup={inPopup}
@@ -1625,7 +1626,6 @@ function Shell() {
     )
     const scope = featureById(id)?.mobileScoped
     return isMobile && scope ? (
-      // Files names its machine in the line that says where the folder is.
       <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine} allowLocal={scope === 'allow-local'} hideBar={id === 'files'}>
         {id === 'files' ? <PageMachine machines={mobileMachines} machine={activeMobileMachine} onMachine={chooseMobileMachine} scoped={false}>{node}</PageMachine> : node}
       </MobileMachineScope>

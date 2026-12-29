@@ -11,7 +11,7 @@ import { isMobile } from '../../platform.js'
 import { useConsole } from '../../state/console.jsx'
 import FileManager from './FileManager.jsx'
 import { onWanted, wantedFolder } from './open-files.js'
-import { isInside } from './paths.js'
+import { closest, samePath } from './paths.js'
 import { useProjectFolders } from './use-projects.js'
 
 export default function FilesView({ web = false, onStartChat }) {
@@ -34,17 +34,14 @@ export default function FilesView({ web = false, onStartChat }) {
   const wanted = useSyncExternalStore(onWanted, wantedFolder)
   const request = wanted?.path && (wanted.machine ?? thisDevice ?? 'here') === machine.key ? wanted : null
   const newChat = (folder) => {
-    const project = projects.find((each) => isInside(each.path, folder) && isInside(folder, each.path))
+    const project = projects.find((each) => samePath(each.path, folder))
     return { place: { machine: machine.id, ...(project ? { projectId: project.id } : {}), workspace: folder } }
   }
-  const startChat = (text, folder) => {
-    // Inside a project the chat gets the whole project.
-    const project = projects.filter((each) => isInside(each.path, folder)).sort((a, b) => b.path.length - a.path.length)[0]
-    onStartChat(text, newChat(project?.path ?? folder))
-  }
+  // Inside a project the chat gets the whole project.
+  const chatFolder = (folder) => closest(projects, folder)?.path ?? folder
   return (
     <FileManager key={machine.key} api={api} apiFor={apiFor} machine={machine} machines={machines} projects={projects} account={cloud?.account?.id ?? null}
       phone={phone} request={request} picker={page && (phone ? <MachinePicker className="pm-pick" picker="files-machine" machines={page.machines} machine={id} onMachine={page.onMachine} /> : <PageMachinePicker />)} here={here} hereApi={hasTauri && !isMobile ? own : null}
-      onAsk={(text, { folder }) => startChat(text, folder)} onNewChat={(folder) => onStartChat(null, newChat(folder))} />
+      workspaceOf={chatFolder} onAsk={(text, { folder }) => onStartChat(text, newChat(chatFolder(folder)))} onNewChat={(folder) => onStartChat(null, newChat(folder))} />
   )
 }

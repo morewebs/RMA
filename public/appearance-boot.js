@@ -2,7 +2,7 @@
 // appearance even if the React bundle is slow or unavailable. It runs in the
 // head, so what it sets is right on the first frame.
 (() => {
-  const PAGES = ['board', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'account', 'teams', 'feed', 'memory', 'artifacts']
+  const PAGES = ['board', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'account', 'teams', 'feed', 'memory', 'artifacts', 'files']
   const root = document.documentElement
   const web = document.currentScript?.dataset.app === 'web'
   const saved = (key) => {
@@ -96,13 +96,13 @@
     if (at >= 0) rows.splice(rows.length - (scrolling.length - 1 - at), 0, 'machines')
   }
   // A single place left over has More's spot to itself (withLoneTool).
-  const spare = ['bots', 'board', 'issues', 'skills', ...(browser ? ['browser'] : [])].filter((id) => !list.includes(id))
+  const spare = ['bots', 'board', 'issues', 'files', 'skills', ...(browser ? ['browser'] : [])].filter((id) => !list.includes(id))
   if (spare.length === 1) rows.push(spare[0])
   if (spare.length < 2) root.dataset.bootMore = 'none'
   if (prefs.sidebar_search === 'inline') root.dataset.bootSearch = 'inline'
   // The open page's own row, or More when it has none.
   const place = { plugins: 'skills', feed: 'board' }[view] ?? view
-  const open = rows.includes(place) ? `[data-tool="${place}"]` : ['board', 'issues', 'skills'].includes(place) ? '.startup-more' : null
+  const open = rows.includes(place) ? `[data-tool="${place}"]` : ['board', 'issues', 'files', 'skills'].includes(place) ? '.startup-more' : null
   root.dataset.bootTools = rows.join(' ')
   try {
     const sheet = new CSSStyleSheet()

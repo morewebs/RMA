@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Check, ImageSquare } from '@phosphor-icons/react'
+import { isAway } from './client.js'
 import { mimeOf } from './rows.js'
 
 // A picture larger than this is not loaded only to be shown small.
 const LARGEST = 6 * 1024 * 1024
 const AT_ONCE = 4
 const KEPT = 200
+const AGAIN_MS = 5000
 const urls = new Map()
 const queue = []
 let running = 0
@@ -28,6 +30,7 @@ export default function Tile({ row, load, chosen, onTick, ...props }) {
     if (urls.has(key)) { setUrl(urls.get(key)); return undefined }
     if (row.size > LARGEST) return undefined
     const stop = new AbortController()
+    let later = null
     const get = async () => {
       if (stop.signal.aborted) return
       try {
@@ -40,13 +43,15 @@ export default function Tile({ row, load, chosen, onTick, ...props }) {
           URL.revokeObjectURL(gone)
         }
         setUrl(made)
-      } catch {
-        if (!stop.signal.aborted) setNone(true)
+      } catch (err) {
+        if (stop.signal.aborted) return
+        if (isAway(err)) later = setTimeout(lineUp, AGAIN_MS)
+        else setNone(true)
       }
     }
-    queue.push(get)
-    pump()
-    return () => { stop.abort(); const at = queue.indexOf(get); if (at >= 0) queue.splice(at, 1) }
+    const lineUp = () => { queue.push(get); pump() }
+    lineUp()
+    return () => { stop.abort(); clearTimeout(later); const at = queue.indexOf(get); if (at >= 0) queue.splice(at, 1) }
   }, [key, row])
   return (
     <div className="fm-tile" {...props} title={row.name} aria-label={row.name}>

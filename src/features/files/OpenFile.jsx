@@ -18,6 +18,7 @@ const PIECE = 256 * 1024
 /** Loaded as soon as it is opened, and the most that is held to be shown at all. */
 const AT_ONCE = { picture: 40 * 1024 * 1024, video: 8 * 1024 * 1024, sound: 8 * 1024 * 1024, pdf: 25 * 1024 * 1024 }
 const HOLDS = 300 * 1024 * 1024
+const AGAIN_MS = 4000
 
 function useLate(on, ms = 300) {
   const [late, setLate] = useState(false)
@@ -33,7 +34,27 @@ export function Loading({ on = true, children = 'Loading' }) {
   return useLate(on) ? <p className="fm-note" role="status">{children}</p> : null
 }
 
-export default function OpenFile({ client, machine, folder, row, line, phone, compact, beside, gone, onClose, onLeave = null, onSaved, onAsk, onMenu, onDownload, onStep }) {
+const didNotAnswer = (error) => Boolean(error) && error !== 'none' && isAway(error)
+
+/** A machine that is away is asked again until it answers. */
+function useAgain(error, ask) {
+  const away = didNotAnswer(error)
+  const again = useRef(ask)
+  again.current = ask
+  useEffect(() => {
+    if (!away) return undefined
+    const timer = setInterval(() => again.current(), AGAIN_MS)
+    return () => clearInterval(timer)
+  }, [away])
+}
+
+/** Why a file is not shown. */
+function Trouble({ error, machineName }) {
+  if (!didNotAnswer(error)) return <p className="fm-note" role="alert">{fileProblem(error)}</p>
+  return <div className="fm-note" role="status"><p><span className="pv">{machineName}</span> does not answer.</p><p className="fm-quiet">The file opens here as soon as it is back.</p></div>
+}
+
+export default function OpenFile({ client, machine, machineName, folder, row, line, phone, compact, beside, gone, onClose, onLeave = null, onSaved, onAsk, onMenu, onDownload, onStep }) {
   const path = joinPath(folder, row.name)
   const text = readsAsText(row.name)
   const kind = kindOf(row.name)
@@ -60,32 +81,34 @@ export default function OpenFile({ client, machine, folder, row, line, phone, co
       </header>}
       {gone ? <p className="fm-note">{row.name} is not there any more.</p>
         : text || kind === 'text' ? (
-          <TextFile key={path} client={client} machine={machine} path={path} row={row} line={line} phone={phone} compact={compact} setTools={setTools} onSaved={onSaved} onAsk={onAsk} onDownload={onDownload} />
-        ) : <Look key={path} client={client} path={path} row={row} kind={kind} onDownload={onDownload} onStep={onStep} />}
+          <TextFile key={path} client={client} machine={machine} machineName={machineName} path={path} row={row} line={line} phone={phone} compact={compact} setTools={setTools} onSaved={onSaved} onAsk={onAsk} onDownload={onDownload} />
+        ) : <Look key={path} client={client} machineName={machineName} path={path} row={row} kind={kind} onDownload={onDownload} onStep={onStep} />}
     </section>
   )
 }
 
 function useRaw(client, path, row, wanted) {
   const [state, setState] = useState({ url: null, part: 0, error: null })
+  const [tries, setTries] = useState(0)
   const { size, modified_ms: modified, name } = row
   useEffect(() => {
     if (!wanted) return undefined
     const stop = new AbortController()
     let made = null
-    setState((was) => ({ ...was, part: 0, error: null }))
-    readWhole(client, { path, size, modified_ms: modified }, { signal: stop.signal, onPart: (part) => !stop.signal.aborted && setState((was) => ({ ...was, part })) })
+    setState((was) => ({ ...was, part: 0 }))
+    readWhole(client, { path, size, modified_ms: modified }, { signal: stop.signal, onPart: (part) => !stop.signal.aborted && setState((was) => ({ ...was, part, error: null })) })
       .then((parts) => {
         if (stop.signal.aborted) return
         made = URL.createObjectURL(new Blob(parts, { type: mimeOf(name) }))
         setState({ url: made, part: size, error: null })
       }, (error) => { if (!stop.signal.aborted) setState({ url: null, part: 0, error }) })
     return () => { stop.abort(); if (made) setTimeout(() => URL.revokeObjectURL(made), 1000) }
-  }, [client, path, size, modified, name, wanted])
+  }, [client, path, size, modified, name, wanted, tries])
+  useAgain(state.error, () => setTries((n) => n + 1))
   return state
 }
 
-function Look({ client, path, row, kind, onDownload, onStep }) {
+function Look({ client, machineName, path, row, kind, onDownload, onStep }) {
   const shows = kind in AT_ONCE && row.size <= HOLDS
   const [asked, setAsked] = useState(false)
   const now = shows && (asked || row.size <= AT_ONCE[kind])
@@ -95,7 +118,7 @@ function Look({ client, path, row, kind, onDownload, onStep }) {
     return <Plain row={row} onDownload={onDownload}>{broken ? 'This device cannot show this file.' : kind in AT_ONCE ? 'This file is too large to show here.' : 'There is no preview for this kind of file.'}</Plain>
   }
   if (!now) return <div className="fm-note"><p>{sizeWord(row.size)}</p><button type="button" className="fm-act" onClick={() => setAsked(true)}>{kind === 'pdf' || kind === 'picture' ? 'Show it' : 'Play it'}</button></div>
-  if (error) return <p className="fm-note" role="alert">{fileProblem(error)}</p>
+  if (error) return <Trouble error={error} machineName={machineName} />
   if (!url) return <Loading>{row.size > 1024 * 1024 ? `Loading, ${sizeWord(part)} of ${sizeWord(row.size)}` : 'Loading'}</Loading>
   const failed = () => setBroken(true)
   if (kind === 'picture') {
@@ -124,7 +147,7 @@ function Plain({ row, onDownload, children }) {
 
 const lines = (text) => text.replace(/\r\n?/g, '\n')
 
-function TextFile({ client, machine, path, row, line, phone, compact, setTools, onSaved, onAsk, onDownload }) {
+function TextFile({ client, machine, machineName, path, row, line, phone, compact, setTools, onSaved, onAsk, onDownload }) {
   const looks = looksLike(row.name)
   const [held, setHeld] = useState(null)
   const [error, setError] = useState(null)
@@ -164,12 +187,7 @@ function TextFile({ client, machine, path, row, line, phone, compact, setTools, 
     void read(stop.signal)
     return () => stop.abort()
   }, [read, row.modified_ms, large])
-  const away = error && isAway(error)
-  useEffect(() => {
-    if (!away) return undefined
-    const timer = setInterval(() => void read(), 4000)
-    return () => clearInterval(timer)
-  }, [away, read])
+  useAgain(error, () => void read())
 
   const content = draft?.content ?? held?.content ?? ''
   const dirty = Boolean(draft)
@@ -227,8 +245,8 @@ function TextFile({ client, machine, path, row, line, phone, compact, setTools, 
 
   const preview = useMemo(() => (looks && !asText && kindOf(row.name) === 'words' ? renderMarkdown(content) : null), [looks, asText, row.name, content])
 
-  if (large || error?.code === 'refused') return <LongText client={client} path={path} row={row} said={large ? null : fileProblem(error)} onDownload={onDownload} />
-  if (!held) return error ? <p className="fm-note" role="alert">{fileProblem(error)}</p> : <Loading />
+  if (large || error?.code === 'refused') return <LongText client={client} machineName={machineName} path={path} row={row} said={large ? null : fileProblem(error)} onDownload={onDownload} />
+  if (!held) return error ? <Trouble error={error} machineName={machineName} /> : <Loading />
   const span = picked && (picked.from === picked.to ? `line ${picked.from}` : `lines ${picked.from} to ${picked.to}`)
   return (
     <>
@@ -274,11 +292,12 @@ function Svg({ text, name }) {
 }
 
 /** A log or a dump that is too long to edit here: its end, or its beginning. */
-function LongText({ client, path, row, said, onDownload }) {
+function LongText({ client, machineName, path, row, said, onDownload }) {
   const [part, setPart] = useState('end')
   const [state, setState] = useState({ text: null, error: null })
   const [tries, setTries] = useState(0)
   const box = useRef(null)
+  useAgain(state.error, () => setTries((n) => n + 1))
   useEffect(() => {
     const stop = new AbortController()
     client.about(path, { signal: stop.signal }).then(async ({ size, modified_ms: modified }) => {
@@ -295,6 +314,7 @@ function LongText({ client, path, row, said, onDownload }) {
     }).catch((error) => { if (!stop.signal.aborted) setState({ text: null, error }) })
     return () => stop.abort()
   }, [client, path, part, tries, row.modified_ms])
+  if (didNotAnswer(state.error)) return <Trouble error={state.error} machineName={machineName} />
   if (state.error) return <Plain row={row} onDownload={onDownload}>{state.error === 'none' ? said ?? 'There is no preview for this kind of file.' : fileProblem(state.error)}</Plain>
   if (state.text === null) return <Loading />
   return (

@@ -9,12 +9,12 @@ import { useBack } from '../../use-back.js'
 import { choiceWord } from './rows.js'
 
 function Dialog({ title, onClose, children }) {
-  const panel = useRef(null)
+  const panelRef = useRef(null)
   useBack(true, onClose)
-  useDialog(panel, onClose)
+  useDialog(panelRef, onClose)
   return createPortal(
     <div className="dv-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <div className="dv-modal fm-question" data-confirm="" ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}>
+      <div className="dv-modal fm-question" data-confirm="" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}>
         <div className="dv-modal-head">
           <h2 className="dv-modal-title">{title}</h2>
           <button type="button" className="dv-modal-close" aria-label="Close" onClick={onClose}><X size={14} /></button>
