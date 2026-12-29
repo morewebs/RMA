@@ -82,7 +82,7 @@ As on Android, the shell keeps the web view clear of the status bar, the
 home indicator and the keyboard (`ios::fit_to_safe_area` in `mobile.rs`:
 the view follows the safe area and the keyboard's top), so the console sees
 no insets and lays out as it does on Android. **Sign in** opens the moreweb
-password form and Google option in `ASWebAuthenticationSession`
+page with Apple, Google, and email and password options in `ASWebAuthenticationSession`
 (`src-tauri/apple/WebAuthentication.m`). iOS
 dismisses the session and returns the callback to the in-app daemon. The
 registered URI scheme also supports the copy-link fallback in the phone's
@@ -113,28 +113,38 @@ and iOS hands an external browser's callback back to only one of them.
 For the public client `openremote-desktop`, configure the production issuer
 `https://auth.moreweb.space/v1/auth` with these settings:
 
-1. Show only the moreweb account and password form and **Continue with Google**
-   on `/oauth/authorize`. RMA opens the page without a provider parameter.
-   To accept usernames as well as email addresses, use a text field with
-   `autocomplete="username"` and support both identifiers on the server.
+1. Show email and password fields and **Continue with Google** on
+   `/oauth/authorize`. For the mobile callback, also show **Sign in with
+   Apple**. RMA opens the page without a `provider` parameter. When the
+   user chooses Apple, add `provider=apple` to the authorization request
+   and preserve its `state` and PKCE challenge.
 2. Register `https://auth.moreweb.space/v1/auth/callback/google` as the
    authorized redirect URI for the Google web client. Keep its secret on the
    server. Preserve the original RMA authorization request through Google.
-3. Use the authorization code flow with PKCE (`S256`) and the scopes
+3. In Apple Developer, associate the Services ID `space.moreweb.openremote.signin`
+   with the primary App ID `space.moreweb.openremote`. Register
+   `auth.moreweb.space` and the return URL
+   `https://auth.moreweb.space/v1/auth/callback/apple`. The issuer handles
+   Apple's `form_post` response. Keep the Apple private key on the server
+   and register the sending address for Apple's private email relay.
+4. Use the authorization code flow with PKCE (`S256`) and the scopes
    `openid profile email`. Send the one-time code and original `state` to
    `space.moreweb.openremote:/cloud/callback` on phones, to
    `http://127.0.0.1:PORT/cloud/callback` on desktops (the daemon chooses
    `PORT`), or to `https://rma.moreweb.space/app/` on the web.
-4. Support code exchange and refresh at `/oauth/token` and revocation at
+5. Support code exchange and refresh at `/oauth/token` and revocation at
    `/oauth/revoke`. The app uses `https://api.moreweb.space/v1/openremote/devices`
    to register the phone and `wss://api.moreweb.space/v1/openremote/relay`
    for the link to the Mac.
 
-To verify each method, tap **Sign in** and confirm the system prompt. Cancel
-once and check that **Sign in** returns. Then complete sign-in with a test
-account. The sheet should close and the Mac should appear in Cloud. Sign out
-before testing the other method. The simulator script tests callback delivery
-with a made-up code, so it can't verify an account.
+On an iPhone, tap **Sign in** and confirm the system prompt. Choose **Sign in
+with Apple**, cancel at Apple, and check that the moreweb page offers a retry.
+Close the sheet and check that RMA shows **Sign in** again. Test each method
+with a test account, signing out between attempts. After sign-in, the sheet
+should close and Cloud should list the machines linked to that account.
+For a new Apple account, also check **Hide My Email** and confirm that a
+second sign-in opens the same account. The simulator script tests callback
+delivery with a made-up code, so it can't verify an account.
 
 ### Two identities
 

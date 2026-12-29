@@ -770,7 +770,10 @@ html[data-reduce-motion] .bd-editor {
     min-height: var(--control-touch);
   }
 
-  .bd-search input {
+  /* Keep iOS from zooming the board when the task editor takes focus. */
+  .bd-search input,
+  .bd-field input,
+  .bd-field textarea {
     min-height: var(--control-touch);
     font-size: 16px;
   }
