@@ -850,7 +850,9 @@ async fn get_status(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>)
 
 // ---- Diff ----
 
-/// A copy of the folder's index, to change and throw away.
+/// A copy of the folder's index, to change and throw away. It keeps the
+/// index's time: Git reads a file again when it was written in the same second
+/// as the index, and with a newer index it would miss a change of equal length.
 async fn scratch_index(data_dir: &Path, top: &Path) -> Result<PathBuf, String> {
     let index = git_text(
         top,
@@ -864,9 +866,17 @@ async fn scratch_index(data_dir: &Path, top: &Path) -> Result<PathBuf, String> {
         .map_err(|e| format!("could not make a scratch folder: {e}"))?;
     let tmp = tmp_dir.join(format!("diff-index-{}", uuid::Uuid::new_v4().simple()));
     if let Some(index) = index.filter(|p| p.is_file()) {
-        std::fs::copy(&index, &tmp).map_err(|e| format!("could not copy the index: {e}"))?;
+        copy_with_time(&index, &tmp).map_err(|e| format!("could not copy the index: {e}"))?;
     }
     Ok(tmp)
+}
+
+fn copy_with_time(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut from = std::fs::File::open(from)?;
+    let at = from.metadata()?.modified()?;
+    let mut to = std::fs::File::create(to)?;
+    std::io::copy(&mut from, &mut to)?;
+    to.set_modified(at)
 }
 
 /// The folder as the next commit would have it with every change in it,
@@ -1931,6 +1941,34 @@ mod tests {
         }
         assert!(push_refspec("main", Some("refs/tags/v1")).is_err());
         assert!(!push_refspec("main", None).unwrap().starts_with('+'));
+    }
+
+    /// Git keeps a file's time in seconds, so a change in the second the index
+    /// was written in shows only by reading the file again.
+    #[tokio::test]
+    async fn a_change_of_equal_length_in_the_second_of_a_commit_is_seen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _) = a_repo(tmp.path()).await;
+        let file = repo.join("tax.txt");
+        let then = std::time::SystemTime::now() - Duration::from_secs(60);
+        let date = |path: &Path| {
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(then).unwrap();
+        };
+        std::fs::write(&file, "7%\n").unwrap();
+        date(&file);
+        sh(&repo, &["add", "-A"]).await;
+        sh(&repo, &["commit", "-q", "-m", "tax"]).await;
+        std::fs::write(&file, "9%\n").unwrap();
+        date(&file);
+        date(&repo.join(".git/index"));
+
+        let data = tmp.path().join("data");
+        let (diff, _) = working_diff(&data, &repo).await.unwrap();
+        assert!(diff.contains("+9%"), "{diff}");
+        let tree = tree_of(&data, &repo).await.unwrap();
+        let held = git_text(&repo, &["show", &format!("{tree}:tax.txt")]).await;
+        assert_eq!(held.unwrap().trim(), "9%");
     }
 
     #[test]
