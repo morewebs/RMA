@@ -283,10 +283,10 @@ pub(super) async fn changes(
     let who = [
         ("GIT_AUTHOR_NAME", "RMA"),
         ("GIT_AUTHOR_EMAIL", "rma@localhost"),
-        ("GIT_AUTHOR_DATE", "0 +0000"),
+        ("GIT_AUTHOR_DATE", "@0 +0000"),
         ("GIT_COMMITTER_NAME", "RMA"),
         ("GIT_COMMITTER_EMAIL", "rma@localhost"),
-        ("GIT_COMMITTER_DATE", "0 +0000"),
+        ("GIT_COMMITTER_DATE", "@0 +0000"),
     ];
     let with = With {
         env: &who,

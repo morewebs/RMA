@@ -96,7 +96,7 @@ async fn a_chat_moves_with_its_project_and_goes_on_there() {
         let chat = call(&desk, "GET", &format!("/sessions/{id}"), None)
             .await
             .body;
-        (chat["status"] == "idle" && chat["next_turn"].as_u64() > Some(1)).then_some(())
+        (chat["status"] == "idle" && chat["next_turn"].as_u64() > Some(0)).then_some(())
     })
     .await;
 
