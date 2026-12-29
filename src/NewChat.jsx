@@ -30,6 +30,7 @@ import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import { BoxNotice, HeldMessages, ProblemNotice } from './ComposerNotices.jsx'
+import { usePassingPlaceholder } from './passing-placeholder.js'
 import { relativeTime } from './relative-time.js'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
@@ -733,6 +734,7 @@ function NewChatPage({
   const signedOutPlan = signedOut?.auth_kind === CHATGPT_PLAN
   const managedAccountId = providerAccounts ? chosenAccount.accountId : null
   const planSelected = Boolean(managedAccountId && chosenAccount.selected?.auth_kind === CHATGPT_PLAN)
+  const placeholder = usePassingPlaceholder('Describe the task', 'Using your ChatGPT plan', planSelected ? managedAccountId : null)
   // The machine runs a plan chat with Codex's tools, unless using ChatGPT
   // through RMA was turned off. Then it only talks.
   const planOnlyTalks = planSelected && sharing?.on === false
@@ -2420,9 +2422,6 @@ function NewChatPage({
       )}>
         <span className="pv">{signedOut?.label}</span> is signed out{signedOutPlan ? ' of ChatGPT' : ''}.
       </BoxNotice>
-      <BoxNotice open={planSelected} kind="note" actions={<ChatGPTUsageLink className="cv-notice-act" />}>
-        Using your ChatGPT plan. This chat starts in Local. Choose Move to Cloud in the chat menu to use it on your other devices.{planOnlyTalks ? ' Coding tools and plugins are off right now.' : ''}
-      </BoxNotice>
       <BoxNotice open={providerAccounts && Boolean(accountState.error)} actions={(
         <button type="button" className="cv-notice-act" onClick={accountState.refresh}>Try again</button>
       )}>
@@ -2692,7 +2691,7 @@ function NewChatPage({
                 }
               }}
               ref={inputRef}
-              placeholder="Describe the task"
+              {...placeholder}
               aria-label="Describe the task"
               dir="auto"
               rows={1}

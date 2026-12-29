@@ -31,6 +31,23 @@ const make = () => {
   return { time, store, titles }
 }
 
+test('whoever sent a toast hears once when it left', () => {
+  const { time, store } = make()
+  let gone = 0
+  const onGone = () => { gone += 1 }
+  store.push({ title: 'a', duration: 1000, onGone })
+  store.hold('pointer')
+  time.run(5000)
+  assert.equal(gone, 0)
+  store.release('pointer')
+  time.run(5000)
+  assert.equal(gone, 1)
+  for (let i = 0; i < MAX_VISIBLE; i += 1) store.push({ title: String(i), sticky: true })
+  store.push({ title: 'waits', key: 'w', onGone })
+  store.dismissKey('w')
+  assert.equal(gone, 2)
+})
+
 test('a toast leaves after its time, through a leaving state', () => {
   const { time, store, titles } = make()
   store.push({ title: 'a', duration: 1000 })

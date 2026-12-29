@@ -65,10 +65,33 @@ test('a shell at rest ends at once; one at work can be brought back', async () =
   assert.deepEqual(ids(), ['work', 'last'])
   assert.equal(timers.size, 0)
 
-  await terminals.close('work', () => {})
+  await terminals.close('work', (_undo, { over }) => { over(); over() })
+  assert.equal(timers.size, 1)
   for (const run of [...timers.values()]) run()
   await calm()
   assert.equal(there.has('work'), false)
+})
+
+test('the way back stays open as long as it is offered', async () => {
+  const { terminals, closed, timers, ids } = machine([view('a', { busy: true })])
+  await terminals.refresh()
+  let offer = null
+  await terminals.close('a', (undo, { over }) => { offer = { undo, over } })
+  assert.equal(timers.size, 0, 'no clock runs while the message is there')
+  offer.over()
+  assert.equal(offer.undo(), true, 'the press takes the message away first')
+  assert.deepEqual([ids(), closed, timers.size], [['a'], [], 0])
+  offer.over()
+  assert.equal(timers.size, 0, 'an old offer ends nothing')
+  assert.equal(offer.undo(), false)
+})
+
+test('a machine with another key is not an old one', async () => {
+  const { terminals, client } = machine()
+  client.list = async () => { throw Object.assign(new Error('key changed'), { status: 404, code: 'key-changed' }) }
+  await terminals.refresh()
+  const { phase, why } = terminals.get()
+  assert.deepEqual([phase, why.code], ['away', 'key-changed'])
 })
 
 test('a machine that cannot say whether it is at work is asked to wait too', async () => {
@@ -105,7 +128,8 @@ test('one closed while its machine is away ends once it answers', async () => {
   Object.assign(client, { list: away, close: away })
   let told = null
   await terminals.close('a', (_undo, more) => { told = more })
-  assert.deepEqual(told, { away: true })
+  assert.equal(told.away, true)
+  told.over()
   for (const run of [...timers.values()]) run()
   await calm()
   assert.deepEqual(closed, [])
@@ -129,5 +153,6 @@ test('a guessed folder that is not there gives way to the one that is', async ()
   }
   await terminals.start(terminals.add({ folder: '~/gone', or: '/srv' }), { cols: 80, rows: 24 })
   assert.deepEqual(asked, ['~/gone', '/srv'])
+  assert.equal((await terminals.start(terminals.add({ folder: '~/gone', or: '/srv' }), { cols: 80, rows: 24 })).elsewhere, true)
   await assert.rejects(terminals.start(terminals.add({ folder: '~/gone' }), { cols: 80, rows: 24 }), { code: 'missing' })
 })

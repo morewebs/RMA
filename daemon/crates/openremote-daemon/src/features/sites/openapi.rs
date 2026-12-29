@@ -93,7 +93,7 @@ pub(super) fn schemas() -> Value {
             "required": ["error", "code"],
             "properties": {
                 "error": { "type": "string" },
-                "code": { "type": "string", "enum": ["unknown", "offline", "too-old", "silent", "refused", "taken", "too-many", "failed"] }
+                "code": { "type": "string", "enum": ["unknown", "key-changed", "offline", "cut-off", "too-old", "silent", "refused", "taken", "too-many", "failed"] }
             }
         },
         "MachinePorts": {

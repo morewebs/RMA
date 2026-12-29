@@ -31,12 +31,14 @@ export function addressHere(address, port) {
   return url.href
 }
 
-/** What is said when a site does not open. `code` is the daemon's. */
+/** What is said when a site does not open, and what Machines can do about it. `code` is the daemon's. */
 export function siteTrouble(error, { port, name }) {
   const code = error?.body?.code ?? error?.code
   if (code === 'silent') return { title: `Nothing answers on port ${port} on ${name}`, body: 'Is the site still running there?' }
   if (code === 'offline') return { title: `${name} does not answer`, body: `localhost:${port} runs there. Try again when it is online.` }
-  if (code === 'too-old') return { title: `${name} needs a newer RMA`, body: 'Then its sites open here.', update: true }
+  if (code === 'cut-off') return { title: 'This device is not connected to your machines', body: `localhost:${port} runs on ${name}. Try again when you are online.` }
+  if (code === 'key-changed') return { title: `${name} has a new key`, body: 'Nothing connects to it until that is settled.', machines: 'Look at it in Machines' }
+  if (code === 'too-old') return { title: `${name} needs a newer RMA`, body: 'Then its sites open here.', machines: 'Update it in Machines' }
   if (code === 'refused') return { title: `${name} does not let this device open its sites` }
   if (code === 'unknown') return { title: `${name} is no longer in your account` }
   if (code === 'too-many') return { title: 'Too many sites are open', body: 'Close the tab of one first.' }
@@ -54,53 +56,63 @@ const read = (storage) => {
 
 /**
  * `call(method, path, body)` is this computer's daemon. `tabs` has the built-in
- * browser's `addresses()` and `subscribe(listener)`: a site stays open while a
- * tab shows it.
+ * browser's `open()`, each `{ key, url }`, and `subscribe(listener)`: a site
+ * stays open as long as a tab that showed it, wherever that tab went meanwhile
+ * (a sign-in, for one, comes back to it).
  */
 export function createSites({ call, tabs, storage = globalThis.localStorage, setTimer = setTimeout, clearTimer = clearTimeout, setBeat = setInterval }) {
   let places = read(storage)
   let watching = false
-  // Sites a tab showed: `at` to the daemon's id, and to the clock that lets go.
+  // By the port here: the tabs that showed it, the clock that lets go, and the
+  // daemon's id. A site opened in another browser is not ours to close: the
+  // daemon does when nobody uses it.
   const shown = new Map()
   const leaving = new Map()
   const ids = new Map()
+  const outside = new Set()
 
+  const store = () => { try { storage?.setItem(KEPT, JSON.stringify(places)) } catch { /* it still works in this window */ } }
   const keep = ({ id, machine, port, at }) => {
     ids.set(at, id)
     places = [{ machine, port, at }, ...places.filter((row) => row.at !== at)].slice(0, MOST)
-    try { storage?.setItem(KEPT, JSON.stringify(places)) } catch { /* it still works in this window */ }
+    store()
   }
   const placeAt = (address) => {
     const port = localPort(address)
     return port ? places.find((row) => row.at === port) ?? null : null
   }
 
+  const stay = (at) => { clearTimer(leaving.get(at)); leaving.delete(at) }
   function look() {
-    const now = new Set(tabs.addresses().map((address) => placeAt(address)?.at).filter(Boolean))
-    for (const at of now) {
-      shown.set(at, true)
-      clearTimer(leaving.get(at))
-      leaving.delete(at)
+    const open = tabs.open()
+    for (const { key, url } of open) {
+      const at = placeAt(url)?.at
+      if (!at) continue
+      if (!shown.has(at)) shown.set(at, new Set())
+      shown.get(at).add(key)
+      stay(at)
     }
-    for (const at of shown.keys()) {
-      if (now.has(at) || leaving.has(at)) continue
-      leaving.set(at, setTimer(() => {
-        leaving.delete(at)
-        shown.delete(at)
-        const id = ids.get(at)
-        ids.delete(at)
-        if (id) Promise.resolve(call('DELETE', `/sites/${id}`)).catch(() => {})
-      }, LET_GO_MS))
+    const there = new Set(open.map(({ key }) => key))
+    for (const [at, by] of shown) {
+      for (const key of by) if (!there.has(key)) by.delete(key)
+      if (by.size || outside.has(at) || leaving.has(at)) continue
+      leaving.set(at, setTimer(() => { leaving.delete(at); void close(at) }, LET_GO_MS))
     }
+  }
+  async function close(at) {
+    const id = ids.get(at)
+    shown.delete(at)
+    ids.delete(at)
+    outside.delete(at)
+    if (id) await Promise.resolve(call('DELETE', `/sites/${id}`)).catch(() => {})
   }
   function watch() {
     if (watching) return
     watching = true
     tabs.subscribe(look)
     setBeat(() => {
-      for (const at of shown.keys()) {
-        if (!leaving.has(at)) again(places.find((row) => row.at === at))
-      }
+      const now = new Set(tabs.open().map(({ url }) => placeAt(url)?.at))
+      for (const at of shown.keys()) if (now.has(at)) void again(places.find((row) => row.at === at))
     }, KEEP_MS)
   }
   async function again(place) {
@@ -113,13 +125,34 @@ export function createSites({ call, tabs, storage = globalThis.localStorage, set
   }
 
   return {
-    /** The address here of a page on `machine`. `moved` when its port was in use on this computer. */
-    async open(machine, address) {
+    /**
+     * The address here of a page on `machine`. `moved` when its port was in use
+     * on this computer. `elsewhere`: it is shown in another browser.
+     */
+    async open(machine, address, { elsewhere = false } = {}) {
       const port = localPort(address)
+      const before = places.find((row) => row.machine === machine && row.port === port)
+      if (before) stay(before.at)
       const site = await call('POST', '/sites', { machine, port })
       keep(site)
+      stay(site.at)
+      if (elsewhere) outside.add(site.at)
       watch()
       return { address: addressHere(address, site.at), moved: site.at !== port, port }
+    },
+    /** Before a page of this computer itself opens: a machine's site gives it back its port. */
+    async giveBack(address) {
+      const place = placeAt(address)
+      if (!place) return
+      try {
+        const { sites } = await call('GET', '/sites')
+        const open = sites.find((site) => site.at === place.at)
+        if (open) ids.set(place.at, open.id)
+      } catch { return }
+      stay(place.at)
+      await close(place.at)
+      places = places.filter((row) => row !== place)
+      store()
     },
     /** Before a tab goes to `address`: if that was a site, it is open again. */
     async ready(address) {
