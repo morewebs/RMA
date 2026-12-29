@@ -13,12 +13,13 @@ const LIGHT = {
 export function coloursOf(light, read) {
   const ground = read('--bg-app')
   const words = read('--text-1')
-  const mark = light ? 'rgb(38 110 204 / 24%)' : 'rgb(142 191 255 / 28%)'
+  const mark = light ? '#266ecc3d' : '#8ebfff47'
   const bar = light ? ['#0000002e', '#00000047', '#0000005c'] : ['#ffffff29', '#ffffff40', '#ffffff57']
   return {
     ...(light ? LIGHT : DARK),
     background: ground, foreground: words, cursor: words, cursorAccent: ground,
     selectionBackground: mark, selectionInactiveBackground: mark,
+    overviewRulerBorder: ground,
     scrollbarSliderBackground: bar[0], scrollbarSliderHoverBackground: bar[1], scrollbarSliderActiveBackground: bar[2],
   }
 }

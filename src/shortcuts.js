@@ -62,6 +62,7 @@ export const ACTIONS = [
   { id: 'interrupt', group: 'chat', label: 'Interrupt the turn', keys: 'Esc' },
   { id: 'stop', group: 'chat', label: 'Stop the session', keys: 'Mod+Shift+X' },
   { id: 'archive', group: 'chat', label: 'Archive the chat', keys: 'Mod+Shift+A', navigates: true },
+  { id: 'chat-terminal', group: 'chat', label: "The chat's terminal", keys: 'Mod+`' },
   { id: 'pick-model', group: 'pickers', label: 'Model', keys: 'Mod+M' },
   { id: 'pick-effort', group: 'pickers', label: 'Effort', keys: 'Mod+E' },
   { id: 'pick-permission', group: 'pickers', label: 'Permission', keys: 'Mod+P' },

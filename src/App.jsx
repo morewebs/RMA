@@ -134,6 +134,8 @@ const HERE = Object.freeze({ id: null })
 const BOT_SURFACE_VIEWS = ['memory', 'artifacts']
 // Feature views (src/features/<id>/) are routes too, listed by the registry.
 const STATIC_VIEWS = ['new', 'board', 'bots', 'skills', 'issues', 'plugins', 'automations', 'machines', 'settings', 'account', 'mobile', 'metrics', 'teams', ...BOT_SURFACE_VIEWS, ...FEATURES.ids]
+// These say in their own heading which machine they are of.
+const NAMES_ITS_MACHINE = new Set(['files', 'terminal'])
 // What a view named `account` shows.
 const ACCOUNT_PAGE = { section: 'cloud' }
 
@@ -1290,13 +1292,13 @@ function Shell() {
   const appRequestRef = useRef(null)
   appRequestRef.current = (kind, payload) => {
     if (kind === 'view' && payload.id) goView(payload.id)
-    else if (kind === 'files') {
+    else if (kind === 'files' || kind === 'terminal') {
       if (isMobile) { if (payload.machine) chooseMobileMachine(payload.machine) } else {
         const other = payload.machine && payload.machine !== thisDevice ? payload.machine : null
         if (other) keepMode('cloud')
         setPageMachine(other)
       }
-      goView('files')
+      goView(kind)
     } else if (kind === 'machine') openMachine(payload.id ?? thisDevice)
     else if (kind === 'leave-chat' && payload.chatId) leaveChat(payload.chatId)
     else if (kind === 'new-chat' && payload.chatId) newChatWithSetup(payload.chatId)
@@ -1615,8 +1617,8 @@ function Shell() {
 
   // A feature view gets the same few handles the built-in views are handed. A
   // phone runs no chats, so a view whose manifest says `mobileScoped` first
-  // picks the Machine it talks to, as Bots and Automations do. Files names it in
-  // the line that says where the folder is.
+  // picks the Machine it talks to, as Bots and Automations do. Files and Terminal
+  // name it in the line that says where the folder is.
   const featureContent = (id, inPopup = false) => {
     const node = (
       <FeatureView id={id} web={false} paired={false} popup={inPopup}
@@ -1626,10 +1628,10 @@ function Shell() {
     )
     const scope = featureById(id)?.mobileScoped
     return isMobile && scope ? (
-      <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine} allowLocal={scope === 'allow-local'} hideBar={id === 'files'}>
-        {id === 'files' ? <PageMachine machines={mobileMachines} machine={activeMobileMachine} onMachine={chooseMobileMachine} scoped={false}>{node}</PageMachine> : node}
+      <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine} allowLocal={scope === 'allow-local'} hideBar={NAMES_ITS_MACHINE.has(id)}>
+        {NAMES_ITS_MACHINE.has(id) ? <PageMachine machines={mobileMachines} machine={activeMobileMachine} onMachine={chooseMobileMachine} scoped={false}>{node}</PageMachine> : node}
       </MobileMachineScope>
-    ) : id === 'files' ? (
+    ) : NAMES_ITS_MACHINE.has(id) ? (
       <PageMachine machines={pageMachines} machine={pageMachine} onMachine={setPageMachine}>{node}</PageMachine>
     ) : node
   }

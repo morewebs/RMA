@@ -1,0 +1,35 @@
+// What a tab is called. Shells name their window after where they are, each in
+// a way of its own; a tab has room for the last folder or the program.
+
+import { nameOf } from '../files/paths.js'
+
+const WHERE = /^[\w.-]+@[\w.-]+:\s*/
+const PROGRAM = /\.exe\s*$/i
+const PATH = /^(~|\/|[a-z]:[\\/])/i
+
+export function tabWord({ title, shell }) {
+  const said = (title ?? '').replace(/^Administrator:\s*/i, '').trim()
+  // Windows calls a new window by the path of its program.
+  if (!said || PROGRAM.test(said)) return shell || 'Terminal'
+  const at = said.replace(WHERE, '').trim()
+  if (!at) return shell || 'Terminal'
+  if (/^~[\\/]?$/.test(at)) return 'Home'
+  return PATH.test(at) ? nameOf(at) || at : at
+}
+
+/** The folder a terminal is in, in full, when it says so; else the one it was opened in. */
+export function folderOf({ title, folder }) {
+  const at = (title ?? '').trim().replace(WHERE, '').trim()
+  return PATH.test(at) && !PROGRAM.test(at) ? at : folder ?? null
+}
+
+/** The words of several tabs, told apart by a number where two are the same. */
+export function tabWords(tabs) {
+  const seen = new Map()
+  return tabs.map((tab) => {
+    const word = tabWord(tab)
+    const n = (seen.get(word) ?? 0) + 1
+    seen.set(word, n)
+    return n === 1 ? word : `${word} ${n}`
+  })
+}

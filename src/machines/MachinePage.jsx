@@ -13,6 +13,7 @@ import { errorCopy } from '../error-copy.js'
 import { harnessName } from '../harness-names.js'
 import { chatTitle } from '../shape.js'
 import { openFiles } from '../features/files/open-files.js'
+import { openTerminal } from '../features/terminal/open-terminal.js'
 import { useConsole } from '../state/console.jsx'
 import { useBack } from '../use-back.js'
 import Ask from './Ask.jsx'
@@ -207,6 +208,7 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
   const start = !renaming && canChat && <>
     <button type="button" className={addFirst ? 'dv-act' : 'mc-main'} disabled={!online} onClick={() => onNewChat(here ? null : device.id)}>New chat</button>
     <button type="button" className="dv-act" disabled={!online} onClick={() => openFiles({ machine: here ? null : device.id })}>Files</button>
+    <button type="button" className="dv-act" disabled={!online} onClick={() => openTerminal({ machine: here ? null : device.id })}>Terminal</button>
   </>
   const disk = status?.disk?.total > 0 && (
     <Part title="Disk">

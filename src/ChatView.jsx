@@ -103,6 +103,8 @@ import ChangesModal, { openChanges } from './ChangesModal.jsx'
 import ChangesButton from './ChangesButton.jsx'
 import ChatFiles from './features/files/ChatFiles.jsx'
 import FilesButton from './features/files/FilesButton.jsx'
+import ChatTerminal from './features/terminal/ChatTerminal.jsx'
+import TerminalButton from './features/terminal/TerminalButton.jsx'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { focusAtEnd } from './composer-cursor.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
@@ -131,7 +133,7 @@ import TeamBar from './TeamBar.jsx'
 import TeamChip from './TeamChip.jsx'
 import TaskStrip from './TaskStrip.jsx'
 import { loadPrefs, savePrefs } from './settings.js'
-import { CHANGES_VIEW_WIDTH, COMPACT_CHAT_VIEW_WIDTH, WORKERS_VIEW_WIDTH } from './compact-composer.js'
+import { CHANGES_VIEW_WIDTH, COMPACT_CHAT_VIEW_WIDTH, TERMINAL_VIEW_WIDTH, WORKERS_VIEW_WIDTH } from './compact-composer.js'
 import { useComposerGrow } from './use-composer-grow.js'
 import { haptic } from './haptics.js'
 import { useChatHaptics } from './phone/use-chat-haptics.js'
@@ -792,15 +794,18 @@ export default function ChatView({
   const [changesOpen, setChangesOpen] = useState(false)
   const noChangesRoom = useCompactComposer(viewRef, CHANGES_VIEW_WIDTH)
   const changesDock = !phone && !noChangesRoom && !canvasOpen
-  // The chat's files take the same place, one of the two at a time.
+  // The chat's files and its terminal take the same place, one at a time.
   const [filesOpen, setFilesOpen] = useState(false)
-  const showChanges = useCallback((next) => { setChangesOpen(next); if (next) setFilesOpen(false) }, [])
-  const showFiles = useCallback((next) => { setFilesOpen(next); if (next) { setChangesOpen(false); setCanvasOpen(false) } }, [])
+  const [terminalOpen, setTerminalOpen] = useState(false)
+  const narrowTerminal = useCompactComposer(viewRef, TERMINAL_VIEW_WIDTH)
+  const showChanges = useCallback((next) => { setChangesOpen(next); if (next) { setFilesOpen(false); setTerminalOpen(false) } }, [])
+  const showFiles = useCallback((next) => { setFilesOpen(next); if (next) { setChangesOpen(false); setTerminalOpen(false); setCanvasOpen(false) } }, [])
+  const showTerminal = useCallback((next) => { setTerminalOpen(next); if (next) { setChangesOpen(false); setFilesOpen(false); setCanvasOpen(false) } }, [])
   useEffect(() => {
-    if (canvasOpen) { setChangesOpen(false); setFilesOpen(false) }
+    if (canvasOpen) { setChangesOpen(false); setFilesOpen(false); setTerminalOpen(false) }
     else setCanvasArtifact(null)
   }, [canvasOpen])
-  const teamDocks = !phone && !noTeamRoom && !canvasOpen && !(changesDock && (changesOpen || filesOpen))
+  const teamDocks = !phone && !noTeamRoom && !canvasOpen && !(changesDock && (changesOpen || filesOpen || terminalOpen))
   const teamShown = teamDocks ? teamWanted : teamOver
   const showTeam = (next) => {
     if (!teamDocks) return setTeamOver(next)
@@ -2023,6 +2028,7 @@ export default function ChatView({
     },
     focused,
   )
+  useShortcut('chat-terminal', () => showTerminal(!terminalOpen), focused && Boolean(chat.workspace) && !paired)
   useShortcut('pick-model', () => canChange.model && (appModelItems.length || connections) ? openModelPicker()() : false, focused)
   useShortcut('pick-harness', () => (shared ? false : togglePicker('harness')()), focused)
   useShortcut('pick-effort', () =>
@@ -2371,9 +2377,11 @@ export default function ChatView({
             {teamChip}
             {chat.workspace && !paired && <ChangesButton chat={chat} open={changesOpen} onToggle={() => showChanges(!changesOpen)} />}
             {chat.workspace && !paired && <FilesButton open={filesOpen} onToggle={() => showFiles(!filesOpen)} />}
+            {chat.workspace && !paired && !phone && <TerminalButton open={terminalOpen} onToggle={() => showTerminal(!terminalOpen)} />}
           </>}
           toolsSlot={toolsSlot}
           stacked={phone}
+          onTerminal={phone && chat.workspace && !paired ? () => showTerminal(true) : null}
           context={phone ? contextUse : null}
           onContext={() => setSlashDialog('context')}
           onDetails={() => setSlashDialog('status')}
@@ -3016,6 +3024,7 @@ export default function ChatView({
         </div>
         {!paired && <ChangesModal chat={chat} open={changesOpen} onOpen={showChanges} dock={changesDock} />}
         {!paired && <ChatFiles key={chat.id} chat={chat} open={filesOpen} onOpen={showFiles} dock={changesDock} phone={phone} web={web} />}
+        {!paired && <ChatTerminal key={`terminal:${chat.id}`} chat={chat} open={terminalOpen} onOpen={showTerminal} dock={changesDock} wide={!narrowTerminal} phone={phone} web={web} />}
         {!paired && canvasOpen && (
           <ArtifactPanel
             key={canvasArtifact ? `${canvasArtifact.id}@${canvasArtifact.version}` : 'latest'}

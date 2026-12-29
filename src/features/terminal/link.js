@@ -136,7 +136,8 @@ export function createLink({ client, id, screen, opened = null, onChange = () =>
     let misses = 0
     while (!signal.aborted) {
       if (!shown) { await rest(60_000); continue }
-      const turn = place === null ? null : turns()
+      // After a failure it asks for an answer at once: silence for a while would say nothing.
+      const turn = place === null || failingSince !== null ? null : turns()
       asking = new AbortController()
       const ends = AbortSignal.any([signal, asking.signal])
       const from = place

@@ -5,12 +5,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createPortal } from 'react-dom'
 import {
   ArrowClockwise, ArrowUp, CaretDown, ChatCircleDots, CheckSquare, ClipboardText, Copy, CopySimple, DotsThree, DownloadSimple, FilePlus, FolderOpen, FolderPlus,
-  ListBullets, MagnifyingGlass, NotePencil, PencilSimple, Plus, Scissors, SquaresFour, Star, Trash, UploadSimple, X,
+  ListBullets, MagnifyingGlass, NotePencil, PencilSimple, Plus, Scissors, SquaresFour, Star, TerminalWindow, Trash, UploadSimple, X,
 } from '@phosphor-icons/react'
 import ContextMenu from '../../ContextMenu.jsx'
 import FolderPickerModal from '../../FolderPickerModal.jsx'
 import { PhoneAction, PhoneBack, usePhoneHeader } from '../../phone/PhoneHeader.jsx'
 import { requestApp } from '../../app-requests.js'
+import { openTerminal } from '../terminal/open-terminal.js'
 import { toastStore } from '../../toasts.js'
 import { useBack } from '../../use-back.js'
 import Bin from './Bin.jsx'
@@ -347,6 +348,7 @@ export default function FileManager({
     () => toastStore.push({ title: paths.length === 1 ? 'Path copied' : 'Paths copied', duration: 2500 }),
     () => setNotice({ text: 'The path could not be copied.' }),
   )
+  const terminalIn = (folder) => ({ label: 'Open in terminal', icon: icon(TerminalWindow), onSelect: () => openTerminal({ machine: machine.id, folder }) })
   const actionsFor = (row, folder = path) => {
     const mine = samePath(folder, path)
     const these = mine && chosen.some((each) => each.name === row.name) ? chosen : [row]
@@ -356,6 +358,7 @@ export default function FileManager({
       ...(one && !(open && open.row.name === row.name && samePath(open.folder, folder)) ? [{ label: 'Open', icon: icon(FolderOpen), hint: 'Enter', onSelect: () => (mine ? openRowOf(row) : show(folder, row)) }] : []),
       ...(askAbout && mine ? [{ label: one ? 'Ask about this' : 'Ask about these', icon: icon(ChatCircleDots), onSelect: () => askAbout(these) }] : []),
       ...(one && row.folder && onNewChat ? [{ label: 'New chat here', icon: icon(NotePencil), onSelect: () => chatIn(at) }] : []),
+      ...(one && row.folder ? [terminalIn(at)] : []),
       ...(one && row.folder ? [favour(at)] : []),
       { divider: true },
       ...(mine ? [
@@ -393,6 +396,7 @@ export default function FileManager({
     ...(path ? [favour(path)] : []),
     ...(askAbout && path ? [{ label: 'Ask about this folder', icon: icon(ChatCircleDots), onSelect: () => askAbout([]) }] : []),
     ...(onNewChat && path ? [{ label: 'New chat here', icon: icon(NotePencil), onSelect: () => chatIn(path) }] : []),
+    ...(path ? [terminalIn(path)] : []),
     { label: 'Copy path', icon: icon(ClipboardText), onSelect: () => copyPaths([path]) },
     { label: 'Refresh', icon: icon(ArrowClockwise), hint: 'F5', onSelect: refresh },
     ...(phone && rows.length ? [{ label: 'Select', icon: icon(CheckSquare), onSelect: () => setSelecting(true) }, { label: 'Select all', icon: icon(CheckSquare), onSelect: () => setPicked(all(order, NOTHING)) }] : []),

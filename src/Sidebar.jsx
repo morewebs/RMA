@@ -32,6 +32,7 @@ import {
   Plus,
   SlidersHorizontal,
   SquaresFour,
+  TerminalWindow,
   TrashSimple,
   UsersThree,
   X,
@@ -51,6 +52,7 @@ import { useConsole } from './state/console.jsx'
 import { chatStatus } from './state/reducer.js'
 import { dockedChats } from './features/notify/waiting.js'
 import { openFiles } from './features/files/open-files.js'
+import { openTerminal } from './features/terminal/open-terminal.js'
 import { attentionForSession, attentionTitle, isAttentionRow, needsYou } from './needs-you.js'
 import { ownerBot, sessionsById } from './bot-chats.js'
 import { chatLabel } from './bot-names.js'
@@ -698,7 +700,10 @@ export default function Sidebar({
       } },
       { divider: true },
       ...(folder && !folderIsGone && !paired
-        ? [{ label: 'Files', icon: <FolderOpen size={14} />, disabled: machineAway(project.projectMachine), onSelect: () => openFiles({ machine: project.projectMachine ?? null, path: folder }) }]
+        ? [
+            { label: 'Files', icon: <FolderOpen size={14} />, disabled: machineAway(project.projectMachine), onSelect: () => openFiles({ machine: project.projectMachine ?? null, path: folder }) },
+            { label: 'Terminal', icon: <TerminalWindow size={14} />, disabled: machineAway(project.projectMachine), onSelect: () => openTerminal({ machine: project.projectMachine ?? null, folder }) },
+          ]
         : []),
       // The system's own file manager: the phone and the web console have no
       // folder of this computer's to show in it.

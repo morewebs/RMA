@@ -95,7 +95,7 @@ test('App.jsx routes, draws and wires the feature views', () => {
   assert.match(app, /isPluginView\(view\) \? \([\s\S]*?\) : isFeatureView\(view\) \? \(\s*featureContent\(view\)\s*\) : view === 'teams'/)
   assert.match(app, /view === 'settings' \|\| view === 'account' \? \(/)
   assert.match(app, /<FeatureView id=\{id\} web=\{false\} paired=\{false\} popup=\{inPopup\}/)
-  assert.match(app, /isMobile && scope \? \(\s*<MobileMachineScope [^>]*allowLocal=\{scope === 'allow-local'\} hideBar=\{id === 'files'\}>/)
+  assert.match(app, /isMobile && scope \? \(\s*<MobileMachineScope [^>]*allowLocal=\{scope === 'allow-local'\} hideBar=\{NAMES_ITS_MACHINE\.has\(id\)\}>/)
   assert.match(app, /isFeatureView\(popup\) \? \(\s*<ComponentBoundary label=\{featureById\(popup\)\.label\}>\{featureContent\(popup, true\)\}<\/ComponentBoundary>/)
   assert.match(app, /\}\[popup\] \?\? featureById\(popup\)\?\.label\}/)
   assert.match(app, /if \(isFeatureView\(v\)\) return featureById\(v\)\.label/)

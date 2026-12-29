@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { DotsThree, FolderSimple, GitBranch, PencilSimple, UserCircle, UsersThree } from '@phosphor-icons/react'
+import { DotsThree, FolderSimple, GitBranch, PencilSimple, TerminalWindow, UserCircle, UsersThree } from '@phosphor-icons/react'
 import { chatMenuItems } from './ChatMenu.jsx'
 import ChatTitle from './ChatTitle.jsx'
 import ContextMenu from './ContextMenu.jsx'
@@ -43,7 +43,8 @@ function MetaItem({ item, privacy }) {
 /// the App's mark, the name (edited in place), where the chat runs, the
 /// `tools` and the actions. In a split the pane's bar already says the name, so
 /// the rest goes into that bar and only notices stay here. A phone keeps the
-/// name and the details on two rows (`stacked`). A separate window and Bots
+/// name and the details on two rows (`stacked`), and has `onTerminal` in its
+/// menu, where the name would lose its room to one more button. A separate window and Bots
 /// have a bar of their own (`noticesOnly`): the tools go into its slot.
 ///
 /// The chat's menu lives here and nowhere else; the rest of the app opens it
@@ -54,7 +55,7 @@ export default function ChatHeader({
   onRefresh, canRefresh, refreshing,
   onNote, onControl, onMakeMachine, error,
   onRevert = null, onPopOut = null, ofBot = false, noticesOnly = false,
-  tools = null, toolsSlot = null, stacked = false, context = null, onContext = null,
+  tools = null, toolsSlot = null, stacked = false, context = null, onContext = null, onTerminal = null,
 }) {
   const paneSlot = useContext(PaneSlotContext)
   const phoneHeader = usePhoneHeader()
@@ -211,7 +212,7 @@ export default function ChatHeader({
       {createPortal((
         <div className="ph-chat">
           <button type="button" className="ph-chat-name pv" dir="auto" data-titling={writing || undefined} aria-haspopup="menu" aria-label={`${title}, chat actions`}
-            onClick={(event) => openMenu({ anchor: event.currentTarget })}>{title}</button>
+            onClick={(event) => openMenu({ anchor: event.currentTarget, before: onTerminal ? [{ label: 'Terminal', icon: <TerminalWindow size={14} aria-hidden="true" />, onSelect: onTerminal }] : [] })}>{title}</button>
           <div className="ph-chat-line">
             {meta}
             {contextFacts?.known && (

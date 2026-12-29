@@ -1,0 +1,3 @@
+/* Eighty letters fit beside the messages where there is room for them. */
+.fm-dock.tm-wide.is-open, .tm-wide > .fm-dock-body { width: 612px; }
+.dv-modal.fm-over:has(> .tm) { width: 760px; }

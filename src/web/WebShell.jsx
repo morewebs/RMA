@@ -960,9 +960,9 @@ function Shell({
   const appRequestRef = useRef(null)
   appRequestRef.current = (kind, payload) => {
     if (kind === 'view' && payload.id) goView(payload.id)
-    else if (kind === 'files') {
+    else if (kind === 'files' || kind === 'terminal') {
       if (payload.machine && payload.machine !== machineId) setMachineId(payload.machine)
-      goView('files')
+      goView(kind)
     } else if (kind === 'machine') openMachine(payload.id ?? machineId)
     else if (kind === 'leave-chat' && payload.chatId) leaveChat(payload.chatId)
     else if (kind === 'new-chat' && payload.chatId) newChatWithSetup(payload.chatId)
@@ -1253,7 +1253,7 @@ function Shell({
         />
       )
     }
-    if (view === 'files') return aboutMachine(featureContent(view))
+    if (view === 'files' || view === 'terminal') return aboutMachine(featureContent(view))
     if (isFeatureView(view)) return featureContent(view)
     return null
   }

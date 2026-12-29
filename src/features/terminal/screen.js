@@ -54,11 +54,15 @@ export function createScreen(host, { fontSize, phone = false, on }) {
   term.loadAddon(new WebLinksAddon((_event, url) => on.link(url)))
   term.open(host)
   let gl = null
-  try {
-    gl = new WebglAddon()
-    gl.onContextLoss(() => { gl?.dispose(); gl = null })
-    term.loadAddon(gl)
-  } catch { gl = null }
+  // Faster for a large screen. A phone's is small, and takes the picture away
+  // from an app that was in the background.
+  if (!phone) {
+    try {
+      gl = new WebglAddon()
+      gl.onContextLoss(() => { gl?.dispose(); gl = null })
+      term.loadAddon(gl)
+    } catch { gl = null }
+  }
 
   // A program asks its terminal things. Every screen that shows it would
   // answer, and again for each question in what it is only catching up on.
@@ -101,6 +105,7 @@ export function createScreen(host, { fontSize, phone = false, on }) {
     term.textarea.tabIndex = -1
     term.textarea.readOnly = true
     term.textarea.setAttribute('aria-hidden', 'true')
+    term.textarea.addEventListener('focus', () => on.focused())
   }
 
   const themed = new MutationObserver(() => { term.options.theme = appColours(host) })

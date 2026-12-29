@@ -1,0 +1,15 @@
+export default {
+  id: 'terminal',
+  label: 'Terminal',
+  icon: 'TerminalWindow',
+  terms: ['shell', 'console', 'command line', 'ssh', 'bash', 'zsh', 'powershell', 'prompt', 'server terminal'],
+  group: 'Work',
+  tile: true,
+  shortcut: { keys: null },
+  mobileScoped: true,
+  web: true,
+  paired: false,
+  directHidden: false,
+  popup: false,
+  smoke: { palette: true },
+}

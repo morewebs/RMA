@@ -11,6 +11,9 @@ export const COMPACT_CHAT_VIEW_WIDTH = 560
 // a composer that keeps its whole row.
 export const CHANGES_VIEW_WIDTH = 1040
 
+// The narrowest chat that can hold a terminal of 80 letters beside it, the same way.
+export const TERMINAL_VIEW_WIDTH = 1172
+
 // The narrowest chat that can hold the workers island beside its text.
 export const WORKERS_VIEW_WIDTH = 640
 

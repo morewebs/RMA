@@ -18,6 +18,7 @@ export function listenToFingers(element, on, { frame = requestAnimationFrame, un
   let apart = 0
   let speed = 0
   let at = 0
+  let tapped = null
   const still = () => { if (gliding) unframe(gliding); gliding = null }
   const unhold = () => { if (timer) stop(timer); timer = null }
   const distance = () => { const [a, b] = [...fingers.values()]; return Math.hypot(a.x - b.x, a.y - b.y) }
@@ -83,14 +84,26 @@ export function listenToFingers(element, on, { frame = requestAnimationFrame, un
     const ended = mode
     mode = null
     if (event.type === 'pointercancel') { if (ended === 'select') on.release(); return }
-    if (ended === 'press') on.tap(event.clientX, event.clientY)
-    else if (ended === 'select') on.release()
-    else if (ended === 'scroll' && now() - at < 60 && Math.abs(speed) > 0.05 && !calm()) {
+    if (ended === 'press') {
+      // An iPhone brings its keyboard only for what happens in `touchend`, which comes next.
+      if (event.pointerType === 'touch') tapped = [event.clientX, event.clientY]
+      else on.tap(event.clientX, event.clientY)
+    }
+    if (ended === 'select') on.release()
+    if (ended === 'scroll' && now() - at < 60 && Math.abs(speed) > 0.05 && !calm()) {
       speed = Math.max(-FASTEST, Math.min(FASTEST, speed))
       glide()
     }
   }
+  const lifted = (event) => {
+    // No mouse is made up out of it, which would take the focus somewhere else.
+    event.preventDefault()
+    const spot = tapped
+    tapped = null
+    if (spot) on.tap(...spot)
+  }
   const menu = (event) => event.preventDefault()
+  element.addEventListener('touchend', lifted)
   element.addEventListener('pointerdown', down)
   element.addEventListener('pointermove', move)
   element.addEventListener('pointerup', up)
@@ -104,6 +117,7 @@ export function listenToFingers(element, on, { frame = requestAnimationFrame, un
     element.removeEventListener('pointerup', up)
     element.removeEventListener('pointercancel', up)
     element.removeEventListener('contextmenu', menu)
+    element.removeEventListener('touchend', lifted)
   }
 }
 
