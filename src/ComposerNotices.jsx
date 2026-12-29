@@ -100,12 +100,14 @@ function HeldStrip({ message, open, sendingWords, waitingWords, canRetry, canEdi
 /// Messages that did not go through, each with its own words, apart from what
 /// is being written now. `sendingWords` also shows the ones on their way, for
 /// a box with no conversation over it to show them in.
-/// `waitingWords` says what a message for a machine that is away waits for.
+/// `waitingWords` says what a message for a machine that is away waits for. One
+/// that has `arrived` is shown by the chat: its line goes at once, not after it.
 export function HeldMessages({ messages, sendingWords = null, waitingWords = null, ...actions }) {
   const wanted = messages.filter((message) => message.state === 'failed' || message.state === 'waiting' || (sendingWords && message.state === 'sending'))
   // One that is settled stays until its line has folded.
   const [kept, setKept] = useState(wanted)
-  const rows = [...kept.filter((old) => !wanted.some(({ id }) => id === old.id)), ...wanted]
+  const settling = kept.filter((old) => !messages.some(({ id, state }) => id === old.id && (state === 'arrived' || wanted.some((each) => each.id === id))))
+  const rows = [...settling, ...wanted]
   const ids = wanted.map(({ id, state }) => id + state).join()
   useEffect(() => {
     setKept((old) => [...old.filter((each) => !wanted.some(({ id }) => id === each.id)), ...wanted])

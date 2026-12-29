@@ -4,6 +4,20 @@ import { lastMachine } from './last-machine.js'
 
 const kept = createMachineProjects(() => globalThis.localStorage)
 
+// Where nothing may be kept, what was answered lasts as long as the page.
+const page = new Map()
+const seen = createMachineProjects(() => ({
+  getItem: (key) => page.get(key) ?? null,
+  setItem: (key, value) => page.set(key, value),
+  removeItem: (key) => page.delete(key),
+}))
+
+/** The account that was here last and its computers: `{ account, machines }`, or null. */
+export const lastMachines = kept.last
+
+/** The projects `id` answered last, or null when it has not answered. */
+export const lastProjectsOf = (account, id) => seen.read(account)[id] ?? kept.read(account)[id] ?? null
+
 /** A project was added to or removed from another computer: read its list again. */
 export const machineProjectsChanged = kept.changed
 
@@ -14,20 +28,30 @@ export const machineProjectsChanged = kept.changed
  * on screen at once.
  *
  * `accountId` is null while there is no account to ask for, and `signedOut`
- * says that is because it was left: what was kept goes with it.
+ * says that is because it was left: what was kept goes with it. `own` is the
+ * computer whose projects the console has itself: `{ id, projects }`, with no
+ * projects while it has not said.
  */
-export function useMachineProjects({ api, machines, accountId, enabled, signedOut = false, remember = false }) {
+export function useMachineProjects({ api, machines, accountId, enabled, own = null, signedOut = false, remember = false }) {
+  const store = remember ? kept : seen
   const scope = useMemo(() => ({ api, accountId }), [api, accountId])
   const [snapshot, setSnapshot] = useState(null)
   const watchers = useRef(new Map())
   const refreshers = useRef(new Map())
-  const known = useMemo(() => (remember && accountId ? kept.read(accountId) : {}), [remember, accountId])
-  const present = useRef([])
-  present.current = machines.map((machine) => machine.id)
+  // `scope`: another computer's console starts from what was seen in the last one.
+  const known = useMemo(() => (scope.accountId ? store.read(scope.accountId) : {}), [store, scope])
+  const present = useRef(null)
+  present.current = { ids: [own?.id, ...machines.map((machine) => machine.id)], names: Object.fromEntries(machines.map(({ id, name }) => [id, name])) }
+  const ownId = own?.id ?? null
+  const ownProjects = own?.projects ?? null
+  useEffect(() => {
+    if (accountId && ownId && ownProjects && machines.length) store.write(accountId, ownId, ownProjects, present.current.ids)
+  }, [store, accountId, ownId, ownProjects, machines])
 
   useEffect(() => {
     if (!signedOut) return
     kept.forget()
+    seen.forget()
     lastMachine.remember(null)
   }, [signedOut])
 
@@ -69,7 +93,7 @@ export function useMachineProjects({ api, machines, accountId, enabled, signedOu
           // Keep this computer's last good list, but ask again sooner.
         }
         if (signal.aborted) return
-        if (projects && remember) kept.write(accountId, id, projects, present.current)
+        if (projects) store.write(accountId, id, projects, present.current.ids, present.current.names)
         setSnapshot(previous => {
           if (signal.aborted) return previous
           const catalogs = new Map(previous?.scope === scope ? previous.catalogs : [])
@@ -89,7 +113,7 @@ export function useMachineProjects({ api, machines, accountId, enabled, signedOu
       })
       void read()
     }
-  }, [scope, api, accountId, enabled, machines, remember])
+  }, [scope, api, accountId, enabled, machines, store])
 
   return useMemo(() => {
     const catalogs = snapshot?.scope === scope ? snapshot.catalogs : null

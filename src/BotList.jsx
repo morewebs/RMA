@@ -67,7 +67,7 @@ function Row({ row, active, onOpen, onMenu, drag }) {
 export default function BotList({
   target = null, bots, groups, active, screen, pending = false,
   hiddenCount, showHidden, onShowHidden,
-  onOpen, onScreen, onImport, onBack, onReorder, onPin, onPause, onHide, machinePicker = null,
+  onOpen, onScreen, onImport, onBack, onReorder, onPin, onPause, onHide, machinePicker = null, away = null,
 }) {
   const [query, setQuery] = useState('')
   const [menu, setMenu] = useState(null)
@@ -124,7 +124,7 @@ export default function BotList({
           <CaretLeft size={16} aria-hidden="true" />
         </button>
         <h1>Bots</h1>
-        <button type="button" className="bp-icon" aria-label="New bot" title="New bot"
+        <button type="button" className="bp-icon" aria-label="New bot" title={away ?? 'New bot'} disabled={Boolean(away)}
           aria-current={screen === 'new' ? 'page' : undefined} onClick={() => onScreen('new')}>
           <Plus size={16} aria-hidden="true" />
         </button>
@@ -160,9 +160,9 @@ export default function BotList({
       </nav>
       {menu && (
         <ContextMenu anchor={menu} label="Bots" onClose={() => setMenu(null)} items={[
-          { label: 'Groups', icon: <Users size={14} />, onSelect: () => onScreen('groups') },
-          { label: 'Templates', icon: <SquaresFour size={14} />, onSelect: () => onScreen('templates') },
-          { label: 'Import', icon: <UploadSimple size={14} />, onSelect: onImport },
+          { label: 'Groups', icon: <Users size={14} />, disabled: Boolean(away), onSelect: () => onScreen('groups') },
+          { label: 'Templates', icon: <SquaresFour size={14} />, disabled: Boolean(away), onSelect: () => onScreen('templates') },
+          { label: 'Import', icon: <UploadSimple size={14} />, disabled: Boolean(away), onSelect: onImport },
           ...(hiddenCount > 0 || showHidden ? [{ divider: true }, {
             label: showHidden ? 'Hide hidden' : `Show hidden (${hiddenCount})`,
             icon: showHidden ? <EyeSlash size={14} /> : <Eye size={14} />, onSelect: () => onShowHidden(!showHidden),

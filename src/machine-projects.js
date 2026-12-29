@@ -23,12 +23,22 @@ export function createMachineProjects(storage) {
       if (kept?.account !== account) return {}
       return Object.fromEntries(Object.entries(kept.machines).map(([id, list]) => [id, rows(list)]))
     },
-    /** `present` are the account's computers now: one that left it is let go. */
-    write(account, id, list, present = [id]) {
+    /** The account that was here last and its computers, for before it is known. */
+    last() {
       const kept = load()
-      const machines = kept?.account === account ? kept.machines : {}
-      const next = Object.fromEntries(Object.entries({ ...machines, [id]: rows(list) }).filter(([key]) => present.includes(key)))
-      const text = JSON.stringify({ account, machines: next })
+      if (!kept) return null
+      const machines = Object.keys(kept.machines).flatMap((id) => (typeof kept.names?.[id] === 'string' ? [{ id, name: kept.names[id] }] : []))
+      return { account: kept.account, machines }
+    },
+    /**
+     * `present` are the account's computers now: one that left it is let go.
+     * `names` are what they are called, by id.
+     */
+    write(account, id, list, present = [id], names = {}) {
+      const kept = load()
+      const own = kept?.account === account ? kept : null
+      const here = (all) => Object.fromEntries(Object.entries(all).filter(([key]) => present.includes(key)))
+      const text = JSON.stringify({ account, machines: here({ ...own?.machines, [id]: rows(list) }), names: here({ ...own?.names, ...names }) })
       if (kept && text === JSON.stringify(kept)) return
       try { storage().setItem(KEY, text) } catch { /* storage unavailable */ }
     },
@@ -63,12 +73,13 @@ export function accountProjects(own, catalogs, { keyed = false } = {}) {
 
 /**
  * Projects under the computer that holds each, in the order they come. `null`
- * is this one. A list that is all on this computer needs no such headings, and
- * is answered as null.
+ * is this one. `machines` are the computers to list even when they hold none,
+ * in their order. A list that is all on this computer needs no such headings,
+ * and is answered as null.
  */
-export function machineGroups(groups) {
-  if (!groups.some(({ project }) => project.projectMachine)) return null
-  const byMachine = new Map()
+export function machineGroups(groups, machines = []) {
+  const byMachine = new Map(machines.map((machine) => [machine, []]))
+  if (![...byMachine.keys()].some(Boolean) && !groups.some(({ project }) => project.projectMachine)) return null
   for (const group of groups) {
     const machine = group.project.projectMachine ?? null
     if (!byMachine.has(machine)) byMachine.set(machine, [])

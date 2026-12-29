@@ -16,6 +16,14 @@ const word = (value) => typeof value === 'string' && value !== ''
 // another try needs a new one. 404 and 503 never reached it.
 const refused = (err) => !err?.requestId && err?.status !== 404 && err?.status !== 503
 
+/** Whether the chat shows a message already, though no answer said so yet. */
+export function shownIn(row, { timeline = [], queue = [] } = {}) {
+  if (!row.tried) return false
+  const same = (text) => String(text ?? '').trim() === row.text.trim()
+  const last = timeline.findLast((item) => item.kind === 'message' && item.role === 'user')
+  return queue.some((item) => same(item.text)) || same(last?.text)
+}
+
 /** How long to leave a machine that just came back before asking again. */
 export const RETRY_MS = [2000, 5000, 15_000, 30_000]
 
@@ -32,6 +40,7 @@ export function createWaitingMessages({ storage, newId = newRequestId, now = Dat
   const listeners = new Set()
   let memory = ''
   let last = { raw: null, rows: NONE, by: new Map() }
+  let chats = new Set()
   const raw = () => {
     try { return storage().getItem(KEY) ?? '' } catch { return memory }
   }
@@ -64,14 +73,23 @@ export function createWaitingMessages({ storage, newId = newRequestId, now = Dat
       }
       return by.get(key)
     },
+    /** The chats that hold one. The same set until that changes. */
+    chats() {
+      const next = new Set(view().rows.map((row) => row.chat))
+      if (next.size !== chats.size || [...next].some((id) => !chats.has(id))) chats = next
+      return chats
+    },
     /**
      * `words` is what was typed, `text` what goes out. `tried` says it may be in
-     * the chat already: it went out and no answer came.
+     * the chat already: it went out and no answer came. `before` is the message
+     * it goes ahead of; without one, or once that one has gone, it goes last.
      */
-    hold({ chat, account, words, text, pointed = [] }) {
+    hold({ chat, account, words, text, pointed = [], before = null }) {
       const id = newId()
       const row = { id, request: id, chat, account, words, text, pointed, at: now(), tried: false, why: null, again: false }
-      save([...view().rows, row])
+      const { rows } = view()
+      const at = rows.findIndex((each) => each.id === before && each.chat === chat)
+      save(at < 0 ? [...rows, row] : rows.toSpliced(at, 0, row))
       return row
     },
     note(id, change) {
@@ -97,8 +115,8 @@ export function createWaitingMessages({ storage, newId = newRequestId, now = Dat
 /**
  * Sends what waits, one message of a chat at a time. `reach(row)` says whether
  * the chat's machine can take it now, `ready(row)` gets the chat ready for it,
- * `deliver(row)` sends it, and `failed(row, why)` hears of one that will not go. Call `run` whenever any of
- * them may have changed.
+ * `deliver(row)` sends it, and `failed(row, why)` hears of one that will not go.
+ * Call `run` whenever any of them may have changed.
  */
 export function createWaitingSender({ waiting, later = setTimeout, stop = clearTimeout }) {
   const busy = new Set()
@@ -110,7 +128,7 @@ export function createWaitingSender({ waiting, later = setTimeout, stop = clearT
     busy.add(row.chat)
     let went = false
     try {
-      await latest.ready?.(row)
+      if (latest.ready) await latest.ready(row)
       // The page left, or the person took the message back.
       if (latest && waiting.all().some(({ id }) => id === row.id)) {
         went = true

@@ -55,8 +55,8 @@ import { ownerBot, sessionsById } from './bot-chats.js'
 import { chatLabel } from './bot-names.js'
 import { duplicatedNames, folderless, followLeads, heldStates, projectFor, projectIndex, projectLine, projectName, projectWorkspace, sections, unreadProjects, waitingProjects } from './projects.js'
 import { activeSessions } from './archive.js'
-import { deviceName, otherMachines, sessionsForMode, signedIn, signedOut } from './cloud.js'
-import { useMachineProjects } from './use-machine-projects.js'
+import { cloudAnswered, deviceName, machinesKnown, otherMachines, sessionsForMode, signedIn, signedOut } from './cloud.js'
+import { lastMachines, lastProjectsOf, useMachineProjects } from './use-machine-projects.js'
 import { accountProjects, machineGroups, machineNote } from './machine-projects.js'
 import { hasTauri, isMobile } from './platform.js'
 import { usePhoneLayout } from './phone-layout.js'
@@ -68,6 +68,7 @@ import './move.css'
 import './native-chats.css'
 import { armRow, clearRow, rowIsArmed } from './row-confirm.js'
 import { outbox } from './outbox.js'
+import { waitingMessages } from './waiting-messages.js'
 import { listHasUnread, loadSeen, markSeen, recordSeen, seedSeen, storeSeen, unreadIds } from './unread.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { harnessLabel } from './harness-names.js'
@@ -111,6 +112,7 @@ const COPY_NOTE_MS = 4000
 // memo on every render of a sidebar with no rename in flight.
 const NO_TITLES = {}
 const NO_MACHINES = []
+const NO_PROJECTS = []
 // This computer, where a computer is named by its id.
 const HERE = 'here'
 const NO_POPOUTS = []
@@ -220,7 +222,7 @@ export default function Sidebar({
   // only Needs you and search still show them; without it nothing changes.
   onOpenBotChat = null,
 }) {
-  const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, summariesError, capabilities, removeProject, archived, setChatArchived, api, reconnecting, lateChats = null, regenerateTitle, titling, lastCapabilities } = useConsole()
+  const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: consoleProjects, projectsMachine = null, projectsAnswered: localProjectsAnswered, sessionsAnswered, summariesError, capabilities, removeProject, archived, setChatArchived, api, reconnecting, lateChats = null, regenerateTitle, titling, lastCapabilities } = useConsole()
   const usageChat = active == null ? draftUsage : chats[active] ?? sessions?.find(session => session.id === active)
   const canShowChatSkeleton = web && !sessionsAnswered && !summariesError
   const chatLoadText = web && summariesError ? 'Could not load chats. Retrying...' : 'Loading your chats…'
@@ -232,12 +234,27 @@ export default function Sidebar({
   const phoneCloud = isMobile && !web && everywhere
   const ownMachine = phoneCloud ? null : web ? machineId : thisDevice
   const account = everywhere && signedIn(cloud) ? cloud.account?.id ?? null : null
-  const others = useMemo(() => (account ? otherMachines(devices, thisDevice, ownMachine) : NO_MACHINES),
-    [account, devices, thisDevice, ownMachine])
+  // Until the account and its computers are known, the ones it had last: the
+  // list is right from the first frame, and does not rearrange itself.
+  const guessing = everywhere && !web && (cloudAnswered(cloud) ? signedIn(cloud) && !machinesKnown(cloud, devices, devicesAnswered) : true)
+  const guess = useMemo(() => {
+    const last = guessing ? lastMachines() : null
+    return last && (!account || last.account === account) ? last : null
+  }, [guessing, account])
+  const others = useMemo(() => guess
+    ? guess.machines.filter(({ id }) => id !== ownMachine).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+    : account ? otherMachines(devices, thisDevice, ownMachine) : NO_MACHINES,
+  [guess, account, devices, thisDevice, ownMachine])
+  // A browser that just moved to another computer has the last one's list
+  // until this one answers.
+  const ownListed = !web || !everywhere || projectsMachine === ownMachine
+  const localProjects = useMemo(() => (ownListed ? consoleProjects : lastProjectsOf(account, ownMachine) ?? NO_PROJECTS),
+    [ownListed, consoleProjects, account, ownMachine])
   const catalogs = useMachineProjects({
     api,
     machines: others,
-    accountId: account,
+    accountId: account ?? guess?.account ?? null,
+    own: web && ownMachine ? { id: ownMachine, projects: ownListed && localProjectsAnswered ? consoleProjects : null } : null,
     enabled: open && connection.state === 'connected',
     signedOut: signedOut(cloud),
     // A browser can be anyone's.
@@ -250,12 +267,13 @@ export default function Sidebar({
     : localProjectsAnswered
   const catalogById = useMemo(() => new Map(catalogs.map(catalog => [catalog.id, catalog])), [catalogs])
   // A phone with no list to show says why, once, for all of its computers.
-  const phoneProjectNotice = !phoneCloud ? null
+  const phoneProjectNotice = !phoneCloud || guess?.machines.length ? null
     : !signedIn(cloud) ? cloud ? 'Sign in to see projects from your computer.' : 'Checking your Cloud connection…'
       : !others.length ? devicesAnswered && cloud.state === 'online' ? 'No computers are available for projects.' : 'Connecting to your computers…'
         : catalogs.some(catalog => catalog.projects) ? null
           : !catalogs.some(catalog => catalog.online) ? 'Your computers are offline.'
             : catalogs.some(catalog => catalog.failed) ? 'Could not load your projects. Retrying…' : null
+  const machineAway = (id) => Boolean(id) && !guess && !catalogById.get(id)?.online
   const newChatInProject = (project) => onNewChatIn?.(project.remoteProjectId ?? project.id, project.projectMachine ?? null)
   // The views enabled plugins add: the Plugins group's tiles. A project's
   // plugin shows its tiles only while the user is in that project - a chat
@@ -490,16 +508,18 @@ export default function Sidebar({
     paired ? null : api,
     rows.filter((row) => !row.native && (web ? row.executor === machineId : !row.device)).map((row) => row.workspace),
   )
+  // This computer comes first. A browser's own takes its place among the rest,
+  // so looking at another one does not rearrange the list.
+  const machineOrder = useMemo(() => {
+    if (!web) return [...(ownMachine || !phoneCloud ? [null] : []), ...others.map(({ id }) => id)]
+    return [...others, ...(ownMachine ? [{ id: null, name: deviceName(devices, ownMachine) }] : [])]
+      .sort((a, b) => a.name.localeCompare(b.name)).map(({ id }) => id)
+  }, [others, web, phoneCloud, ownMachine, devices])
   const orderedProjects = useMemo(() => {
-    const ordered = orderProjects(projects, listRows, projectPreferences)
-    // This computer comes first. A browser's own takes its place among the rest,
-    // so looking at another one does not rearrange the list.
-    const names = [...others, ...(web && ownMachine ? [{ id: null, name: deviceName(devices, ownMachine) }] : [])]
-      .sort((a, b) => a.name.localeCompare(b.name))
-    const rank = new Map(names.map((machine, i) => [machine.id, i]))
+    const rank = new Map(machineOrder.map((id, i) => [id, i]))
     const at = (project) => rank.get(project.projectMachine ?? null) ?? -1
-    return ordered.sort((a, b) => at(a) - at(b))
-  }, [projects, listRows, projectPreferences, others, web, ownMachine, devices])
+    return orderProjects(projects, listRows, projectPreferences).sort((a, b) => at(a) - at(b))
+  }, [projects, listRows, projectPreferences, machineOrder])
   const searching = Boolean(query.trim() || projectFilter)
   const filtered = useMemo(() => {
     const everywhere = filterProjectRows(orderedProjects, rows, query, projectFilter)
@@ -510,6 +530,8 @@ export default function Sidebar({
   // nothing jumps under the pointer when a mark appears or clears.
   const unread = useMemo(() => unreadIds(seen, rows), [seen, rows])
   const unsent = useSyncExternalStore(outbox.subscribe, outbox.chatsUnsent)
+  const waitingToGo = useSyncExternalStore(waitingMessages.subscribe, waitingMessages.chats)
+  const holdsMessage = (row) => unsent.has(row.id) || waitingToGo.has(row.id)
   // The filter narrows Pinned, Projects and Chats. A search looks past it, and
   // Needs you never reads it. Which rows stay is holdFiltered's rule.
   const filter = useMemo(() => filterIn(chatFilter, mode), [chatFilter, mode])
@@ -656,7 +678,7 @@ export default function Sidebar({
         projectPreferences.pins.includes(neighbor.id) === pinned
     }
     return [
-      { label: 'New chat', icon: <Plus size={14} />, disabled: folderIsGone || !onNewChatIn, onSelect: () => newChatInProject(project) },
+      { label: 'New chat', icon: <Plus size={14} />, disabled: folderIsGone || !onNewChatIn || machineAway(project.projectMachine), onSelect: () => newChatInProject(project) },
       { label: pinned ? 'Unpin' : 'Pin', icon: pinned ? <PushPinSlash size={14} /> : <PushPin size={14} />, onSelect: () => arrangeProjects(current => ({ ...current, pins: togglePin(current.pins, project.id) })) },
       { label: 'Move up', icon: <ArrowUp size={14} />, disabled: !canMove(-1), onSelect: () => arrangeProjects(current => moveProject(orderedProjects, project.id, -1, current)) },
       { label: 'Move down', icon: <ArrowDown size={14} />, disabled: !canMove(1), onSelect: () => arrangeProjects(current => moveProject(orderedProjects, project.id, 1, current)) },
@@ -832,7 +854,10 @@ export default function Sidebar({
   const appPlans = new Map(grouped.apps.map(({ app, items }) => [app, planFor(appGroup(app), appGroup(app), items, CHATS_PAGE)]))
   const lists = new Map([[PINNED, { shown: pinned }]])
   if (chatsExpanded) lists.set('flat', flatPlan)
-  const machineHeads = machineGroups(grouped.projects)
+  // A computer that holds no projects yet is listed too, once it has said so: a
+  // chat or a project can start there.
+  const machineHeads = machineGroups(grouped.projects, byApp || searching || filtering ? [] : machineOrder.filter((id) => (
+    id ? catalogById.get(id)?.projects : localProjectsAnswered)))
   for (const { project } of grouped.projects) {
     if (!folded(project.id) && !(machineHeads && machineFolded(project.projectMachine))) lists.set(projectGroup(project.id), projectPlans.get(project.id))
   }
@@ -1576,8 +1601,9 @@ export default function Sidebar({
             <button
               type="button"
               className="sb-project-new"
-              title={`New chat in ${shownName}`}
+              title={machineAway(project.projectMachine) ? `${machineName(project.projectMachine)} is offline` : `New chat in ${shownName}`}
               aria-label={`New chat in ${shownName}`}
+              disabled={machineAway(project.projectMachine)}
               onClick={() => newChatInProject(project)}
             >
               <Plus size={20} weight="bold" />
@@ -1613,7 +1639,7 @@ export default function Sidebar({
     : web ? deviceName(devices, ownMachine) : 'This computer'
   const machineMenuItems = (machine) => {
     const at = machine ?? (web ? ownMachine : null)
-    const away = machine ? !catalogById.get(machine)?.online : false
+    const away = machineAway(machine)
     return [
       { label: 'New chat', icon: <Plus size={14} />, disabled: away, onSelect: () => onNewChatOn(at) },
       { label: 'Add a project', icon: <FolderPlus size={14} />, disabled: away, onSelect: () => onNewChatOn(at, { addProject: true }) },
@@ -1622,7 +1648,7 @@ export default function Sidebar({
   }
   const machineHead = (machine, groups, isFolded) => {
     const name = machineName(machine)
-    const note = machine ? machineNote(catalogById.get(machine), connection.state === 'connected') : null
+    const note = machine && !guess ? machineNote(catalogById.get(machine), connection.state === 'connected') : null
     const held = groups.flatMap(({ items }) => items.flatMap(withTeam))
     const heldLine = projectLine({ chats: held.length, waiting: held.filter(isAttentionRow).length, ...heldStates(held) }, { collapsed: isFolded })
     const heldWords = heldLine?.map((part) => part.text).join(', ')
@@ -1630,7 +1656,7 @@ export default function Sidebar({
     const open = (at) => setMenu({ ...at, machineHead: machine ?? HERE, label: name, items: machineMenuItems(machine) })
     return (
       <div className="sb-machine" data-machine-head={machine ?? HERE} data-menu-open={menuOpen ? 'true' : undefined}>
-        <button type="button" className="sb-machine-head" aria-expanded={!isFolded} title={heldWords || undefined}
+        <button type="button" className="sb-machine-head" aria-expanded={!isFolded} title={[name, heldWords].filter(Boolean).join('\n')}
           onClick={() => foldMachine(machine, !isFolded)}
           onContextMenu={(e) => { e.preventDefault(); if (onNewChatOn) open({ x: e.clientX, y: e.clientY }) }}>
           <span className={`sb-machine-name${machine || web ? ' pv' : ''}`}>{name}</span>
@@ -1643,7 +1669,7 @@ export default function Sidebar({
         {onNewChatOn && <>
           <button type="button" className="sb-project-more" title="Machine actions" aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={menuOpen}
             onClick={(e) => open({ anchor: e.currentTarget })}><DotsThree size={20} weight="bold" /></button>
-          <button type="button" className="sb-project-new" title={`New chat on ${name}`} aria-label={`New chat on ${name}`} disabled={note === 'Offline'}
+          <button type="button" className="sb-project-new" title={machineAway(machine) ? `${name} is offline` : `New chat on ${name}`} aria-label={`New chat on ${name}`} disabled={machineAway(machine)}
             onClick={() => onNewChatOn(machine ?? (web ? ownMachine : null))}><Plus size={20} weight="bold" /></button>
         </>}
       </div>
@@ -1732,7 +1758,7 @@ export default function Sidebar({
     const here = !row.device || (web && row.executor === machineId)
     const project = byApp || group === PINNED ? folders.get(projectWorkspace(row)) : null
     const place = here && row.workspace ? placeWords(placeOf(row.workspace)) : null
-    return [row.title, project && `In ${projectName(project)}`, machineMark && row.device && `On ${row.device}`, place?.worktree && place.title, unsent.has(row.id) && markLabel('unsent')].filter(Boolean).join('\n')
+    return [row.title, project && `In ${projectName(project)}`, machineMark && row.device && `On ${row.device}`, place?.worktree && place.title, holdsMessage(row) && markLabel(waitingToGo.has(row.id) ? 'held' : 'unsent')].filter(Boolean).join('\n')
   }
 
   // One chat in Needs you: the same chat as its row in the list, with what it
@@ -1898,7 +1924,7 @@ export default function Sidebar({
         {!phone && namesMachine(row, group) && (
           <span className="chat-machine pv" role="img" aria-label={`On ${row.device}`}>{machineMark.get(row.executor)}</span>
         )}
-        <StatusMark mark={chatMark(workerCount > 0 ? teamOf(row) : [row], unread.has(row.id), unsent.has(row.id))} />
+        <StatusMark mark={chatMark(workerCount > 0 ? teamOf(row) : [row], unread.has(row.id), holdsMessage(row))} />
       </button>
       {/* A lead folds its workers away; its status keeps saying what is
           under it. */}
@@ -2211,7 +2237,7 @@ export default function Sidebar({
           </div>
         )}
         {!byApp && phoneProjectNotice && <p className="sb-empty" role="status">{phoneProjectNotice}</p>}
-        {!byApp && !phoneProjectNotice && grouped.projects.length === 0 && !searching && !filtering && (
+        {!byApp && !phoneProjectNotice && grouped.projects.length === 0 && !machineHeads && !searching && !filtering && (
           web && !projectsAnswered ? (
             <SidebarSkeleton area="projects">Loading your projects...</SidebarSkeleton>
           ) : <p className="sb-empty">{projectsAnswered ? 'No projects yet.' : 'Loading your projects…'}</p>
@@ -2221,7 +2247,8 @@ export default function Sidebar({
           return (
             <Fragment key={machine ?? HERE}>
               {machineHead(machine, items, isFolded)}
-              <MotionFold open={!isFolded}>{!isFolded && items.map(projectSection)}</MotionFold>
+              <MotionFold open={!isFolded}>{!isFolded && (items.length ? items.map(projectSection)
+                : <p className="sb-empty sb-machine-empty">No projects yet.</p>)}</MotionFold>
             </Fragment>
           )
         }) : grouped.projects.map(projectSection)}

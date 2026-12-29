@@ -96,6 +96,8 @@ export function WebConsoleProvider({
   const [machinesAnswered, setMachinesAnswered] = useState(Boolean(pairedMachine))
   const [projects, setProjects] = useState([])
   const [projectsAnswered, setProjectsAnswered] = useState(false)
+  // Whose list `projects` is: another computer's stays until the new one answers.
+  const [projectsMachine, setProjectsMachine] = useState(null)
   const [plugins, setPlugins] = useState(NO_PLUGINS)
   const [marketplaces, setMarketplaces] = useState([])
   const [catalog, setCatalog] = useState(EMPTY_CATALOG)
@@ -654,6 +656,7 @@ export function WebConsoleProvider({
       const list = await apiFor(targetMachine).projects()
       if (!alive.current || machineRef.current !== targetMachine) return
       setProjects(Array.isArray(list) ? list : [])
+      setProjectsMachine(targetMachine)
       setProjectsAnswered(true)
     } catch {
       if (alive.current && machineRef.current === targetMachine) setProjectsAnswered(true)
@@ -1613,6 +1616,7 @@ export function WebConsoleProvider({
       automationsAnswered,
       automationsError,
       projectsAnswered,
+      projectsMachine,
       devicesAnswered,
       machineLoading,
       machineError,
@@ -1740,6 +1744,7 @@ export function WebConsoleProvider({
       automationsAnswered,
       automationsError,
       projectsAnswered,
+      projectsMachine,
       devicesAnswered,
       machineLoading,
       machineError,

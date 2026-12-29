@@ -104,7 +104,7 @@ import ChangesButton from './ChangesButton.jsx'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
 import { hasArrived, outbox, placeIn } from './outbox.js'
-import { waitingMessages } from './waiting-messages.js'
+import { shownIn, waitingMessages } from './waiting-messages.js'
 import { useWaitingFor } from './use-waiting-messages.js'
 import { useEarlyWake } from './early-start.js'
 import { scopedComposerKey } from './composer-scope.js'
@@ -741,10 +741,11 @@ export default function ChatView({
   // chat and a teammate's have their own way of sending.
   const away = access === 'offline' || access === 'cut-off'
   const canHold = away && Boolean(cloud?.account?.id) && !bot && !shared && !paired && !chat.over && (!['stopped', 'failed'].includes(chat.status) || Boolean(chat.resumable))
-  const goesLater = canHold ? 'Send for later' : 'Read-only until it is back'
+  // What can be done comes first: a long name is cut at the end of the field.
+  const isAway = (name) => (canHold ? `Write for later. ${name} is offline.` : `Read-only while ${name} is offline.`)
   const blocked = {
-    offline: `${blockedDevice} is offline. ${goesLater}`,
-    'cut-off': `This device is offline. ${goesLater}`,
+    offline: isAway(blockedDevice),
+    'cut-off': isAway('this device'),
     unknown: 'Connecting to your Cloud',
     'not-machine': `${blockedDevice} can't run chats for your other devices yet - turn that on to continue here`,
     'signed-out': 'Sign in to Cloud to continue this chat',
@@ -1858,12 +1859,17 @@ export default function ChatView({
 
   // The words leave the box with the key press, and are the outbox's from then
   // on: whatever becomes of them, the box is for the next message.
+  // A held message that is changed goes back to its place among the others.
+  const editedPlace = useRef(null)
+  useEffect(() => { if (!text) editedPlace.current = null }, [text])
   const holdMessage = () => {
     try {
       const { run, ...message } = readMessage(text, attached)
       if (run.length) throw new Error(joins ? 'This command can go once the messages above have gone.' : `${blockedDevice} has to be online for a command.`)
       if (message.attachments.length) throw new Error(joins ? 'Attachments can go once the messages above have gone.' : `Attachments can be sent once ${blockedDevice} is online.`)
-      waitingMessages.hold({ chat: chat.id, account: cloud.account.id, words: text, text: message.message, pointed: message.pointed })
+      const before = editedPlace.current?.chat === chat.id ? editedPlace.current.before : null
+      waitingMessages.hold({ chat: chat.id, account: cloud.account.id, words: text, text: message.message, pointed: message.pointed, before })
+      editedPlace.current = null
     } catch (err) {
       return setError({ text: sendProblem(err) })
     }
@@ -1889,9 +1895,10 @@ export default function ChatView({
   const sendAgain = ({ id }) => goOut(outbox.retry(composerKey, id, work))
   const editHeld = ({ id }) => {
     advanceComposerDraft(composerKey)
-    const row = waiting.find((each) => each.id === id)
-    if (row) {
-      setText(row.words)
+    const at = waiting.findIndex((each) => each.id === id)
+    if (at >= 0) {
+      editedPlace.current = { chat: chat.id, before: waiting[at + 1]?.id ?? null }
+      setText(waiting[at].words)
       waitingMessages.drop(id)
       inputRef.current?.focus()
       return
@@ -2568,8 +2575,10 @@ export default function ChatView({
           <ProblemNotice text={problem} />
           <HeldMessages messages={held} canRetry={canDispatch && delivery.send != null} canEdit={!hasDraft && canCompose}
             onRetry={sendAgain} onEdit={editHeld} onRemove={({ id }) => outbox.drop(composerKey, id)} />
-          <HeldMessages messages={waiting.map((row) => ({ ...row, text: row.words, state: row.why ? 'failed' : reachable ? 'sending' : 'waiting',
-            waitingWords: row.tried && away ? `This may have arrived already. RMA checks when ${access === 'offline' ? blockedDevice : 'this device'} is back.` : null }))}
+          <HeldMessages messages={waiting.map((row, i) => ({ ...row, text: row.words,
+            state: row.why ? 'failed' : !reachable ? 'waiting' : shownIn(row, { timeline: chat.timeline, queue }) ? 'arrived' : i === 0 ? 'sending' : 'waiting',
+            waitingWords: reachable ? 'Goes after the message above.'
+              : row.tried && away ? `This may have arrived already. RMA checks when ${access === 'offline' ? blockedDevice : 'this device'} is back.` : null }))}
             sendingWords="Sending"
             waitingWords={access === 'gone' ? `${blockedDevice} left your Cloud, so this cannot be sent.`
               : access === 'offline' ? `Will be sent when ${blockedDevice} is back and RMA is open.`

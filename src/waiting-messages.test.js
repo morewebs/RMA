@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { RETRY_MS, createWaitingMessages, createWaitingSender } from './waiting-messages.js'
+import { RETRY_MS, createWaitingMessages, createWaitingSender, shownIn } from './waiting-messages.js'
 
 const disk = () => {
   const values = new Map()
@@ -165,6 +165,30 @@ test('the chat is made ready first, and a message taken back meanwhile does not 
   await calm()
   assert.deepEqual(seen, ['ready one', 'ready two', 'two'])
   assert.deepEqual(waiting.all(), [])
+})
+
+test('a changed message goes back to its place, or last once the one after it has gone', () => {
+  const waiting = store()
+  const [one, two] = [hold(waiting, 'tax', 'one'), hold(waiting, 'tax', 'two')]
+  hold(waiting, 'rank', 'other')
+  const texts = () => waiting.of('tax', 'me').map(({ text }) => text)
+  waiting.drop(one.id)
+  waiting.hold({ chat: 'tax', account: 'me', words: 'uno', text: 'uno', before: two.id })
+  assert.deepEqual(texts(), ['uno', 'two'])
+  waiting.hold({ chat: 'tax', account: 'me', words: 'late', text: 'late', before: 'gone' })
+  assert.deepEqual(texts(), ['uno', 'two', 'late'])
+  assert.deepEqual([...waiting.chats()], ['tax', 'rank'])
+  assert.equal(waiting.chats(), waiting.chats(), 'the same set until it changes')
+})
+
+test('a message the chat shows already is known by its words, once it went out', () => {
+  const said = (text) => ({ kind: 'message', role: 'user', text })
+  const row = { text: 'Go on', tried: true }
+  assert.equal(shownIn(row, { queue: [{ text: 'Go on ' }] }), true)
+  assert.equal(shownIn(row, { timeline: [said('Go on')] }), true)
+  assert.equal(shownIn(row, { timeline: [said('Go on'), said('Then this')] }), false, 'an older one is another message')
+  assert.equal(shownIn({ ...row, tried: false }, { queue: [{ text: 'Go on' }] }), false)
+  assert.equal(shownIn(row), false)
 })
 
 test('a page that leaves during a send keeps the message', async () => {

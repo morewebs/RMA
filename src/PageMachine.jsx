@@ -35,13 +35,17 @@ export function PageMachinePicker({ start = false }) {
   return <MachinePicker className={`pm-pick${start ? ' pm-pick--start' : ''}`} picker="page-machine" machines={page.machines} machine={page.chosen.id} onMachine={page.onMachine} />
 }
 
-function Away({ machine, frame }) {
-  const note = (
+export function MachineAway({ name }) {
+  return (
     <div className="pm-away">
-      <p><span className="pv">{machine.name}</span> is offline.</p>
+      <p><span className="pv">{name}</span> is offline.</p>
       <p>This page opens by itself when it is back.</p>
     </div>
   )
+}
+
+function Away({ machine, frame }) {
+  const note = <MachineAway name={machine.name} />
   const { page, column, head, title } = FRAMES[frame] ?? {}
   if (!page) return note
   return (
@@ -59,16 +63,17 @@ function Away({ machine, frame }) {
 
 // A machine that drops out while its page is open keeps the page: a form may
 // be half filled in. The heading says it is offline.
-function OtherMachine({ machine, frame, withPlugins, children }) {
+function OtherMachine({ machine, frame, scoped, withPlugins, children }) {
   const [met, setMet] = useState(machine.online)
   if (machine.online && !met) setMet(true)
   if (!met) return <Away machine={machine} frame={frame} />
+  if (!scoped) return children
   return <RemoteMachineProvider targetId={machine.id} withPlugins={withPlugins}>{children}</RemoteMachineProvider>
 }
 
 /** What belongs to the machine: everything the page reads and changes. */
 export function PageMachineContent({ frame = null, withPlugins = false, children }) {
   const page = useContext(PageMachineContext)
-  if (!page?.scoped || !page.chosen.id) return children
-  return <OtherMachine key={page.chosen.id} machine={page.chosen} frame={frame} withPlugins={withPlugins}>{children}</OtherMachine>
+  if (!page?.chosen.id) return children
+  return <OtherMachine key={page.chosen.id} machine={page.chosen} scoped={page.scoped} frame={frame} withPlugins={withPlugins}>{children}</OtherMachine>
 }

@@ -532,9 +532,14 @@
   }
 }
 
-.sb-machine > .sb-project-new:disabled {
-  color: var(--text-4, var(--text-3));
+.sidebar .sb-project-new:disabled {
+  background: none;
+  color: color-mix(in srgb, var(--text-3) 45%, transparent);
   cursor: auto;
+}
+
+.sidebar .sb-machine-empty {
+  padding-block: 2px 6px;
 }
 
 .sb-machine-head:focus-visible {
@@ -2037,6 +2042,11 @@ button.chat-more {
 .app-frame.is-mobile .sb-machine-head {
   padding-inline-start: 12px;
   font-size: 14px;
+
+  /* No pointer to show it: a tap folds, so it is always there. */
+  > .project-caret {
+    opacity: 1;
+  }
 }
 
 .app-frame.is-mobile .project-head {

@@ -226,6 +226,14 @@ export default function CommandPalette({
     () => projectCatalog ?? (account ? accountProjects(consoleProjects, catalogs) : consoleProjects),
     [projectCatalog, account, consoleProjects, catalogs],
   )
+  // Where a project or a chat is, once the account has more than one machine.
+  const placeOf = (machine, folder) => {
+    if (!projectMachines.length) return folder
+    const at = machine ?? own
+    const device = devices?.find(({ id }) => id === at)
+    const name = at === thisDevice || !device ? 'This computer' : device.online ? device.name : `${device.name}, offline`
+    return [folder, name].filter(Boolean).join(' on ')
+  }
   const canOpenProjects = Boolean(onOpenProject)
   const canOpenMachines = Boolean(onOpenMachine)
   const kb = useKeyboard()
@@ -477,7 +485,7 @@ export default function CommandPalette({
       key: `project:${p.id}`,
       section: 'Projects',
       name: projectName(p),
-      sub: devices?.find(({ id }) => id === p.projectMachine)?.name ?? p.folders?.[0],
+      sub: placeOf(p.projectMachine, p.folders?.[0]),
       terms: p.folders,
       subVeiled: true,
       icon: <FolderOpen size={15} />,
@@ -661,7 +669,8 @@ export default function CommandPalette({
               key: 'action:new-with-setup',
               section: 'Actions',
               name: 'New chat with this setup',
-              sub: chats?.[focusedChatId]?.title ?? 'This chat',
+              sub: [chats?.[focusedChatId]?.title ?? 'This chat', projectMachines.length > 0 && setupRecord
+                && placeOf(setupRecord.executor, setupRecord.workspace ? projectName({ folders: [setupRecord.workspace] }) : null)].filter(Boolean).join(' · '),
               subVeiled: true,
               icon: <Plus size={15} />,
               run: { newWithSetup: focusedChatId },

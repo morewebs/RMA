@@ -43,6 +43,17 @@ test('damaged or refused storage remembers nothing and throws nothing', () => {
   assert.deepEqual(denied.read('ada'), {})
 })
 
+test('the last account and its computers are known by name before they answer', () => {
+  const storage = memory()
+  const kept = createMachineProjects(() => storage)
+  assert.equal(kept.last(), null)
+  kept.write('ada', 'server', [SHOP], ['server', 'mini'], { server: 'hetzner-1' })
+  kept.write('ada', 'mini', [], ['server', 'mini'], { server: 'hetzner-1', mini: 'mac-mini' })
+  assert.deepEqual(kept.last(), { account: 'ada', machines: [{ id: 'server', name: 'hetzner-1' }, { id: 'mini', name: 'mac-mini' }] })
+  kept.write('grace', 'laptop', [], ['laptop'])
+  assert.deepEqual(kept.last(), { account: 'grace', machines: [] }, 'one with no name is not shown')
+})
+
 test('a change on a computer is heard until the listener leaves', () => {
   const kept = createMachineProjects(memory)
   const heard = []
@@ -73,6 +84,14 @@ test('headings appear only once another computer holds a project', () => {
     machineGroups([group('a'), group('b', 'server'), group('c')]).map(({ machine, items }) => [machine, items.map((g) => g.project.id)]),
     [[null, ['a', 'c']], ['server', ['b']]],
   )
+})
+
+test('a computer that holds no projects is listed in its place', () => {
+  const group = (id, projectMachine) => ({ project: { id, projectMachine } })
+  const read = (groups, machines) => machineGroups(groups, machines)?.map(({ machine, items }) => [machine, items.length])
+  assert.deepEqual(read([group('b', 'server')], [null, 'mini', 'server']), [[null, 0], ['mini', 0], ['server', 1]])
+  assert.deepEqual(read([group('a')], [null, 'mini']), [[null, 1], ['mini', 0]])
+  assert.equal(read([group('a')], [null]), undefined)
 })
 
 test('a heading speaks only when its computer is out of reach', () => {

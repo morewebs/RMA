@@ -74,6 +74,7 @@ import { openPopup } from './popups.js'
 import { claimInserter, advanceComposerDraft, inserterKey } from './composer-insert.js'
 import { useShares } from './phone/shared.js'
 import { hasUnsent, moveComposer, outbox } from './outbox.js'
+import { lastProjectsOf } from './use-machine-projects.js'
 import { sendProblem } from './send-problem.js'
 import { showUnsent, takeUnsent, unsentAsked } from './unsent-notice.js'
 import { boardDrafts } from './board-draft.js'
@@ -2473,10 +2474,12 @@ function NewChatPage({
     </>
   )
 
+  // A computer that is away cannot say its projects: the last list it gave can.
+  const seenProject = unresolvedProject && target ? lastProjectsOf(cloud?.account?.id, target)?.find(({ id }) => id === projectId) : null
   const place = chosenProject ? projectName(chosenProject)
     : !unresolvedProject ? 'Home folder'
-    : projectUnavailable ? 'a missing project'
-    : lastProject.nameOf(projectId) ?? 'your project'
+    : projectUnavailable && !targetOffline ? 'a missing project'
+    : lastProject.nameOf(projectId) ?? (seenProject ? projectName(seenProject) : 'your project')
   const placeTitle = unresolvedProject ? projectBlocked
     : chosenProject ? (privacy ? 'The project this chat runs in' : workspace) : 'Starts in the home folder'
   useEffect(() => {

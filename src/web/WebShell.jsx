@@ -98,7 +98,7 @@ import WebMachinesView from './WebMachinesView.jsx'
 import { workspaceMachine } from './workspace-route.js'
 import DeviceScopePicker from './DeviceScopePicker.jsx'
 import { defaultMachine, machinePickerItems } from '../cloud.js'
-import { PageMachine } from '../PageMachine.jsx'
+import { PageMachine, PageMachineContent } from '../PageMachine.jsx'
 import WebAccountView from './WebAccountView.jsx'
 import TeamsView, { useTeams } from '../TeamsView.jsx'
 import { webTeamsRequest } from './teams-api.js'
@@ -1113,18 +1113,22 @@ function Shell({
     if (view === 'skills' || view === 'plugins') {
       return aboutMachine(
         <SkillsPluginsPage view={view} onSelect={goView}>
-          {view === 'plugins' ? <PluginsView key={machineId} /> :
-            <SkillsView key={machineId} searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />}
+          <PageMachineContent>
+            {view === 'plugins' ? <PluginsView key={machineId} /> :
+              <SkillsView key={machineId} searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />}
+          </PageMachineContent>
         </SkillsPluginsPage>,
       )
     }
     if (view === 'automations') {
       return aboutMachine(
-        <AutomationsView
-          key={machineId}
-          onOpenChat={openInFocus}
-          searchTarget={searchTarget?.view === 'automations' ? searchTarget : null}
-        />,
+        <PageMachineContent frame="automations">
+          <AutomationsView
+            key={machineId}
+            onOpenChat={openInFocus}
+            searchTarget={searchTarget?.view === 'automations' ? searchTarget : null}
+          />
+        </PageMachineContent>,
       )
     }
     if (view === 'board') {

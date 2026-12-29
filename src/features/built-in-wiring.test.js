@@ -58,7 +58,7 @@ test('off takes the view, tile, key, tab and search rows; on brings them back', 
 
 test('Installed lists them with a switch, a Built in mark and no Remove', () => {
   const view = read('src/PluginsView.jsx')
-  assert.match(view, /const installed = \[\.\.\.\(pluginHost\?\.builtIns \?\? \[\]\), \.\.\.added\]/)
+  assert.match(view, /const installed = \[\.\.\.\(elsewhere \? \[\] : pluginHost\?\.builtIns \?\? \[\]\), \.\.\.added\]/)
   assert.match(view, /<BuiltInPluginRow/)
   const row = read('src/BuiltInPluginRow.jsx')
   assert.match(row, />Built in</)
