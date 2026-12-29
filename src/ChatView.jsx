@@ -2764,6 +2764,7 @@ export default function ChatView({
                   note={runBorrowed ? BORROWED_MODELS : null}
                   onPick={pickModel}
                   onConnect={() => openModels()}
+                  onSignIn={() => { hidePicker(); setManagingHarnesses('codex') }}
                   effort={effortChoice}
                   fast={fastChoice}
                   startAt={picker.part}

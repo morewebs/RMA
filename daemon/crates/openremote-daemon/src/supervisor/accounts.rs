@@ -547,6 +547,20 @@ impl Supervisor {
             .plan_lease(Some(account))
             .await?
             .ok_or_else(|| SupervisorError::NotFound("No ChatGPT plan account.".into()))?;
+        let accounts = self.codex_accounts();
+        let refused = match crate::siwc::models(lease.token.expose_secret()).await {
+            Err(crate::siwc::Error::Rejected(401)) if accounts.may_renew_refused(account) => {
+                lease.token.clone()
+            }
+            answer => return Self::plan_rows(answer),
+        };
+        // The renewal takes the account's lock, which this lease holds.
+        drop(lease);
+        let lease = accounts
+            .lease_after_refusal(account, &refused)
+            .await
+            .map_err(SupervisorError::Conflict)?
+            .ok_or_else(|| SupervisorError::NotFound("No ChatGPT plan account.".into()))?;
         Self::plan_catalog(&lease).await
     }
 
@@ -596,9 +610,13 @@ impl Supervisor {
     pub(super) async fn plan_catalog(
         lease: &crate::app_accounts::PlanLease,
     ) -> Result<Vec<openremote_harness::ModelDescriptor>, SupervisorError> {
-        let models = crate::siwc::models(lease.token.expose_secret())
-            .await
-            .map_err(|error| SupervisorError::Conflict(error.to_string()))?;
+        Self::plan_rows(crate::siwc::models(lease.token.expose_secret()).await)
+    }
+
+    fn plan_rows(
+        answer: Result<Vec<crate::siwc::Model>, crate::siwc::Error>,
+    ) -> Result<Vec<openremote_harness::ModelDescriptor>, SupervisorError> {
+        let models = answer.map_err(|error| SupervisorError::Conflict(error.to_string()))?;
         Ok(models
             .into_iter()
             .enumerate()

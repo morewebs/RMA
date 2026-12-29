@@ -140,6 +140,15 @@ test('New chat asks again after a failure and clears its note when the list land
   assert.match(newchat, /stopModels\(\)/, 'the retry stops when the setup changes')
 })
 
+test('a new chat whose account was signed out says so instead of waiting for a list', () => {
+  const newchat = source('NewChat.jsx')
+  const failed = between(newchat, 'onFail: (error) => {', 'function onModelList')
+  assert.match(failed, /managedAccountId && error\?\.status === 409/)
+  assert.match(failed, /setAccountSelection\(\{ key: accountKey, id: managedAccountId \}\)/, 'no other sign-in takes its place')
+  assert.match(failed, /accountState\.recheck\(\)\.then\(sayIt\)/)
+  assert.match(newchat, /signedOut && carryNote === MODELS_DID_NOT_LOAD \? null/)
+})
+
 test('an open chat asks again after a failure, and its picker never waits forever', () => {
   const chat = source('ChatView.jsx')
   assert.match(chat, /own: \(\) => apiFor\(chatExecutor\)\.appAccountModels\(chat\.harness, chat\.appAccountId\),\s*existing: \(\) => modelsFor\(chat\.harness/)
