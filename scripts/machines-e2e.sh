@@ -109,8 +109,10 @@ Host nowhere
   HostName 127.0.0.1
   Port 9
 $root
-Host *
+Host * !wrong-key
   IdentityFile "$work/id"
+
+Host *
   IdentitiesOnly yes
 CONFIG
   echo "moved.example $(cut -d' ' -f1,2 "$work/other-host.pub")" >> "$HOME/.ssh/known_hosts"
