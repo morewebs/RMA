@@ -68,7 +68,7 @@ pub(crate) use reading::work_in;
 pub(crate) use tasks::TaskState;
 pub(crate) use to_machines::Arrived;
 use undelivered::{FORCE_STOP_WAIT, STOP_WAIT};
-mod team;
+pub(crate) mod team;
 mod tell;
 pub use team::{CleanError, DiffAsk, Offer, SpawnRequest, TeamSettings, state_word};
 pub(crate) use tell::{Message, Told, Wake};
@@ -398,6 +398,7 @@ pub struct Supervisor {
     /// what is stored or shown - and what each chat has been told.
     ledger: Arc<Ledger>,
     turn_hooks: std::sync::OnceLock<Arc<dyn TurnHooks>>,
+    far_machines: std::sync::OnceLock<Arc<dyn team::far::FarMachines>>,
     /// Told of every chat's turn ends (`set_turn_listener`).
     turn_listener: std::sync::OnceLock<TurnListener>,
     /// What is done when an App's limit stops a chat.
@@ -789,6 +790,7 @@ impl Supervisor {
             controls: std::sync::OnceLock::new(),
             ledger,
             turn_hooks: Default::default(),
+            far_machines: Default::default(),
             gateway: Default::default(),
             sharing: Default::default(),
             turn_listener: Default::default(),
@@ -3065,6 +3067,7 @@ impl Supervisor {
         }
         self.app_needed(harness).await?;
         let new = self.record_new_chat(
+            SessionId::new(),
             harness,
             workspace,
             model,
@@ -3105,6 +3108,7 @@ impl Supervisor {
         bot_id: Option<String>,
     ) -> Result<NewChat, SupervisorError> {
         self.record_new_chat(
+            SessionId::new(),
             harness,
             workspace,
             model,
@@ -3124,12 +3128,47 @@ impl Supervisor {
         )
     }
 
+    /// The same for a worker another machine sent, under the id it gave it.
+    #[allow(clippy::too_many_arguments)]
+    fn record_worker(
+        self: &Arc<Self>,
+        id: SessionId,
+        app: &str,
+        workspace: Option<std::path::PathBuf>,
+        (model, effort): (Option<String>, Option<String>),
+        permission_mode: Option<String>,
+        me: openremote_core::DeviceId,
+        parent: ParentLink,
+        title: String,
+    ) -> Result<NewChat, SupervisorError> {
+        self.record_new_chat(
+            id,
+            app,
+            workspace,
+            model,
+            effort,
+            permission_mode,
+            false,
+            Some(me),
+            None,
+            None,
+            Some(parent),
+            Some(title),
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+    }
+
     /// Record a new chat as `starting`: from here it is in every list, and
     /// a stop of it is kept for its start (see `ask_start_to_stop`). The
     /// caller goes on with `start_new_chat` whatever happens.
     #[allow(clippy::too_many_arguments)]
     fn record_new_chat(
         self: &Arc<Self>,
+        id: SessionId,
         harness: &str,
         workspace: Option<std::path::PathBuf>,
         model: Option<String>,
@@ -3153,7 +3192,7 @@ impl Supervisor {
             binding,
             account,
         } = self.draft_new_chat(
-            SessionId::new(),
+            id,
             harness,
             workspace,
             model,
@@ -3171,7 +3210,6 @@ impl Supervisor {
             started_by,
             plan.is_some(),
         )?;
-        let id = session.id;
         // Marked before it is recorded: a stop that finds the chat in the
         // list has somewhere to leave its word.
         let mark = StartMark::new(self, id);
@@ -4986,12 +5024,15 @@ impl Supervisor {
             {
                 continue;
             }
-            let refused = match guards::refusal(&decision) {
-                Some(no) => self.answer_decision(&decision.id, no).await.map(|_| ()),
-                None => Err(SupervisorError::Conflict("it takes no refusal".into())),
-            };
-            let Err(err) = refused else { continue };
-            eprintln!("session {id}: could not turn a subagent's request down: {err}");
+            // A no would be remembered for every chat. This only ends the wait.
+            if team::far::machine_asked(&decision).is_none() {
+                let refused = match guards::refusal(&decision) {
+                    Some(no) => self.answer_decision(&decision.id, no).await.map(|_| ()),
+                    None => Err(SupervisorError::Conflict("it takes no refusal".into())),
+                };
+                let Err(err) = refused else { continue };
+                eprintln!("session {id}: could not turn a subagent's request down: {err}");
+            }
             let order = self.order_of(id).await;
             let _guard = match &order {
                 Some(o) => Some(o.lock().await),
@@ -5775,17 +5816,26 @@ impl Supervisor {
                 .iter()
                 .any(|decision| decision.id != *decision_id && decision.blocks_turn())
         });
-        let answered = entry
-            .driver
-            .lock()
-            .await
-            .answer(
-                &harness_ref,
-                &choice,
-                &decision.harness_request,
-                decision.tool_name.as_deref(),
-            )
-            .await;
+        let answered = match team::far::machine_asked(&decision) {
+            // RMA's own question, which the App knows nothing of.
+            Some(machine) => {
+                self.machine_answered(&machine, &choice)?;
+                Ok(openremote_harness::AnswerOutcome::default())
+            }
+            None => {
+                entry
+                    .driver
+                    .lock()
+                    .await
+                    .answer(
+                        &harness_ref,
+                        &choice,
+                        &decision.harness_request,
+                        decision.tool_name.as_deref(),
+                    )
+                    .await
+            }
+        };
         let outcome = match answered {
             // The App settled it and the word of that was lost. No turn's end
             // closes a subagent's request, so it is closed here.

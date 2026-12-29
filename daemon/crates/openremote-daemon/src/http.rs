@@ -566,7 +566,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // A chat that starts with what a teammate's shared chat said. It names no
     // folder and runs nothing until a message is sent to it.
     ("POST", "/sessions/from-shared", Tier::Machine),
-    // Chat tier (54)
+    // Chat tier (55)
     ("DELETE", "/sessions/{id}", Tier::Chat),
     ("GET", "/sessions/{id}/decisions", Tier::Chat),
     ("POST", "/sessions/{id}/prompts", Tier::Chat),
@@ -612,6 +612,8 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sessions/{id}/move", Tier::Chat),
     ("DELETE", "/sessions/{id}/move", Tier::Chat),
     ("POST", "/sessions/{id}/move/stay", Tier::Chat),
+    // What a worker's lead on another machine has it do.
+    ("POST", "/sessions/{id}/as-lead", Tier::Chat),
     // A chat's own git, where the chat runs.
     ("GET", "/sessions/{id}/git", Tier::Chat),
     // A file of the chat's folder, for the preview its link opens.

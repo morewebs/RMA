@@ -1051,6 +1051,66 @@ fn a_restart_tells_a_lead_which_workers_it_cut_off() {
     assert_eq!(again.session(&lead.id).unwrap().queue.len(), 1, "said once");
 }
 
+/// A lead on another machine reads it in the worker's own chat, which that
+/// machine has a copy of.
+#[test]
+fn a_restart_tells_a_lead_elsewhere_in_the_workers_chat() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    let (me, there) = (crate::DeviceId::new(), crate::DeviceId::new());
+    store.set_this_device(Some(me)).unwrap();
+    let worker_of = |turns: u64| {
+        let mut worker = session();
+        worker.title = Some("Far".into());
+        worker.executor = Some(me);
+        worker.next_turn = turns;
+        worker.parent = Some(
+            serde_json::from_value(serde_json::json!({
+                "chat": SessionId::new(), "depth": 1, "brief": "work", "spawned_at": 1,
+                "device": there
+            }))
+            .unwrap(),
+        );
+        worker
+    };
+    // One at work, one that waits for more, and one still without its brief.
+    let (busy, idle, starting) = (worker_of(1), worker_of(1), worker_of(0));
+    for (chat, status) in [
+        (&busy, SessionStatus::Working),
+        (&idle, SessionStatus::Idle),
+        (&starting, SessionStatus::Starting),
+    ] {
+        let created = EventPayload::SessionCreated {
+            session: chat.clone(),
+        };
+        let now = EventPayload::SessionStatusChanged {
+            status,
+            reason: None,
+        };
+        store.append_batch(chat.id, vec![created, now]).unwrap();
+    }
+    drop(store);
+
+    // Once is enough, however often RMA starts again.
+    drop(Store::open(dir.clone()).unwrap());
+    let store = Store::open(dir).unwrap();
+    let told = |chat: &Session| {
+        let events = store.events_after(&chat.id, None).unwrap();
+        let mut told = Vec::new();
+        for event in events {
+            if let EventPayload::WorkerReport { text, note, .. } = event.payload {
+                assert!(!note);
+                told.push(text);
+            }
+        }
+        told
+    };
+    assert_eq!(told(&busy).len(), 1);
+    assert!(told(&busy)[0].contains("cut off"), "{:?}", told(&busy));
+    assert_eq!(told(&starting).len(), 1);
+    assert!(told(&idle).is_empty());
+}
+
 /// No turn of a chat that is down will end and send its queue on. Held, the
 /// chat offers to.
 #[test]

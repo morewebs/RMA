@@ -3491,9 +3491,9 @@ async fn a_read_only_lead_cannot_start_or_message_workers() {
     assert!(!err && text.contains("\"Worker\""), "{text}");
 }
 
-/// Workers start on this machine only, for now: the machines answer says
-/// so of every other machine, and lists here only the Apps the user lets
-/// workers use. The schema lookup says the same of a spawn's machine argument.
+/// The machines answer lists here only the Apps the user lets workers use, and
+/// no machine that was only written down: a worker cannot get there. What the
+/// others say is tested in `e2e_far_workers.rs`.
 #[tokio::test]
 async fn the_machines_answer_offers_only_what_a_worker_can_start_on() {
     let daemon = start_daemon(&[]).await;
@@ -3518,14 +3518,14 @@ async fn the_machines_answer_offers_only_what_a_worker_can_start_on() {
     assert!(!err, "{text}");
     let here = text
         .lines()
-        .find(|l| l.contains(", local,"))
+        .find(|l| l.contains("(local, "))
         .unwrap_or_else(|| panic!("no local line in {text}"));
     assert!(here.contains("claude") && !here.contains("codex"), "{text}");
-    let remote = text
-        .lines()
-        .find(|l| l.contains("build-box"))
-        .unwrap_or_else(|| panic!("no remote line in {text}"));
-    assert!(remote.contains("cannot take workers"), "{text}");
+    assert!(!text.to_lowercase().contains("build-box"), "{text}");
+    let nowhere =
+        json!({"action": "spawn", "harness": "claude", "brief": "go", "machine": "Build Box"});
+    let (err, text) = tool(&daemon, &lead, "agents_act", nowhere).await;
+    assert!(err && text.contains("no machine"), "{text}");
     let tools = call(
         &daemon,
         "GET",

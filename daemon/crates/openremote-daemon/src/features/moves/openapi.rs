@@ -99,6 +99,39 @@ pub(super) fn paths() -> Value {
                 }
             }
         },
+        "/sessions/{id}/as-lead": {
+            "post": {
+                "operationId": "actAsLead",
+                "tags": ["Moves"],
+                "summary": "What a worker's lead on another machine has it do. Only that machine may ask",
+                "parameters": chat(),
+                "requestBody": {
+                    "required": true,
+                    "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["lead", "title", "compact", "act"],
+                        "properties": {
+                            "lead": { "type": "string", "format": "uuid", "description": "The lead's chat" },
+                            "title": { "type": "string", "description": "The lead's name" },
+                            "compact": { "type": "boolean", "description": "Which team tools the answer names" },
+                            "act": { "type": "string", "enum": [
+                                "message", "interrupt", "stop", "resume", "diff", "clean", "permission"
+                            ] }
+                        }
+                    } } }
+                },
+                "responses": {
+                    "200": {
+                        "description": "What came of it: `ok` with words for the lead, or `error` with why not",
+                        "content": { "application/json": { "schema": {
+                            "type": "object",
+                            "properties": { "ok": { "type": "string" }, "error": { "type": "string" } }
+                        } } }
+                    },
+                    "400": { "description": "That is no chat" },
+                    "403": { "description": "The caller is not another machine" }
+                }
+            }
+        },
         "/moves/expect": {
             "post": {
                 "operationId": "expectMove",

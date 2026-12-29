@@ -541,7 +541,9 @@ impl Store {
                 session.updated_at = crate::now_ms();
             }
             self.forget_process(id);
-            if mid_turn {
+            // One from another machine that never got its brief has nobody
+            // there to tell its lead either.
+            if mid_turn || self.unbriefed_for_another(id) {
                 cut_off.push(*id);
             }
         }
@@ -551,8 +553,20 @@ impl Store {
         Ok(!crashed.is_empty())
     }
 
+    /// Whether a chat is a worker whose lead is on another machine.
+    fn led_from_elsewhere(&self, worker: &Session) -> bool {
+        let lead = worker.parent.as_ref().and_then(|parent| parent.device);
+        lead.is_some() && lead != self.state.this_device
+    }
+
+    fn unbriefed_for_another(&self, id: &SessionId) -> bool {
+        let worker = self.state.sessions.get(id);
+        worker.is_some_and(|w| w.next_turn == 0 && self.led_from_elsewhere(w))
+    }
+
     /// The chat that started a worker waits for its report, and a worker cut
-    /// off by a crash sends none: say so in the lead's queue.
+    /// off by a crash sends none: say so in the lead's queue, or in the
+    /// worker's own chat when its lead is on another machine.
     fn tell_lead_of_cut_off(&mut self, worker: &SessionId) -> Result<(), StoreError> {
         let Some(session) = self.state.sessions.get(worker) else {
             return Ok(());
@@ -564,6 +578,19 @@ impl Store {
             .title
             .clone()
             .unwrap_or_else(|| "Untitled chat".to_string());
+        let text = format!(
+            "Report from your worker \"{title}\" (id {worker}): it was cut off before it finished, because RMA stopped. What it did until then is in its chat."
+        );
+        if self.led_from_elsewhere(session) {
+            let turn = session.next_turn.saturating_sub(1);
+            let said = EventPayload::WorkerReport {
+                turn,
+                text,
+                note: false,
+                message: None,
+            };
+            return self.append(*worker, said).map(|_| ());
+        }
         let Some((mut queue, synced)) = self
             .state
             .sessions
@@ -575,9 +602,7 @@ impl Store {
         };
         queue.push(QueuedMessage {
             id: uuid::Uuid::new_v4().to_string(),
-            text: format!(
-                "Report from your worker \"{title}\" (id {worker}): it was cut off before it finished, because RMA stopped. What it did until then is in its chat."
-            ),
+            text,
             at: crate::now_ms(),
             origin: Some(Origin {
                 kind: "agent".into(),

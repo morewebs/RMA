@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use super::history::{Dated, travels};
 use super::repo::Repo;
 use crate::plugins::hex;
+use crate::supervisor::team::far::Order;
 
 const MAGIC: &[u8; 8] = b"RMAMOVE1";
 const MAX_MANIFEST: u64 = 4 * 1024 * 1024;
@@ -75,6 +76,9 @@ pub(super) struct Manifest {
     /// Bytes of history, one event a line.
     pub history: u64,
     pub pictures: Vec<Picture>,
+    /// It is a worker, and this is its task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Order>,
 }
 
 /// Writes all but the commits, which git adds to the end.

@@ -10,6 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use openremote_core::SessionId;
 use openremote_machine::git::{Links, in_main};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
@@ -159,6 +160,56 @@ pub(super) async fn survey(folder: &Path) -> Result<Source, Trouble> {
         },
         trail: trail.lines().map(str::to_string).collect(),
         load,
+        top,
+    })
+}
+
+/// The commit a worker starts from, and what of the project stays behind.
+pub(super) struct Glance {
+    pub top: PathBuf,
+    pub repo: Repo,
+    pub trail: Vec<String>,
+    pub uncommitted: usize,
+    pub lfs: bool,
+}
+
+/// Looks at the folder of a chat that starts a worker elsewhere. Only commits
+/// go along: `base`, or the one it is at.
+pub(super) async fn glance(folder: &Path, base: Option<&str>) -> Result<Glance, Trouble> {
+    let place = git_place::place(folder).filter(|_| git_place::root(folder).is_some());
+    let place = place.ok_or_else(|| {
+        Trouble::Failed(
+            "This folder is not in a Git repository, so its files cannot go to another machine. Start the worker here."
+                .into(),
+        )
+    })?;
+    let top = place.root;
+    let commit = format!("{}^{{commit}}", base.unwrap_or("HEAD"));
+    let head = line(&top, &["rev-parse", "--verify", "-q", &commit]).await;
+    let head = head.ok_or_else(|| {
+        Trouble::Failed(match base {
+            Some(base) => format!("There is no commit or branch \"{base}\" in this repository."),
+            None => "This repository has no commit yet, and only commits go to another machine. Commit first.".into(),
+        })
+    })?;
+    let status = ["--no-optional-locks", "status", "--porcelain"];
+    let uncommitted = ask(&top, &status).await?.lines().count();
+    let trail = ask(&top, &["rev-list", TRAIL, &head]).await?;
+    let origin = line(&top, &["remote", "get-url", "origin"]).await;
+    let inside = folder.strip_prefix(&top).unwrap_or(Path::new(""));
+    let inside: Vec<_> = inside.iter().map(|part| part.to_string_lossy()).collect();
+    let named = place.main.file_name().or(top.file_name());
+    Ok(Glance {
+        repo: Repo {
+            name: named.map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+            origin: origin.map(|url| without_password(&url)),
+            head,
+            branch: place.branch,
+            inside: inside.join("/"),
+        },
+        trail: trail.lines().map(str::to_string).collect(),
+        uncommitted,
+        lfs: uses_lfs(&top, &["ls-files", "--", ":(attr:filter=lfs)"], None).await,
         top,
     })
 }
@@ -321,6 +372,10 @@ pub(super) async fn pack(top: &Path, work: &Work, out: File) -> Result<(), Troub
     if let Some(have) = &work.have {
         wanted.push_str(&format!("^{have}\n"));
     }
+    Ok(write_pack(top, wanted, out).await?)
+}
+
+async fn write_pack(top: &Path, wanted: String, out: File) -> Result<(), String> {
     let args = [
         "pack-objects",
         "--revs",
@@ -567,6 +622,171 @@ pub(super) async fn place(
         branch,
         laid,
     })
+}
+
+/// Takes in the commits of a worker's project, and leaves the files that are
+/// here as they are. The project's main folder, and what was made for it.
+pub(super) async fn ready(
+    work: &Work,
+    lands: Lands,
+    commits: File,
+    begun: impl Fn(&Laid) -> Result<(), String>,
+) -> Result<(PathBuf, Option<Laid>), String> {
+    if !is_sha(&work.repo.head) || work.changes.is_some() {
+        return Err("the parcel names no commit".into());
+    }
+    let folder = lands.folder;
+    if lands.how != How::New {
+        take_in(&folder, work, commits).await?;
+        return Ok((folder, None));
+    }
+    let branch = work.repo.branch.as_deref();
+    let branch = branch.and_then(|name| chat_git::valid_branch(name).ok());
+    let laid = Laid {
+        how: How::New,
+        top: folder.clone(),
+        record: None,
+        head: work.repo.head.clone(),
+        changes: None,
+    };
+    make_folder(&folder)?;
+    let made = async {
+        begun(&laid)?;
+        fill(&folder, work, branch, commits).await
+    };
+    if let Err(why) = made.await {
+        laid.take_back().await;
+        return Err(why);
+    }
+    Ok((folder, Some(laid)))
+}
+
+impl Repo {
+    /// The folder of the chat inside the repository, if it is one.
+    pub fn inside(&self) -> PathBuf {
+        let inside = Path::new(&self.inside);
+        let mut parts = inside.components();
+        if parts.all(|part| matches!(part, Component::Normal(_))) {
+            inside.to_path_buf()
+        } else {
+            PathBuf::new()
+        }
+    }
+}
+
+// ---- A worker's work, on its way back ----
+
+/// Where a worker is: its commit, and one on top for what it did not commit.
+pub(super) async fn tip(data_dir: &Path, top: &Path) -> Result<(String, Option<String>), String> {
+    let head = line(top, &["rev-parse", "--verify", "-q", "HEAD"]).await;
+    let head = head.ok_or("its worktree is at no commit")?;
+    let changes = changes(data_dir, top, &head).await?;
+    Ok((head, changes))
+}
+
+/// Writes the commits up to `tip` that are not in `have` to `out`.
+pub(super) async fn pack_since(
+    top: &Path,
+    tip: &str,
+    have: &[String],
+    out: File,
+) -> Result<(), String> {
+    let mut wanted = format!("{tip}\n");
+    for sha in have.iter().filter(|sha| is_sha(sha)) {
+        // One that was tidied away here cannot be left out.
+        let commit = format!("{sha}^{{commit}}");
+        if ask(top, &["cat-file", "-e", &commit]).await.is_ok() {
+            wanted.push_str(&format!("^{sha}\n"));
+        }
+    }
+    write_pack(top, wanted, out).await
+}
+
+fn kept_as(worker: &SessionId) -> String {
+    format!("refs/rma/workers/{worker}")
+}
+
+/// The commit a worker's work was at when it last came here.
+pub(super) async fn last_brought(main: &Path, worker: &SessionId) -> Option<String> {
+    let args = ["rev-parse", "--verify", "-q", &kept_as(worker)];
+    let said = git(main, &in_main(main, &args), With::default()).await;
+    said.ok()
+        .map(|sha| sha.trim().to_string())
+        .filter(|sha| is_sha(sha))
+}
+
+/// Takes in a worker's commits up to `tip`, and puts them on `branch` unless
+/// that is somebody else's here. What to look at, and whether it is a branch.
+pub(super) async fn bring_in(
+    main: &Path,
+    worker: &SessionId,
+    tip: &str,
+    branch: Option<&str>,
+    commits: Option<File>,
+) -> Result<(String, bool), String> {
+    if !is_sha(tip) {
+        return Err("it named no commit".into());
+    }
+    let run = async |args: &[&str]| git(main, &in_main(main, args), With::default()).await;
+    if let Some(commits) = commits {
+        let with = With {
+            input: Some(commits),
+            ..With::default()
+        };
+        let args = in_main(main, &["index-pack", "--stdin", "--fix-thin"]);
+        git(main, &args, with).await?;
+    }
+    run(&["rev-list", "--objects", "--quiet", tip, "--not", "--all"])
+        .await
+        .map_err(|_| "some of its commits did not come along".to_string())?;
+    let before = last_brought(main, worker).await;
+    let kept = kept_as(worker);
+    run(&["update-ref", &kept, tip]).await?;
+    let Some(branch) = branch.and_then(|name| chat_git::valid_branch(name).ok()) else {
+        return Ok((kept, false));
+    };
+    let full = format!("refs/heads/{branch}");
+    let at = run(&["rev-parse", "--verify", "-q", &full]).await.ok();
+    let at = at.map(|sha| sha.trim().to_string());
+    if at.as_deref() == Some(tip) {
+        return Ok((branch, true));
+    }
+    let nothing = "0".repeat(tip.len());
+    let ours = match &at {
+        None => Some(nothing.as_str()),
+        // Where RMA put it, and nobody has it checked out.
+        Some(at) if before.as_ref() == Some(at) => {
+            let used = run(&["worktree", "list", "--porcelain"]).await?;
+            let used = used.lines().any(|l| l == format!("branch {full}"));
+            (!used).then_some(at.as_str())
+        }
+        Some(_) => None,
+    };
+    let Some(was) = ours else {
+        return Ok((kept, false));
+    };
+    match run(&["update-ref", &full, tip, was]).await {
+        Ok(_) => Ok((branch, true)),
+        Err(_) => Ok((kept, false)),
+    }
+}
+
+/// Lets go of the work of a worker that is gone, if a branch has it.
+pub(super) async fn let_go(main: &Path, worker: &SessionId) {
+    let Some(tip) = last_brought(main, worker).await else {
+        return;
+    };
+    let run = async |args: &[&str]| git(main, &in_main(main, args), With::default()).await;
+    let args = [
+        "for-each-ref",
+        "--count=1",
+        "--contains",
+        &tip,
+        "refs/heads",
+    ];
+    if run(&args).await.is_ok_and(|on| !on.trim().is_empty()) {
+        let _ = run(&["update-ref", "-d", &kept_as(worker), &tip]).await;
+    }
 }
 
 /// Whether a file that the changes add is there already. Git ignores it

@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-331 rows: 5 Sync, 268 Machine, 54 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+332 rows: 5 Sync, 268 Machine, 55 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier
@@ -398,6 +398,7 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `GET /sessions/{id}/move` | Chat | follow that move | follow a private chat's (404) |
 | `DELETE /sessions/{id}/move` | Chat | call off a move that has not arrived | undo one that has, or that may have (409) |
 | `POST /sessions/{id}/move/stay` | Chat | go on here with a chat that moved, or whose move has no known end because the other machine does not answer | touch the chat on the other machine |
+| `POST /sessions/{id}/as-lead` | Chat | do to a worker what its lead's agent does with its team tools: send it a message, interrupt it, stop it and the workers under it, resume it, read its diff, remove its worktree, or give it the permission its lead was given. The caller is taken from the connection, never from the body, and the worker must have been started from that device | touch a chat that device did not start as a worker, or one of a team that began here; be called by this computer itself (403); send a file or a folder |
 | `GET /sessions/{id}/file` | Chat | read one file inside the folder of a synced chat running here, for a preview: a picture, a PDF, or text, up to 10 MB | reach a file outside that folder, also through a link in it (links are followed before the check, `media.rs`), a network path, a secrets file (`.env*`, private keys) or anything in `.git`, or read from a private chat (404) |
 | `GET /sessions/{id}/git` | Chat | read the git status of a synced chat's own folder: branch, upstream, ahead and behind, changed files, the remote (its URL without credentials), and the chat's RMA worktree | name a folder (the chat's own is the only one), or read a private chat (404) |
 | `GET /sessions/{id}/git/diff` | Chat | read the diff of that folder against `HEAD`, untracked files included, through a copy of the index (the staging area is untouched), capped at 512 KB | name a folder, or change anything |
@@ -529,7 +530,7 @@ and a bookmark deletion are driven end to end in `tests/e2e_browser_sync.rs`.
 
 Next to requests, a device of the account can open a channel: bytes both ways, for as long as both
 sides want. It arrives at `DaemonHost::channel` (`host.rs`), past `peer_gate`, so each kind checks for
-itself. There are two kinds.
+itself. There are three kinds.
 
 - `port` (`features/sites/serve.rs`) connects the device to a port on this computer's own loopback
   address, so that the owner sees a dev server that runs here. It first asks what the Machine tier asks:
@@ -546,6 +547,14 @@ itself. There are two kinds.
   the project among the folders it already has, or makes a new one beside them, and never writes over
   files that are there. What arrives is checked against its size and its hash first. The chat uses this computer's own
   sign-ins. Each arrival goes in the audit log.
+- `worker` (`features/moves/workers.rs`) takes in a worker that an agent on another device of the account starts
+  here, and gives that device the worker's commits back. It asks what the Machine tier asks, with no exception
+  for a computer that is no machine. The worker arrives the way a chat does, with the project's commits and its task,
+  and without a history or uncommitted changes. It always works in a worktree of its own, never in a folder that was
+  here. Its permission comes from the lead's machine, which gives a worker no more than its lead has; a device that may
+  start chats here could choose the same itself. Its work goes only to the device it was started from. That
+  device asks its own user before an agent there uses this computer for the first time. Each arrival goes in the
+  audit log.
 
 The other end is local only: `POST /sites` listens on the asking computer's loopback address, and is not a
 row. While a site is open, every program on that computer can reach it, as with a dev server of its

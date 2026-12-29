@@ -127,7 +127,9 @@ impl CloudHost for DaemonHost {
         };
         if header["op"] == crate::features::sites::OP {
             crate::features::sites::serve(&app, &peer, &header, channel);
-        } else if header["op"] == crate::features::moves::OP {
+        } else if header["op"] == crate::features::moves::OP
+            || header["op"] == crate::features::moves::WORKER
+        {
             crate::features::moves::serve(&app, &peer, &header, channel);
         } else {
             channel.sender.refuse("not supported");

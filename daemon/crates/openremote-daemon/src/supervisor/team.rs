@@ -28,9 +28,11 @@ use tokio::sync::Notify;
 use super::{ReadPage, Supervisor, SupervisorError, lock_recovering};
 
 mod diff;
+pub(crate) mod far;
 mod worktrees;
 
 pub use diff::DiffAsk;
+use far::LeadAct;
 
 /// A final report pushed into the lead's conversation. The original
 /// message stays in the worker transcript.
@@ -95,6 +97,9 @@ pub struct TeamSettings {
     /// named runs workers with the permission of the chat that starts them,
     /// or with its own default where it has no such mode.
     pub permissions: BTreeMap<String, String>,
+    /// Whether agents may start workers on the user's other machines, by the
+    /// machine's id. The user is asked about one that is not named.
+    pub machines: BTreeMap<String, bool>,
     /// Workers under one lead may message each other.
     pub sideways: bool,
     /// Default worker workspace isolation (`"inherit"` or `"worktree"`).
@@ -119,6 +124,7 @@ impl Default for TeamSettings {
             stop_with_lead: true,
             harnesses: Vec::new(),
             permissions: BTreeMap::new(),
+            machines: BTreeMap::new(),
             sideways: false,
             default_workspace: default_workspace_mode(),
             auto_clean_worktrees: false,
@@ -249,6 +255,25 @@ impl TeamSettings {
                                 word.as_str()
                                     .map(|w| (harness.clone(), w.to_string()))
                                     .ok_or("permissions names a word per harness")
+                            })
+                            .collect::<Result<_, _>>()?
+                    }
+                }
+                "machines" => {
+                    next.machines = if reset {
+                        BTreeMap::new()
+                    } else {
+                        let named = value
+                            .as_object()
+                            .ok_or("machines says true or false per machine")?;
+                        named
+                            .iter()
+                            .filter(|(_, allowed)| !allowed.is_null())
+                            .map(|(machine, allowed)| {
+                                allowed
+                                    .as_bool()
+                                    .map(|allowed| (machine.clone(), allowed))
+                                    .ok_or("machines says true or false per machine")
                             })
                             .collect::<Result<_, _>>()?
                     }
@@ -488,6 +513,10 @@ pub(super) struct Team {
     /// Worker starts by the chat that asked and the key it asked by, under
     /// way or ended within `RETRY_WINDOW`: asking again finds them.
     starts: StdMutex<HashMap<(SessionId, String), Arc<Start>>>,
+    /// Workers on their way to another machine, each after its lead.
+    leaving: StdMutex<Vec<(SessionId, SessionId)>>,
+    /// What this machine has told its leads of their workers elsewhere.
+    told: far::Told,
 }
 
 /// A team's turn to start a worker: its other starts wait until it ends.
@@ -560,8 +589,9 @@ struct Start {
 /// What a start has come to.
 #[derive(Clone, Debug)]
 enum Progress {
-    /// Waiting for its team's turn, checking, or preparing the folder.
-    Pending,
+    /// Waiting for its team's turn, checking, or preparing the folder: what
+    /// its caller is told of it.
+    Pending(String),
     /// The worker is recorded and its App is starting: the answer so far.
     Created(Value),
     /// The start ended, with the worker it made if it made one.
@@ -571,7 +601,7 @@ enum Progress {
 impl Start {
     fn new() -> Self {
         Self {
-            progress: tokio::sync::watch::Sender::new(Progress::Pending),
+            progress: tokio::sync::watch::Sender::new(Progress::Pending(STILL_QUEUED.into())),
             heard: AtomicBool::new(false),
             report: StdMutex::new(None),
             ended: StdMutex::new(None),
@@ -581,6 +611,11 @@ impl Start {
     /// Still worth finding: under way, or ended within `RETRY_WINDOW`.
     fn lasts(&self) -> bool {
         lock_recovering(&self.ended).is_none_or(|at| at.elapsed() < RETRY_WINDOW)
+    }
+
+    /// There is no worker yet, and `note` says why.
+    fn goes_on(&self, note: String) {
+        self.progress.send_replace(Progress::Pending(note));
     }
 
     fn created(&self, answer: Value) {
@@ -638,7 +673,6 @@ enum Begun {
 struct Recorded {
     new: super::NewChat,
     lead: Session,
-    settings: TeamSettings,
     depth: u32,
     harness: Harness,
     title: String,
@@ -646,6 +680,31 @@ struct Recorded {
     worker_workspace: Option<PathBuf>,
     created_wt: Option<WorktreeCreated>,
     data_dir: PathBuf,
+}
+
+/// Who a worker works for and on what, as its brief says it.
+struct Hired<'a> {
+    lead: SessionId,
+    lead_title: &'a str,
+    /// The lead's App, as people know it.
+    lead_app: &'a str,
+    /// The worker's own App.
+    app: &'a str,
+    workspace: Option<&'a Path>,
+    branch: Option<&'a str>,
+    /// How deep the worker is in its team.
+    depth: u32,
+    /// The machine its lead is on when that is another one, and whether files
+    /// kept with Git LFS are missing from its folder.
+    apart: Option<(&'a str, bool)>,
+    brief: &'a str,
+}
+
+/// Why a recorded worker did not come to work.
+enum Unstarted {
+    /// It was stopped, with its team or by itself.
+    Stopped,
+    Failed(String),
 }
 
 /// Take back the worktree a start made for a worker that did not come to
@@ -682,6 +741,8 @@ impl Team {
             stop_seq: AtomicU64::new(0),
             tree_stops: StdMutex::new(HashMap::new()),
             starts: StdMutex::new(HashMap::new()),
+            leaving: StdMutex::new(Vec::new()),
+            told: far::Told::open(dir),
         }
     }
 }
@@ -711,6 +772,16 @@ pub struct SpawnRequest {
     pub start_id: Option<String>,
     #[serde(default)]
     pub machine: Option<String>,
+}
+
+/// A message of one agent to another, and how it reaches it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Sent {
+    text: String,
+    steer: bool,
+    release: bool,
+    /// Whether the sender leads the one it is for.
+    own: bool,
 }
 
 /// The chats of one team, as a snapshot: who is whose.
@@ -1137,7 +1208,7 @@ impl Supervisor {
                 .unwrap_or(answer)),
             Progress::Done(_, result) => result,
             Progress::Created(answer) => Ok(answer.to_string()),
-            Progress::Pending => Ok(json!({"status": "queued", "note": STILL_QUEUED}).to_string()),
+            Progress::Pending(note) => Ok(json!({"status": "queued", "note": note}).to_string()),
         }
     }
 
@@ -1328,6 +1399,20 @@ impl Supervisor {
         began: u64,
         start: &Start,
     ) -> (Option<SessionId>, Result<String, String>) {
+        match self.far_machine(request.machine.as_deref()) {
+            Ok(None) => {}
+            Ok(Some(machine)) => {
+                let sent = self.start_far(caller, &request, start_id, began, start, &machine);
+                return match sent.await {
+                    Ok((worker, answer)) => (Some(worker), Ok(answer)),
+                    Err(why) => {
+                        start.report_failure(self.refusal_report(caller, &request, &why));
+                        (None, Err(why))
+                    }
+                };
+            }
+            Err(refused) => return (None, Err(refused)),
+        }
         let begun = match self.begin_start(caller, &request, start_id, began).await {
             Ok(Begun::Replayed(worker, answer)) => return (Some(worker), Ok(answer)),
             Ok(Begun::Recorded(begun)) => *begun,
@@ -1339,7 +1424,6 @@ impl Supervisor {
         let Recorded {
             new,
             lead,
-            settings,
             depth,
             harness,
             title,
@@ -1377,40 +1461,66 @@ impl Supervisor {
         );
         start.created(starting);
 
-        let worker = match self.start_new_chat(new).await {
-            Ok(session) => session,
-            Err(e) => {
-                drop_worktree(&data_dir, created_wt.as_ref()).await;
-                let why = format!("The worker could not be created: {e}");
-                start.report_failure(self.start_report(&worker_id, &title, &harness, &why));
-                return (Some(worker_id), Err(why));
-            }
+        let hired = Hired {
+            lead: *caller,
+            lead_title: &name_of(&lead),
+            lead_app: &self.harness_name(&lead.harness),
+            app: &harness.name,
+            workspace: worker_workspace.as_deref(),
+            branch: created_wt.as_ref().map(|wt| wt.branch.as_str()),
+            depth: depth + 1,
+            apart: None,
+            brief: request.brief.trim(),
         };
         // A stop of its team that came while it started: one that found it
         // starting (its App is gone already), or one too early to see it.
-        let lead_gone = self.session(caller).map_or(true, |s| !s.status.is_alive());
-        let team_stopped = worker.status == SessionStatus::Stopped
-            || self.branch_stopped_since(caller, began)
-            || (lead_gone && self.team_settings().stop_with_lead);
-        if team_stopped {
+        let stopped = || {
+            let lead_gone = self.session(caller).map_or(true, |s| !s.status.is_alive());
+            self.branch_stopped_since(caller, began)
+                || (lead_gone && self.team_settings().stop_with_lead)
+        };
+        let Err(why) = self.bring_worker_up(new, &hired, &stopped).await else {
+            return (Some(worker_id), Ok(answer.to_string()));
+        };
+        drop_worktree(&data_dir, created_wt.as_ref()).await;
+        let why = match why {
+            Unstarted::Stopped => stopped_while_starting(&title),
+            Unstarted::Failed(why) => {
+                start.report_failure(self.start_report(&worker_id, &title, &harness.name, &why));
+                why
+            }
+        };
+        (Some(worker_id), Err(why))
+    }
+
+    /// Start a recorded worker's App and give it its brief. `stopped` says
+    /// whether the user stopped its team meanwhile. A worker that does not
+    /// come to work is left stopped or failed, and its worktree to the caller.
+    async fn bring_worker_up(
+        self: &Arc<Self>,
+        new: super::NewChat,
+        hired: &Hired<'_>,
+        stopped: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<(), Unstarted> {
+        let worker = self
+            .start_new_chat(new)
+            .await
+            .map_err(|e| Unstarted::Failed(format!("The worker could not be created: {e}")))?;
+        if worker.status == SessionStatus::Stopped || stopped() {
             if worker.status.is_alive() {
                 let _ = self.stop_only(&worker.id).await;
             }
-            drop_worktree(&data_dir, created_wt.as_ref()).await;
-            return (Some(worker_id), Err(stopped_while_starting(&title)));
+            return Err(Unstarted::Stopped);
         }
         if !worker.status.is_alive() {
-            drop_worktree(&data_dir, created_wt.as_ref()).await;
-            let why = format!(
+            return Err(Unstarted::Failed(format!(
                 "The {} worker could not start: {}. It is in the user's chat list as a failed chat.",
-                harness.name,
+                hired.app,
                 worker
                     .last_error
                     .as_deref()
                     .unwrap_or("its harness did not start")
-            );
-            start.report_failure(self.start_report(&worker_id, &title, &harness, &why));
-            return (Some(worker_id), Err(why));
+            )));
         }
         // Pi and Grok ask before `agents_act`, and nobody watches a worker: it
         // is briefed with `rma-cli team`.
@@ -1419,28 +1529,30 @@ impl Supervisor {
                 Ok(entry) => entry.driver.lock().await.rides_mcp(),
                 Err(_) => false,
             };
+        let settings = self.team_settings();
         // A worker the user runs read-only starts and messages no one.
         let acts = !read_only(&worker);
         let words = worker_brief(
-            &name_of(&lead),
-            &self.harness_name(&lead.harness),
-            worker_workspace.as_deref(),
-            created_wt.as_ref().map(|wt| wt.branch.as_str()),
+            hired,
             // What this worker really has: the team tools ride MCP on
             // harnesses that carry it, and `rma-cli team` works in any shell.
             BriefTools {
                 report: settings.tools,
                 rides_mcp,
-                spawn: acts && settings.tools && depth + 1 < settings.max_depth,
-                sideways: acts && rides_mcp && settings.tools && settings.sideways,
+                spawn: acts && settings.tools && hired.depth < settings.max_depth,
+                // Those beside it are on its lead's machine.
+                sideways: acts
+                    && rides_mcp
+                    && settings.tools
+                    && settings.sideways
+                    && hired.apart.is_none(),
                 compact: settings.compact_tools,
             },
-            request.brief.trim(),
         );
         let origin = Origin {
             kind: "agent".into(),
-            chat: *caller,
-            title: name_of(&lead),
+            chat: hired.lead,
+            title: hired.lead_title.to_string(),
             report: false,
             note: false,
             message: None,
@@ -1448,16 +1560,14 @@ impl Supervisor {
         if let Err(e) = self.prompt_from(&worker.id, &words, &origin).await {
             // A worker with no brief is no worker.
             let _ = self.stop_only(&worker.id).await;
-            drop_worktree(&data_dir, created_wt.as_ref()).await;
-            if self.branch_stopped_since(caller, began) {
-                return (Some(worker_id), Err(stopped_while_starting(&title)));
+            if stopped() {
+                return Err(Unstarted::Stopped);
             }
-            let why =
-                format!("The worker started but could not take its brief ({e}); it was stopped.");
-            start.report_failure(self.start_report(&worker_id, &title, &harness, &why));
-            return (Some(worker_id), Err(why));
+            return Err(Unstarted::Failed(format!(
+                "The worker started but could not take its brief ({e}); it was stopped."
+            )));
         }
-        (Some(worker_id), Ok(answer.to_string()))
+        Ok(())
     }
 
     /// What the lead hears of a start that was refused after its call had been
@@ -1482,19 +1592,12 @@ impl Supervisor {
 
     /// What the lead hears of a start that failed once its worker existed,
     /// when nobody was there to answer.
-    fn start_report(
-        &self,
-        worker: &SessionId,
-        title: &str,
-        harness: &Harness,
-        why: &str,
-    ) -> Pending {
+    fn start_report(&self, worker: &SessionId, title: &str, app: &str, why: &str) -> Pending {
         Pending {
             from: *worker,
             title: title.to_string(),
             text: format!(
-                "Report from your worker \"{title}\" ({}, id {worker}): its start failed. {why} Investigate the failure or ask the user rather than blindly retrying.",
-                harness.name
+                "Report from your worker \"{title}\" ({app}, id {worker}): its start failed. {why} Investigate the failure or ask the user rather than blindly retrying."
             ),
             queueable: true,
             note: false,
@@ -1530,68 +1633,13 @@ impl Supervisor {
         // Read now, not when the start was asked for: a limit the user
         // lowered while it waited its turn holds for it.
         let settings = self.team_settings();
-        if !settings.tools {
-            return Err("Team tools are turned off in Settings > Worker chats.".into());
-        }
-        let lead = self.live_caller(caller)?;
-        refuse_read_only(&lead, "start workers")?;
-        if self.branch_stopped_since(caller, began) {
-            return Err(STOPPED_BEFORE_START.into());
-        }
+        let lead = self.may_start(caller, began, &settings)?;
         let tree = Tree::new(self.sessions());
-        if let Some(ref key) = start_id {
-            if let Some(existing) = tree
-                .children
-                .get(caller)
-                .into_iter()
-                .flatten()
-                .filter_map(|id| tree.get(id))
-                .find(|s| s.parent.as_ref().and_then(|p| p.start_id.as_deref()) == Some(key))
-            {
-                return Ok(Begun::Replayed(existing.id, self.replay_answer(existing)));
-            }
-        }
-        if let Some(machine) = request
-            .machine
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-        {
-            let is_local = machine.eq_ignore_ascii_case("local")
-                || machine.eq_ignore_ascii_case("this")
-                || machine == self.this_machine.to_string()
-                || self.with_store(|s| {
-                    s.machines().iter().any(|m| {
-                        m.this_machine
-                            && (m.name.eq_ignore_ascii_case(machine) || m.id.to_string() == machine)
-                    })
-                });
-            if !is_local {
-                return Err(format!(
-                    "Workers start on this machine only, for now, so \"{machine}\" cannot take one. Leave machine out, or pass \"local\"."
-                ));
-            }
+        if let Some(existing) = started_as(&tree, caller, start_id.as_deref()) {
+            return Ok(Begun::Replayed(existing.id, self.replay_answer(existing)));
         }
         let depth = tree.depth(caller);
-        if depth >= settings.max_depth {
-            return Err(format!(
-                "You cannot start workers: you are {} here, and the user's limit is {} deep (Settings > Worker chats). Do the work yourself, or say in your report what you need.",
-                if depth == 0 {
-                    "at the top of a team".to_string()
-                } else {
-                    format!("{depth} step(s) below the user's own chat")
-                },
-                settings.max_depth
-            ));
-        }
-        if request.brief.trim().is_empty() {
-            return Err("A worker needs a brief: write what it should do and what to put in its final message.".into());
-        }
-        if request.brief.chars().count() > BRIEF_LIMIT {
-            return Err(format!(
-                "The brief is longer than {BRIEF_LIMIT} characters. Write what the worker needs to start, and point it at files for the rest."
-            ));
-        }
+        refuse_start(request, depth, &settings)?;
         let explicit_ws = request
             .workspace
             .as_deref()
@@ -1620,51 +1668,8 @@ impl Supervisor {
             }
         };
         let harness = self.worker_harness(&request.harness, &settings, &lead)?;
-        // The limits, each saying what to do instead.
-        let alive = |s: &&Session| s.status.is_alive();
-        let mine = tree
-            .children
-            .get(caller)
-            .into_iter()
-            .flatten()
-            .filter_map(|c| tree.get(c))
-            .filter(alive)
-            .count() as u32;
-        if mine >= settings.max_children {
-            return Err(children_limit(mine, &settings));
-        }
-        let root = tree.root(caller);
-        let running = tree.descendants(&root).into_iter().filter(alive).count() as u32;
-        if running >= settings.max_live {
-            return Err(self.team_limit(&tree, caller, running, &settings));
-        }
-        // A worker runs with the word the user set for its harness, else with
-        // what the user gave its lead; a lead can name it but never change it.
-        let permission = self
-            .worker_permission(&harness, &settings)
-            .or_else(|| self.leads_permission(&lead, &harness));
-        if let Some(asked) = request
-            .permission
-            .as_deref()
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-        {
-            let allowed = permission
-                .clone()
-                .or_else(|| harness.default_permission.clone());
-            if allowed.as_deref() != Some(asked) {
-                return Err(match allowed {
-                    Some(word) => format!(
-                        "Workers on {} run with \"{word}\", which the user chose; you cannot give one \"{asked}\". Leave permission out.",
-                        harness.id
-                    ),
-                    None => format!(
-                        "{} has no permission words to choose from. Leave permission out.",
-                        harness.name
-                    ),
-                });
-            }
-        }
+        self.refuse_crowd(&tree, caller, &settings)?;
+        let permission = self.permission_for(request, &lead, &harness, &settings)?;
         let account = worker_account(&lead, &harness.id);
         let (model, effort) = self
             .check_model(
@@ -1743,7 +1748,6 @@ impl Supervisor {
         Ok(Begun::Recorded(Box::new(Recorded {
             new,
             lead,
-            settings,
             depth,
             harness,
             title,
@@ -1752,6 +1756,95 @@ impl Supervisor {
             created_wt,
             data_dir,
         })))
+    }
+
+    /// The chat that starts a worker, if it may start any now.
+    fn may_start(
+        &self,
+        caller: &SessionId,
+        began: u64,
+        settings: &TeamSettings,
+    ) -> Result<Session, String> {
+        if !settings.tools {
+            return Err("Team tools are turned off in Settings > Worker chats.".into());
+        }
+        let lead = self.live_caller(caller)?;
+        refuse_read_only(&lead, "start workers")?;
+        if self.branch_stopped_since(caller, began) {
+            return Err(STOPPED_BEFORE_START.into());
+        }
+        Ok(lead)
+    }
+
+    /// How many workers run under `lead`, and agents in the team it is in.
+    /// Those on their way to another machine count too.
+    fn running(&self, tree: &Tree, lead: &SessionId) -> (u32, u32) {
+        let alive = |s: &&Session| s.status.is_alive();
+        let root = tree.root(lead);
+        let beside = tree.children.get(lead).into_iter().flatten();
+        let mut beside = beside.filter_map(|c| tree.get(c)).filter(alive).count();
+        let mut all = tree.descendants(&root).into_iter().filter(alive).count();
+        for (its_lead, worker) in lock_recovering(&self.team.leaving).iter() {
+            if tree.get(worker).is_none() && tree.root(its_lead) == root {
+                all += 1;
+                beside += usize::from(its_lead == lead);
+            }
+        }
+        (beside as u32, all as u32)
+    }
+
+    /// The limits, each saying what to do instead.
+    fn refuse_crowd(
+        &self,
+        tree: &Tree,
+        caller: &SessionId,
+        settings: &TeamSettings,
+    ) -> Result<(), String> {
+        let (mine, running) = self.running(tree, caller);
+        if mine >= settings.max_children {
+            return Err(children_limit(mine, settings));
+        }
+        if running >= settings.max_live {
+            return Err(self.team_limit(tree, caller, running, settings));
+        }
+        Ok(())
+    }
+
+    /// A worker runs with the word the user set for its harness, else with
+    /// what the user gave its lead; a lead can name it but never change it.
+    fn permission_for(
+        &self,
+        request: &SpawnRequest,
+        lead: &Session,
+        harness: &Harness,
+        settings: &TeamSettings,
+    ) -> Result<Option<String>, String> {
+        let permission = self
+            .worker_permission(harness, settings)
+            .or_else(|| self.leads_permission(lead, harness));
+        if let Some(asked) = request
+            .permission
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            let allowed = permission
+                .clone()
+                .or_else(|| harness.default_permission.clone());
+            if allowed.as_deref() != Some(asked) {
+                return Err(match allowed {
+                    Some(word) => format!(
+                        "Workers on {} run with \"{word}\", which the user chose; you cannot give one \"{asked}\". Leave permission out.",
+                        harness.id
+                    ),
+                    None => format!(
+                        "{} has no permission words to choose from. Leave permission out.",
+                        harness.name
+                    ),
+                });
+            }
+        }
+        Ok(permission)
     }
 
     /// `agents_list`: the caller's own team.
@@ -1776,6 +1869,17 @@ impl Supervisor {
                 self.harness_name(&parent.harness),
                 self.word_for(parent)
             ));
+        } else if let Some(link) = &me.parent {
+            let other = link.device.filter(|_| self.led_from_afar(me));
+            if let Some(machine) = other {
+                out.push(format!(
+                    "Lead: {}, on {}. It reads what you report and the last message of each of your turns.",
+                    link.chat,
+                    self.machine_state(&machine)
+                ));
+            }
+        }
+        if let Some(parent) = me.parent.as_ref().and_then(|p| tree.get(&p.chat)) {
             if settings.sideways {
                 let siblings: Vec<_> = tree
                     .children
@@ -1784,6 +1888,7 @@ impl Supervisor {
                     .flatten()
                     .filter(|id| *id != caller)
                     .filter_map(|id| tree.get(id))
+                    .filter(|sibling| self.within_reach(sibling))
                     .collect();
                 if !siblings.is_empty() {
                     out.push("Siblings you can message:".into());
@@ -2082,11 +2187,14 @@ impl Supervisor {
         let Some(parent) = worker.parent.as_ref() else {
             return Err("You have no lead to report to: this chat was started by the user. Say it in your reply instead.".into());
         };
-        let lead = self
-            .session(&parent.chat)
-            .ok()
-            .filter(|l| l.status.is_alive())
-            .ok_or("The chat that started you is not running any more. Finish your task and say the result in your final message.")?;
+        // A lead on another machine may be a chat this one has no copy of.
+        let lead = self.session(&parent.chat).ok();
+        if !lead
+            .as_ref()
+            .map_or(parent.device.is_some(), |l| l.status.is_alive())
+        {
+            return Err("The chat that started you is not running any more. Finish your task and say the result in your final message.".into());
+        }
         let text = text.trim();
         if text.is_empty() {
             return Err("A note needs words.".into());
@@ -2120,19 +2228,19 @@ impl Supervisor {
                 .map(|s| format!(" - {s}"))
                 .unwrap_or_default()
         );
-        self.deliver(
-            &lead.id,
-            Pending {
-                from: worker.id,
-                title: name_of(&worker),
-                text: format!("{head}\n\n{text}"),
-                queueable: true,
-                note: true,
-                message: None,
-            },
-        )
-        .await;
-        Ok(format!("Sent to \"{}\".", name_of(&lead)))
+        let note = Pending {
+            from: worker.id,
+            title: name_of(&worker),
+            text: format!("{head}\n\n{text}"),
+            queueable: true,
+            note: true,
+            message: None,
+        };
+        self.report_to_lead(&worker, note).await;
+        Ok(match lead {
+            Some(lead) => format!("Sent to \"{}\".", name_of(&lead)),
+            None => "Sent to your lead.".into(),
+        })
     }
 
     /// `agents_message`: words from the caller to a worker (or, where the
@@ -2156,7 +2264,6 @@ impl Supervisor {
         let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, true)?.clone();
-        let name = name_of(&target);
         let text = text.trim();
         if text.is_empty() {
             return Err("A message needs words.".into());
@@ -2177,10 +2284,42 @@ impl Supervisor {
         // Resuming and releasing a queue are for the worker's own leads,
         // never a sibling's.
         let own = tree.descendants(caller).iter().any(|s| s.id == target.id);
+        let sent = Sent {
+            text: text.to_string(),
+            steer,
+            release,
+            own,
+        };
+        if let Some(machine) = self.machine_of(&target) {
+            return self
+                .ask_far(caller, &target, machine, LeadAct::Message(sent))
+                .await;
+        }
+        let from = (*caller, name_of(&sender));
+        self.message_member(from, target, sent, settings.compact_tools)
+            .await
+    }
+
+    /// Give a worker or sibling on this machine a message `from` another chat
+    /// of its team.
+    async fn message_member(
+        self: &Arc<Self>,
+        from: (SessionId, String),
+        target: Session,
+        sent: Sent,
+        compact: bool,
+    ) -> Result<String, String> {
+        let Sent {
+            text,
+            steer,
+            release,
+            own,
+        } = sent;
+        let text = text.as_str();
+        let name = name_of(&target);
         if !target.status.is_alive() {
             // Resuming keeps the worker's conversation and worktree; only
             // the compact tools offer it.
-            let compact = settings.compact_tools;
             let next = match crate::team::how_to(compact, "resume").filter(|_| own) {
                 Some(resume) => {
                     format!("{resume} brings it back with its conversation, then message it")
@@ -2218,7 +2357,7 @@ impl Supervisor {
             .filter(|m| {
                 m.origin
                     .as_ref()
-                    .is_some_and(|o| o.chat == *caller && !o.report)
+                    .is_some_and(|o| o.chat == from.0 && !o.report)
             })
             .count();
         if !steer && !release && mine >= QUEUED_PER_SENDER {
@@ -2228,8 +2367,8 @@ impl Supervisor {
         }
         let origin = Origin {
             kind: "agent".into(),
-            chat: *caller,
-            title: name_of(&sender),
+            chat: from.0,
+            title: from.1,
             report: false,
             note: false,
             message: None,
@@ -2323,12 +2462,21 @@ impl Supervisor {
         let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, false)?.clone();
+        if let Some(machine) = self.machine_of(&target) {
+            return self
+                .ask_far(caller, &target, machine, LeadAct::Interrupt)
+                .await;
+        }
+        self.interrupt_member(&target).await
+    }
+
+    async fn interrupt_member(&self, target: &Session) -> Result<String, String> {
         self.interrupt(&target.id)
             .await
-            .map_err(|e| format!("Could not interrupt \"{}\": {e}", name_of(&target)))?;
+            .map_err(|e| format!("Could not interrupt \"{}\": {e}", name_of(target)))?;
         Ok(format!(
             "Interrupted \"{}\".{}",
-            name_of(&target),
+            name_of(target),
             self.held_note(&target.id)
         ))
     }
@@ -2374,29 +2522,62 @@ impl Supervisor {
                 target.id
             ));
         }
+        self.may_come_back(&tree, caller, &target, &settings)?;
+        let permission = settings.permissions.get(&target.harness).cloned();
+        if let Some(machine) = self.machine_of(&target) {
+            let act = LeadAct::Resume { permission };
+            return self.ask_far(caller, &target, machine, act).await;
+        }
+        self.resume_member(&target, permission, settings.compact_tools)
+            .await
+    }
+
+    /// Bring a stopped worker of this machine back, with no more permission
+    /// than `permission`, the word the user set for workers on its App.
+    async fn resume_member(
+        self: &Arc<Self>,
+        target: &Session,
+        permission: Option<String>,
+        compact: bool,
+    ) -> Result<String, String> {
         // A cleaned worker's folder is gone: its App would start nowhere.
         let data_dir = self.with_store(|s| s.dir().to_path_buf());
-        if let Ok(place) = worker_worktree(&data_dir, &target) {
+        if let Ok(place) = worker_worktree(&data_dir, target) {
             if !place.top.is_dir() {
                 return Err(match place.branch {
                     Some(branch) => format!(
                         "\"{}\"'s worktree was removed (branch {branch} kept), so it cannot resume. To go on with its work, spawn a new worker with base_branch \"{branch}\".",
-                        name_of(&target)
+                        name_of(target)
                     ),
                     None => format!(
                         "\"{}\"'s worktree was removed (its branch kept), so it cannot resume.",
-                        name_of(&target)
+                        name_of(target)
                     ),
                 });
             }
         }
-        self.may_come_back(&tree, caller, &target, &settings)?;
+        let apps = self.harnesses();
+        let app = apps.iter().find(|app| app.id == target.harness);
+        let word = app
+            .zip(permission)
+            .and_then(|(app, word)| known_word(app, &word));
+        if let Some(word) = word {
+            let had = target.permission_mode.as_deref();
+            if had != Some(word.as_str()) && !allows_less(had, &word) {
+                let change = openremote_harness::SessionSettings {
+                    permission_mode: Some(word),
+                    ..Default::default()
+                };
+                self.store_settings(&target.id, &change)
+                    .map_err(|e| format!("Could not resume \"{}\": {e}", name_of(target)))?;
+            }
+        }
         let resumed = self
             .resume(&target.id)
             .await
-            .map_err(|e| format!("Could not resume \"{}\": {e}", name_of(&target)))?;
+            .map_err(|e| format!("Could not resume \"{}\": {e}", name_of(target)))?;
         let next = if resumed.queue.is_empty() {
-            let message = crate::team::how_to(settings.compact_tools, "message");
+            let message = crate::team::how_to(compact, "message");
             format!(
                 " It does nothing until it gets a message: say what to go on with ({}).",
                 message.unwrap_or_default()
@@ -2415,8 +2596,7 @@ impl Supervisor {
     /// Whether a stopped worker may run again under the user's settings as
     /// they are now, as a new one could start: its App still allowed for
     /// workers, its depth within the limit, and room under its lead and in
-    /// its team. Its permission is brought down to what the user now sets
-    /// for workers on its App, where that allows less than it had.
+    /// its team.
     fn may_come_back(
         &self,
         tree: &Tree,
@@ -2425,14 +2605,28 @@ impl Supervisor {
         settings: &TeamSettings,
     ) -> Result<(), String> {
         let name = name_of(target);
-        let harness = self
-            .worker_harness(&target.harness, settings, target)
-            .map_err(|why| {
-                format!(
-                    "\"{name}\" runs on {}, which workers cannot use now, so it cannot resume. {why}",
-                    self.harness_name(&target.harness)
-                )
-            })?;
+        let cannot = |why: String| {
+            format!(
+                "\"{name}\" runs on {}, which workers cannot use now, so it cannot resume. {why}",
+                self.harness_name(&target.harness)
+            )
+        };
+        if let Some(machine) = self.machine_of(target) {
+            // Whether its App is ready is for that machine to say.
+            let apps = &settings.harnesses;
+            if !apps.is_empty() && !apps.contains(&target.harness) {
+                return Err(cannot(String::new()).trim_end().to_string());
+            }
+            if self.machine_answer(&machine) == Some(false) {
+                return Err(format!(
+                    "\"{name}\" runs on {}, where the user does not allow workers any more, so it cannot resume.",
+                    self.machine_name(&machine)
+                ));
+            }
+        } else {
+            self.worker_harness(&target.harness, settings, target)
+                .map_err(cannot)?;
+        }
         let depth = tree.depth(&target.id);
         if depth > settings.max_depth {
             return Err(format!(
@@ -2440,16 +2634,8 @@ impl Supervisor {
                 settings.max_depth
             ));
         }
-        let alive = |s: &&Session| s.status.is_alive();
         let lead = target.parent.as_ref().map_or(*caller, |p| p.chat);
-        let beside = tree
-            .children
-            .get(&lead)
-            .into_iter()
-            .flatten()
-            .filter_map(|c| tree.get(c))
-            .filter(alive)
-            .count() as u32;
+        let (beside, running) = self.running(tree, &lead);
         if beside >= settings.max_children {
             return Err(if lead == *caller {
                 children_limit(beside, settings)
@@ -2461,24 +2647,8 @@ impl Supervisor {
                 )
             });
         }
-        let running = tree
-            .descendants(&tree.root(caller))
-            .into_iter()
-            .filter(alive)
-            .count() as u32;
         if running >= settings.max_live {
             return Err(self.team_limit(tree, caller, running, settings));
-        }
-        if let Some(word) = self.worker_permission(&harness, settings) {
-            let had = target.permission_mode.as_deref();
-            if had != Some(word.as_str()) && !allows_less(had, &word) {
-                let change = openremote_harness::SessionSettings {
-                    permission_mode: Some(word),
-                    ..Default::default()
-                };
-                self.store_settings(&target.id, &change)
-                    .map_err(|e| format!("Could not resume \"{name}\": {e}"))?;
-            }
         }
         Ok(())
     }
@@ -2495,11 +2665,31 @@ impl Supervisor {
         let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, false)?.clone();
+        let mut diff = self.diff_member(caller, &target, ask).await?;
+        // A chance to get what did not come with its report.
+        if let Ok(Some(brought)) = self.bring_work(&target).await {
+            diff.push_str(&format!("\n\n{}", brought.line()));
+        }
+        Ok(diff)
+    }
+
+    /// What a worker changed, wherever it runs.
+    async fn diff_member(
+        &self,
+        lead: &SessionId,
+        target: &Session,
+        ask: DiffAsk,
+    ) -> Result<String, String> {
+        if let Some(machine) = self.machine_of(target) {
+            return self
+                .ask_far(lead, target, machine, LeadAct::Diff(ask))
+                .await;
+        }
         let data_dir = self.with_store(|s| s.dir().to_path_buf());
-        let Some(ws) = worker_tree(&data_dir, &target) else {
-            return Err(format!("\"{}\" has no workspace folder.", name_of(&target)));
+        let Some(ws) = worker_tree(&data_dir, target) else {
+            return Err(format!("\"{}\" has no workspace folder.", name_of(target)));
         };
-        self.diff_of(&target, &ws, &ask).await
+        self.diff_of(target, &ws, &ask).await
     }
 
     async fn diff_of(&self, worker: &Session, ws: &Path, ask: &DiffAsk) -> Result<String, String> {
@@ -2540,9 +2730,22 @@ impl Supervisor {
         let settings = self.team_settings();
         let tree = Tree::new(self.sessions());
         let target = self.member(&tree, caller, agent, &settings, false)?.clone();
-        self.clean_worker(&target, force)
+        self.clean_worker(caller, &target, force)
             .await
             .map_err(|e| e.message().to_string())
+    }
+
+    /// Remove a worker's worktree, wherever it is.
+    async fn clean_worker(
+        &self,
+        lead: &SessionId,
+        target: &Session,
+        force: bool,
+    ) -> Result<String, CleanError> {
+        match self.machine_of(target) {
+            Some(machine) => self.clean_far(lead, target, machine, force).await,
+            None => self.clean_member(target, force).await,
+        }
     }
 
     /// Remove a worker's worktree. An idle worker is stopped first: its App
@@ -2556,7 +2759,7 @@ impl Supervisor {
     /// git reads holds the clean back rather than being stopped by it (a
     /// turn counts from the moment it is numbered, before its App hears of
     /// it, since opening one can take a while).
-    async fn clean_worker(&self, target: &Session, force: bool) -> Result<String, CleanError> {
+    async fn clean_member(&self, target: &Session, force: bool) -> Result<String, CleanError> {
         let name = name_of(target);
         let data_dir = self.with_store(|s| s.dir().to_path_buf());
         let place = worker_worktree(&data_dir, target).map_err(CleanError::Refused)?;
@@ -2703,50 +2906,6 @@ impl Supervisor {
             .collect())
     }
 
-    /// `agents_query machines`: the machines this daemon knows. Workers
-    /// start on this machine only, for now: another machine is listed as
-    /// one that cannot take them, and this one with the Apps the user lets
-    /// workers use.
-    pub fn team_machines(&self, caller: &SessionId) -> Result<String, String> {
-        let lead = self.live_caller(caller)?;
-        let settings = self.team_settings();
-        // The machines' own records: a console view of each would copy
-        // every chat in the store.
-        let machines: Vec<openremote_core::Machine> =
-            self.with_store(|s| s.machines().into_iter().cloned().collect());
-        if machines.is_empty() {
-            return Ok("No machines registered.".into());
-        }
-        let apps: Vec<String> = self
-            .worker_harnesses(&settings, &lead)
-            .into_iter()
-            .map(|h| h.id)
-            .collect();
-        let lines: Vec<String> = machines
-            .iter()
-            .map(|m| {
-                let status = format!("{:?}", m.status).to_ascii_lowercase();
-                if m.this_machine {
-                    format!(
-                        "- {} ({}, local, {status}): Apps for workers [{}]",
-                        m.name,
-                        m.id,
-                        apps.join(", ")
-                    )
-                } else {
-                    format!(
-                        "- {} ({}, remote, {status}): cannot take workers from here yet",
-                        m.name, m.id
-                    )
-                }
-            })
-            .collect();
-        Ok(format!(
-            "Machines (workers start on this one only, for now):\n{}",
-            lines.join("\n")
-        ))
-    }
-
     /// HTTP helper for the console UI to read a worker's diff.
     pub async fn worker_diff(
         &self,
@@ -2760,16 +2919,12 @@ impl Supervisor {
             .member(&tree, lead, &worker.to_string(), &settings, false)
             .map_err(SupervisorError::NotFound)?
             .clone();
-        let data_dir = self.with_store(|s| s.dir().to_path_buf());
-        let ws = worker_tree(&data_dir, &member).ok_or_else(|| {
-            SupervisorError::Conflict("This worker has no workspace folder.".into())
-        })?;
         let branch = member
             .parent
             .as_ref()
             .and_then(|p| p.worktree_branch.as_deref());
         let text = self
-            .diff_of(&member, &ws, &ask)
+            .diff_member(lead, &member, ask)
             .await
             .map_err(SupervisorError::Conflict)?;
         Ok(json!({
@@ -2792,7 +2947,7 @@ impl Supervisor {
             .member(&tree, lead, &worker.to_string(), &settings, false)
             .map_err(CleanError::Refused)?
             .clone();
-        let message = self.clean_worker(&member, force).await?;
+        let message = self.clean_worker(lead, &member, force).await?;
         Ok(json!({
             "worker": member.id.to_string(),
             "message": message,
@@ -2853,6 +3008,9 @@ impl Supervisor {
         let name = name_of(member);
         if !member.status.is_alive() {
             return StoppedMember::not_running(member.id, name);
+        }
+        if let Some(machine) = self.machine_of(member) {
+            return self.stop_far(member, machine, false).await;
         }
         match self.stop_only(&member.id).await {
             Ok(_) => StoppedMember::stopped(member.id, name),
@@ -2971,18 +3129,7 @@ impl Supervisor {
         }
         let stopped = self.force_stop_only(id).await;
         if self.team_settings().stop_with_lead && self.ensure_here(id).is_ok() {
-            self.note_branch_stop(id);
-            // Only what still runs or starts, all at once: a worker that
-            // ended long ago has nothing left to stop.
-            let tree = Tree::new(self.sessions());
-            let running: Vec<SessionId> = tree
-                .descendants(id)
-                .into_iter()
-                .filter(|child| child.status.is_alive())
-                .map(|child| child.id)
-                .collect();
-            futures_util::future::join_all(running.iter().map(|child| self.force_stop_only(child)))
-                .await;
+            self.force_stop_branch(id, false).await;
         }
         match &stopped {
             Ok(_) if working => self.team_turn_ended(id, End::Stopped { turn }).await,
@@ -3037,12 +3184,20 @@ impl Supervisor {
         let Some(supervisor) = self.this.upgrade() else {
             return;
         };
+        if let Some((far, folder)) = self.far_work_of(&worker) {
+            tokio::spawn(far.let_go(worker.id, folder));
+            return;
+        }
         tokio::spawn(async move { supervisor.remove_unused_worktree(&worker, None).await });
     }
 
     /// Remove a worktree no live chat works in and that holds no unsaved
     /// work, nor, with `base`, any commit past it.
     async fn remove_unused_worktree(&self, worker: &Session, base: Option<&str>) -> bool {
+        // One that is on another machine is that machine's.
+        if self.runs_elsewhere(worker) {
+            return false;
+        }
         let data_dir = self.with_store(|s| s.dir().to_path_buf());
         let Ok(place) = worker_worktree(&data_dir, worker) else {
             return false;
@@ -3293,7 +3448,12 @@ impl Supervisor {
 
     fn any_report_due(&self, team: &HashSet<SessionId>) -> bool {
         let book = lock_recovering(&self.team.book);
-        team.iter().any(|id| book.reports_due.contains_key(id))
+        team.iter().any(|id| {
+            book.reports_due.contains_key(id)
+                || (self.team.told.is_due(id)
+                    // Stopped with its team, it reports nothing.
+                    && self.session(id).is_ok_and(|s| s.status != SessionStatus::Stopped))
+        })
     }
 
     /// A worker's turn ended: its report goes to the chat that started it.
@@ -3408,20 +3568,17 @@ impl Supervisor {
             .last_report
             .insert(*id, now_ms());
         let message = last.as_ref().map(|(number, _)| *number);
-        self.deliver(
-            &parent.chat,
-            Pending {
-                from: *id,
-                title: name_of(&worker),
-                text: excerpt(&format!("{head}\n\n{full_body}"), REPORT_EXCERPT, || {
-                    read_hint(compact, id, message)
-                }),
-                queueable: true,
-                note: false,
-                message,
-            },
-        )
-        .await;
+        let report = Pending {
+            from: *id,
+            title: name_of(&worker),
+            text: excerpt(&format!("{head}\n\n{full_body}"), REPORT_EXCERPT, || {
+                read_hint(compact, id, message)
+            }),
+            queueable: true,
+            note: false,
+            message,
+        };
+        self.report_to_lead(&worker, report).await;
     }
 
     /// The last thing a chat's agent said, in a turn when one is named, with
@@ -3660,6 +3817,7 @@ impl Supervisor {
     /// A chat is deleted: what the team's books kept about it goes with it.
     /// A wait still running for it keeps its own count and notifier.
     pub fn team_forget(&self, id: &SessionId) {
+        self.team.told.forget(id);
         let mut book = lock_recovering(&self.team.book);
         book.last_report.remove(id);
         book.last_note.remove(id);
@@ -3894,7 +4052,7 @@ impl Supervisor {
             if let Some(parent) = tree.get(caller).and_then(|s| s.parent.as_ref()) {
                 for id in tree.children.get(&parent.chat).into_iter().flatten() {
                     if id != caller {
-                        reach.extend(tree.get(id));
+                        reach.extend(tree.get(id).filter(|s| self.within_reach(s)));
                     }
                 }
             }
@@ -3937,7 +4095,13 @@ impl Supervisor {
             _ => String::new(),
         };
         let data_dir = self.with_store(|s| s.dir().to_path_buf());
-        let removed = worker_tree(&data_dir, member).is_some_and(|top| !top.exists());
+        let elsewhere = self.runs_elsewhere(member);
+        let removed = !elsewhere && worker_tree(&data_dir, member).is_some_and(|top| !top.exists());
+        let machine = member
+            .executor
+            .filter(|_| elsewhere)
+            .map(|machine| format!(" on {}", self.machine_state(&machine)))
+            .unwrap_or_default();
         let branch = member
             .parent
             .as_ref()
@@ -3961,7 +4125,7 @@ impl Supervisor {
             .map(|m| format!(", model {m}{effort}"))
             .unwrap_or_default();
         format!(
-            "{indent}- {} \"{}\" - {}{model}, {}{why}{branch}, depth {depth}{ago}",
+            "{indent}- {} \"{}\" - {}{model}{machine}, {}{why}{branch}, depth {depth}{ago}",
             member.id,
             name_of(member),
             self.harness_name(&member.harness),
@@ -4014,16 +4178,7 @@ impl Supervisor {
     /// harness knows (accepting legacy native words by translating them to
     /// their canonical OpenRemote mode).
     fn worker_permission(&self, harness: &Harness, settings: &TeamSettings) -> Option<String> {
-        let word = settings.permissions.get(&harness.id)?;
-        if harness.permission_modes.iter().any(|w| &w.word == word) {
-            return Some(word.clone());
-        }
-        let canonical = openremote_core::model::normalize_canonical_permission(word)?;
-        harness
-            .permission_modes
-            .iter()
-            .find(|w| w.word == canonical)
-            .map(|w| w.word.clone())
+        known_word(harness, settings.permissions.get(&harness.id)?)
     }
 
     /// The word a worker on `harness` gets from its lead, when the user set
@@ -4044,44 +4199,54 @@ impl Supervisor {
     pub(super) async fn workers_follow(&self, lead: &Session) {
         let settings = self.team_settings();
         let apps = self.harnesses();
-        let workers: Vec<SessionId> = Tree::new(self.sessions())
+        let workers: Vec<Session> = Tree::new(self.sessions())
             .descendants(&lead.id)
             .into_iter()
-            .map(|worker| worker.id)
+            .cloned()
             .collect();
-        for id in workers {
-            if self.ensure_here(&id).is_err() {
-                continue;
+        for worker in workers {
+            let word = apps
+                .iter()
+                .find(|app| app.id == worker.harness)
+                .filter(|app| self.worker_permission(app, &settings).is_none())
+                .and_then(|app| self.leads_permission(lead, app));
+            let Some(word) = word else { continue };
+            match self.machine_of(&worker) {
+                Some(_) if worker.permission_mode.as_deref() == Some(&word) => {}
+                Some(_) => self.follow_far(&worker, word),
+                None => self.follow_member(&worker.id, word).await,
             }
-            let order = self.order_of(&id).await;
-            {
-                let _guard = match &order {
-                    Some(order) => Some(order.lock().await),
-                    None => None,
-                };
-                let Ok(worker) = self.session(&id) else {
-                    continue;
-                };
-                let word = apps
-                    .iter()
-                    .find(|app| app.id == worker.harness)
-                    .filter(|app| self.worker_permission(app, &settings).is_none())
-                    .and_then(|app| self.leads_permission(lead, app));
-                if word.is_none() || word == worker.permission_mode || self.on_plan(&worker) {
-                    continue;
-                }
-                let change = openremote_harness::SessionSettings {
-                    permission_mode: word,
-                    ..Default::default()
-                };
-                if let Err(err) = self.store_settings(&id, &change) {
-                    eprintln!("session {id}: could not follow its lead's permission: {err}");
-                    continue;
-                }
-            }
-            // Answering takes the order lock itself.
-            self.allow_after_bypass(&id).await;
         }
+    }
+
+    /// A worker of this machine takes the permission its lead was given.
+    async fn follow_member(&self, id: &SessionId, word: String) {
+        if self.ensure_here(id).is_err() {
+            return;
+        }
+        let order = self.order_of(id).await;
+        {
+            let _guard = match &order {
+                Some(order) => Some(order.lock().await),
+                None => None,
+            };
+            let Ok(worker) = self.session(id) else {
+                return;
+            };
+            if worker.permission_mode.as_deref() == Some(&word) || self.on_plan(&worker) {
+                return;
+            }
+            let change = openremote_harness::SessionSettings {
+                permission_mode: Some(word),
+                ..Default::default()
+            };
+            if let Err(err) = self.store_settings(id, &change) {
+                eprintln!("session {id}: could not follow its lead's permission: {err}");
+                return;
+            }
+        }
+        // Answering takes the order lock itself.
+        self.allow_after_bypass(id).await;
     }
 
     /// A harness's models, from the last look (ten minutes) or a fresh
@@ -4323,16 +4488,10 @@ struct BriefTools {
 /// A worker's first message: the plain facts of its situation, then the
 /// brief. Nothing here is a role to play - each line is true, and each tool
 /// it names is one the worker is listed.
-fn worker_brief(
-    lead: &str,
-    lead_harness: &str,
-    workspace: Option<&Path>,
-    worktree_branch: Option<&str>,
-    tools: BriefTools,
-    brief: &str,
-) -> String {
+fn worker_brief(hired: &Hired<'_>, tools: BriefTools) -> String {
     let mut text = format!(
-        "You are a worker in an OpenRemote team led by \"{lead}\" ({lead_harness}). Put your result or blocker in your final reply to the lead."
+        "You are a worker in an OpenRemote team led by \"{}\" ({}). Put your result or blocker in your final reply to the lead.",
+        hired.lead_title, hired.lead_app
     );
     let how = |action| crate::team::how_to(tools.compact, action).unwrap_or_default();
     if tools.report {
@@ -4360,8 +4519,8 @@ fn worker_brief(
             how("list")
         ));
     }
-    if let Some(folder) = workspace {
-        if let Some(branch) = worktree_branch {
+    if let Some(folder) = hired.workspace {
+        if let Some(branch) = hired.branch {
             text.push_str(&format!(
                 " Isolated git worktree: {} (branch {branch}). Your edits will not collide with other workers.",
                 folder.display()
@@ -4373,13 +4532,26 @@ fn worker_brief(
             ));
         }
     }
+    if let Some((machine, no_lfs)) = hired.apart {
+        text.push_str(&format!(
+            " Your lead is on another machine ({machine}) and cannot open files on this one."
+        ));
+        if hired.branch.is_some() {
+            text.push_str(" When your turn ends, your commits and uncommitted changes are brought to it as a branch.");
+        }
+        if no_lfs {
+            text.push_str(
+                " Files kept with Git LFS are missing here: run `git lfs pull` if you need them.",
+            );
+        }
+    }
     text.push_str(
         "
 
 Task:
 ",
     );
-    text.push_str(brief);
+    text.push_str(hired.brief);
     text
 }
 
@@ -4478,6 +4650,16 @@ pub(super) fn latitude(word: &str) -> Option<u8> {
     Some(rank)
 }
 
+/// A permission word as this App has it, if it has it.
+fn known_word(app: &Harness, word: &str) -> Option<String> {
+    if app.permission_modes.iter().any(|w| w.word == word) {
+        return Some(word.to_string());
+    }
+    let canonical = openremote_core::model::normalize_canonical_permission(word)?;
+    let modes = app.permission_modes.iter();
+    modes.map(|w| w.word.clone()).find(|word| word == canonical)
+}
+
 /// Whether a chat's permission word `had` surely allows less than `word`.
 /// A word of an App's own, or none, is not known to.
 fn allows_less(had: Option<&str>, word: &str) -> bool {
@@ -4497,6 +4679,42 @@ fn children_limit(mine: u32, settings: &TeamSettings) -> String {
         how("stop"),
         how("message")
     )
+}
+
+/// Why a chat `depth` deep cannot start this worker, wherever it would run.
+fn refuse_start(request: &SpawnRequest, depth: u32, settings: &TeamSettings) -> Result<(), String> {
+    if depth >= settings.max_depth {
+        return Err(format!(
+            "You cannot start workers: you are {} here, and the user's limit is {} deep (Settings > Worker chats). Do the work yourself, or say in your report what you need.",
+            if depth == 0 {
+                "at the top of a team".to_string()
+            } else {
+                format!("{depth} step(s) below the user's own chat")
+            },
+            settings.max_depth
+        ));
+    }
+    if request.brief.trim().is_empty() {
+        return Err(
+            "A worker needs a brief: write what it should do and what to put in its final message."
+                .into(),
+        );
+    }
+    if request.brief.chars().count() > BRIEF_LIMIT {
+        return Err(format!(
+            "The brief is longer than {BRIEF_LIMIT} characters. Write what the worker needs to start, and point it at files for the rest."
+        ));
+    }
+    Ok(())
+}
+
+/// The worker an earlier start of `caller` made with the same start_id.
+fn started_as<'t>(tree: &'t Tree, caller: &SessionId, key: Option<&str>) -> Option<&'t Session> {
+    let key = key?;
+    let started = tree.children.get(caller).into_iter().flatten();
+    started
+        .filter_map(|id| tree.get(id))
+        .find(|s| s.parent.as_ref().and_then(|p| p.start_id.as_deref()) == Some(key))
 }
 
 /// A start its team's stop reached before the worker existed.
@@ -4693,6 +4911,41 @@ async fn create_worker_worktree(
     .map_err(|e| format!("Could not resolve base ref \"{base_ref}\": {e}"))?
     .trim()
     .to_string();
+    // The worker starts where its lead works: the same subfolder of the
+    // repository, in its own worktree.
+    let inside = lead_ws
+        .strip_prefix(&place.root)
+        .ok()
+        .filter(|rel| !rel.as_os_str().is_empty());
+    let mut made =
+        make_worker_worktree(data_dir, &place.main, &base_sha, branch, inside, false).await?;
+    let commit = &base_sha[..base_sha.len().min(7)];
+    // A worktree holds commits only: what the lead has not committed stays
+    // behind, which a lead branching from its own HEAD may not expect.
+    if base_branch.is_none() {
+        if let Ok(status) = run_git_str(&place.root, &["status", "--porcelain"]).await {
+            let changed = status.lines().filter(|l| !l.trim().is_empty()).count();
+            if changed > 0 {
+                made.notes.push(format!(
+                    "Your repository has {changed} uncommitted change(s); the worktree starts from commit {commit} without them. If the worker needs them, commit first or spawn with workspace \"inherit\"."
+                ));
+            }
+        }
+    }
+    Ok(made)
+}
+
+/// Make a worktree for a worker at the commit `base_sha` of the repository
+/// `main`. The worker starts in its folder `inside`, when that commit has it.
+/// With `lfs_later`, files kept with Git LFS are left for whoever wants them.
+async fn make_worker_worktree(
+    data_dir: &Path,
+    main: &Path,
+    base_sha: &str,
+    branch: Option<&str>,
+    inside: Option<&Path>,
+    lfs_later: bool,
+) -> Result<WorktreeCreated, String> {
     let short = uuid::Uuid::new_v4().simple().to_string();
     let short_id = &short[..8];
     let branch_name = match branch.map(str::trim).filter(|s| !s.is_empty()) {
@@ -4705,7 +4958,7 @@ async fn create_worker_worktree(
     let wt_path = wt_root.join(format!("w-{short_id}"));
     // A branch that is there already is someone's: only one this start
     // makes is ever taken back. Not knowing counts as there.
-    let made_branch = branch_absent(&place.main, &branch_name).await;
+    let made_branch = branch_absent(main, &branch_name).await;
     let wt_os = wt_path.as_os_str();
     let args = [
         std::ffi::OsStr::new("worktree"),
@@ -4713,16 +4966,18 @@ async fn create_worker_worktree(
         std::ffi::OsStr::new("-b"),
         std::ffi::OsStr::new(&branch_name),
         wt_os,
-        std::ffi::OsStr::new(&base_sha),
+        std::ffi::OsStr::new(base_sha),
     ];
-    let args = openremote_machine::git::in_main(&place.main, &args);
-    if let Err(e) = run_git_args(&place.main, &args).await {
+    let args = openremote_machine::git::in_main(main, &args);
+    let skip = [("GIT_LFS_SKIP_SMUDGE", std::ffi::OsStr::new("1"))];
+    let envs = if lfs_later { &skip[..] } else { &[] };
+    if let Err(e) = run_git_with(main, &args, envs).await {
         // Git keeps what it made when it fails late (a post-checkout hook
         // that fails, as Git LFS's does without git-lfs), and a checkout
         // stopped midway leaves a locked record git never prunes: all of
         // it goes, so nothing is left that no chat knows of.
-        let made = made_branch.then_some((branch_name.as_str(), base_sha.as_str()));
-        let left = match take_back_worktree(data_dir, &place.main, &wt_path, made).await {
+        let made = made_branch.then_some((branch_name.as_str(), base_sha));
+        let left = match take_back_worktree(data_dir, main, &wt_path, made).await {
             Ok(()) => String::new(),
             Err(why) => format!(" What it made could not all be taken back: {why}"),
         };
@@ -4730,43 +4985,25 @@ async fn create_worker_worktree(
             "Could not create git worktree ({branch_name}): {e}{left}"
         ));
     }
-    let commit = &base_sha[..base_sha.len().min(7)];
     let mut notes = Vec::new();
-    // The worker starts where its lead works: the same subfolder of the
-    // repository, in its own worktree.
-    let inside = lead_ws
-        .strip_prefix(&place.root)
-        .ok()
-        .filter(|rel| !rel.as_os_str().is_empty());
     let start = match inside {
         Some(rel) if wt_path.join(rel).is_dir() => wt_path.join(rel),
         Some(rel) => {
             notes.push(format!(
-                "{} is not in commit {commit}, so the worker starts at the top of its worktree.",
-                rel.display()
+                "{} is not in commit {}, so the worker starts at the top of its worktree.",
+                rel.display(),
+                &base_sha[..base_sha.len().min(7)]
             ));
             wt_path.clone()
         }
         None => wt_path.clone(),
     };
-    // A worktree holds commits only: what the lead has not committed stays
-    // behind, which a lead branching from its own HEAD may not expect.
-    if base_branch.is_none() {
-        if let Ok(status) = run_git_str(&place.root, &["status", "--porcelain"]).await {
-            let changed = status.lines().filter(|l| !l.trim().is_empty()).count();
-            if changed > 0 {
-                notes.push(format!(
-                    "Your repository has {changed} uncommitted change(s); the worktree starts from commit {commit} without them. If the worker needs them, commit first or spawn with workspace \"inherit\"."
-                ));
-            }
-        }
-    }
     Ok(WorktreeCreated {
         path: wt_path,
         start,
         branch: branch_name,
-        base_sha,
-        repo: place.main,
+        base_sha: base_sha.to_string(),
+        repo: main.to_path_buf(),
         made_branch,
         notes,
     })
@@ -5261,13 +5498,48 @@ async fn git_worktree_summary(
 mod tests {
     use super::*;
 
+    fn hired_here() -> Hired<'static> {
+        Hired {
+            lead: SessionId::new(),
+            lead_title: "Lead",
+            lead_app: "claude",
+            app: "claude",
+            workspace: None,
+            branch: None,
+            depth: 1,
+            apart: None,
+            brief: "Do the thing.",
+        }
+    }
+
+    #[test]
+    fn a_worker_away_from_its_lead_is_told_so() {
+        let tools = || BriefTools {
+            report: true,
+            rides_mcp: true,
+            spawn: false,
+            sideways: false,
+            compact: true,
+        };
+        assert!(!worker_brief(&hired_here(), tools()).contains("another machine"));
+        let mut hired = hired_here();
+        hired.apart = Some(("desk", false));
+        let text = worker_brief(&hired, tools());
+        assert!(text.contains("another machine (desk)"), "{text}");
+        assert!(!text.contains("as a branch"), "it works in no repository");
+        hired.workspace = Some(Path::new("/work/w"));
+        hired.branch = Some("rma/w");
+        hired.apart = Some(("desk", true));
+        let text = worker_brief(&hired, tools());
+        assert!(text.contains("brought to it as a branch"), "{text}");
+        assert!(text.contains("git lfs pull"), "{text}");
+        assert!(!text.contains("  "), "{text:?}");
+    }
+
     #[test]
     fn a_workers_brief_has_no_runs_of_spaces() {
         let text = worker_brief(
-            "Lead",
-            "claude",
-            None,
-            None,
+            &hired_here(),
             BriefTools {
                 report: true,
                 rides_mcp: true,
@@ -5275,7 +5547,6 @@ mod tests {
                 sideways: true,
                 compact: true,
             },
-            "Do the thing.",
         );
         assert!(!text.contains("  "), "{text:?}");
         assert!(
@@ -5313,10 +5584,7 @@ Do the thing."
         };
         for compact in [true, false] {
             let brief = worker_brief(
-                "Lead",
-                "claude",
-                None,
-                None,
+                &hired_here(),
                 BriefTools {
                     report: true,
                     rides_mcp: true,
@@ -5324,7 +5592,6 @@ Do the thing."
                     sideways: true,
                     compact,
                 },
-                "Do the thing.",
             );
             let settings = TeamSettings {
                 compact_tools: compact,
@@ -5822,7 +6089,7 @@ Do the thing."
         // Nothing yet: still under way.
         assert!(matches!(
             start.answer_within(Duration::from_millis(20)).await,
-            Progress::Pending
+            Progress::Pending(_)
         ));
         // Its worker recorded: the answer so far.
         start.created(json!({"agent": "w", "status": "starting"}));

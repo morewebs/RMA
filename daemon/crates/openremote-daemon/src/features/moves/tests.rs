@@ -93,6 +93,7 @@ fn manifest(work: Option<Work>, pictures: Vec<Picture>) -> Manifest {
         work,
         history: 0,
         pictures,
+        order: None,
     }
 }
 

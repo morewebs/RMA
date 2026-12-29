@@ -12,6 +12,8 @@
 //! ([`Session::moving_to`](openremote_core::Session::moving_to)).
 //!
 //! Logins, model connections and files git ignores never go along.
+//!
+//! A worker an agent starts on another machine goes the same way ([`workers`]).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -43,11 +45,14 @@ mod repo;
 mod send;
 #[cfg(test)]
 mod tests;
+mod workers;
 
 pub(crate) use arrive::serve;
 
 /// The `op` of a channel that a chat moves over.
 pub(crate) const OP: &str = "move";
+/// The `op` of one that a worker goes over, and its work comes back.
+pub(crate) const WORKER: &str = "worker";
 /// How long this computer waits for a chat its own console asked for.
 const EXPECTED: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long another machine may ask where such a chat would land here.
@@ -64,7 +69,8 @@ pub(super) const REGISTRATION: Registration = Registration {
                     post(start).get(progress).delete(undo),
                 )
                 .route("/sessions/{id}/move/stay", post(stay))
-                .route("/moves/expect", post(expect)),
+                .route("/moves/expect", post(expect))
+                .route("/sessions/{id}/as-lead", post(workers::as_lead)),
         )
     },
     openapi: || OpenApiPart {
@@ -168,6 +174,8 @@ pub(crate) struct Moves {
     pub(super) receiving: Mutex<HashMap<SessionId, u64>>,
     /// One arriving chat is laid out at a time.
     pub(super) opening: tokio::sync::Mutex<()>,
+    /// The work of one worker is brought here once at a time.
+    fetching: Mutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -232,6 +240,7 @@ impl Moves {
             task.abort();
         }
         held(&self.partly).remove(id);
+        held(&self.fetching).remove(id);
     }
 
     fn no_longer_expects(&self, from: DeviceId, chat: SessionId) {
@@ -243,6 +252,7 @@ impl Moves {
 /// parcels tidy.
 pub(crate) fn start_up(app: &Arc<App>) {
     let app = Arc::downgrade(app);
+    workers::start_up(&app);
     tokio::spawn(async move {
         if let Some(app) = app.upgrade() {
             arrive::tidy(&app).await;
@@ -459,7 +469,7 @@ fn call_off(app: &Arc<App>, id: SessionId) -> Result<Session, Trouble> {
     app.supervisor.on_its_way(&id, None)?;
     drop(jobs);
     if let Some(parcel) = held(&app.moves.partly).remove(&id) {
-        send::never_mind(app, id, parcel);
+        send::never_mind(app, OP, id, parcel);
     }
     Ok(app.supervisor.session(&id)?)
 }

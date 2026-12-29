@@ -389,6 +389,9 @@ pub(super) fn refusal(decision: &Decision) -> Option<DecisionReply> {
 pub(super) fn one_time_yes(decision: &Decision) -> Option<String> {
     if decision.kind != openremote_core::DecisionKind::Approval
         || decision.tool_name.as_deref() == Some("ExitPlanMode")
+        // Which machines agents may use is the user's to say, whatever a chat
+        // may do without asking.
+        || super::team::far::machine_asked(decision).is_some()
     {
         return None;
     }

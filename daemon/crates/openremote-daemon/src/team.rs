@@ -189,8 +189,8 @@ pub const TOOLS: &[Tool] = &[
     },
 ];
 
-/// Where a worker starts: workers start on this machine only, for now.
-const MACHINE: &str = "Only \"local\" for now.";
+/// Where a worker starts.
+const MACHINE: &str = "Default \"local\". Another machine's name or id (see machines): the worker gets your committed files in a worktree there, and its work comes back to your repository as a branch.";
 
 /// How a message reaches a worker: behind its turn, into its turn, or
 /// behind its turn with what its held queue keeps sent on too.
@@ -226,7 +226,7 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     (
         "agents_query",
         "machines",
-        "The machines this daemon knows. Workers start on this one only, for now.",
+        "The user's machines a worker can start on, and the Apps each has for it.",
     ),
     ("agents_act", "spawn", "agents_spawn"),
     ("agents_act", "message", "agents_message"),
@@ -332,6 +332,7 @@ pub const COMPACT_TOOLS: &[Tool] = &[
                     "workspace": {"type": "string", "enum": ["inherit", "worktree"]},
                     "branch": {"type": "string"},
                     "base_branch": {"type": "string"},
+                    "machine": {"type": "string"},
                     "start_id": {"type": "string"},
                     "agent": {"type": "string"},
                     "text": {"type": "string"},
@@ -600,7 +601,7 @@ pub async fn call(
                     }
                     Err(e) => Err(e),
                 },
-                "machines" => supervisor.team_machines(caller),
+                "machines" => supervisor.team_machines(caller).await,
                 other => Err(format!("unknown agents_query action \"{other}\"")),
             },
             Err(e) => Err(e),

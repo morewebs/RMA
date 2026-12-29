@@ -204,11 +204,10 @@ classic mode. A message's `mode` is `queue` (the default), `steer`, or
 `release`, which also sends on what an interrupt, a stop or a failed turn
 held in the worker's queue; a queued message to a held queue is refused with
 those ways to send it, since it would never run. `agents_act`
-still takes `report` with `status`, and `machine`, but does not list them: a
-chat with a lead has `agents_report` for a note, and workers start on this
-machine only for now ("local" is the one value that works, as the lookup of
-`agents_spawn` says). `agents_query` `machines` lists this machine with the
-Apps workers may use and says other machines cannot take workers yet.
+still takes `report` with `status`, but does not list it: a chat with a lead
+has `agents_report` for a note. `machine` starts a worker on another of the
+user's machines, and `agents_query` `machines` lists those with the Apps each
+has for workers.
 
 **Shorter definitions for every App.** The browser's 22 tools are 18:
 `browser_tabs` takes `select` or `downloads` (was `browser_tab_select`,

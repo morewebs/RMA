@@ -4,6 +4,8 @@
 
 use std::path::{Component, Path};
 
+use serde::{Deserialize, Serialize};
+
 use super::{diff_against, run_git_str};
 
 /// The most one answer gives, in characters.
@@ -18,7 +20,7 @@ const STATUS: usize = 40;
 const NAMES: usize = 600;
 
 /// What to give of a worker's changes.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DiffAsk {
     /// The changed files and their counts only.
     pub stat: bool,

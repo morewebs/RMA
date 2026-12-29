@@ -14,10 +14,10 @@ use openremote_core::{DeviceId, SessionId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::parcel::{self, Manifest};
+use super::parcel::{self, Manifest, Work};
 use super::repo::{self, How, Laid, Lands, Placed, Repo};
 use super::send::{blocking, sweep};
-use super::{Trouble, held};
+use super::{Trouble, WORKER, held, workers};
 use crate::app::App;
 use crate::chat_git;
 use crate::features::audit;
@@ -54,7 +54,7 @@ pub(super) struct Landed {
     pub folder: Option<PathBuf>,
 }
 
-fn refusal(why: &Trouble) -> Value {
+pub(super) fn refusal(why: &Trouble) -> Value {
     let words = match why {
         // The other end puts its own sentence around the name.
         Trouble::NoApp(name) => name.clone(),
@@ -70,7 +70,10 @@ pub(crate) fn serve(app: &Arc<App>, peer: &PeerContext, header: &Value, channel:
     let (was, chat) = (id("chat"), id("as"));
     let step = header["step"].as_str().unwrap_or_default().to_string();
     let coming = chat.filter(|_| step == "send");
-    let expected = was.is_some_and(|was| app.moves.expects(from, was, coming));
+    let worker = header["op"] == WORKER;
+    // Only a chat is let in once by the person at this computer: a worker
+    // runs an agent here.
+    let expected = !worker && was.is_some_and(|was| app.moves.expects(from, was, coming));
     let refused = crate::http::not_driven_by(app, Some(&from)).filter(|_| !expected);
     let refused = refused.map(|(_, said)| said["error"].as_str().unwrap_or_default().to_string());
     let app = Arc::clone(app);
@@ -78,6 +81,7 @@ pub(crate) fn serve(app: &Arc<App>, peer: &PeerContext, header: &Value, channel:
         from,
         was,
         chat,
+        worker,
         size: header["size"].as_u64().unwrap_or(u64::MAX),
         sha: header["sha"].as_str().unwrap_or_default().to_string(),
     };
@@ -98,6 +102,8 @@ pub(crate) fn serve(app: &Arc<App>, peer: &PeerContext, header: &Value, channel:
             return;
         }
         match step.as_str() {
+            "look" if worker => workers::look(&app, channel).await,
+            "work" if worker => workers::give(&app, from, was, channel).await,
             "look" => look(&app, channel).await,
             "send" => take(&app, coming, channel).await,
             "drop" => drop_rest(&app, &coming, &channel),
@@ -157,17 +163,22 @@ pub(super) async fn tidy(app: &Arc<App>) {
     forget(app);
 }
 
+/// What the other machine asks, all of it.
+pub(super) async fn asked<T: for<'a> Deserialize<'a>>(channel: &mut Channel) -> Result<T, Trouble> {
+    let mut asked = Vec::new();
+    while let Some(bytes) = channel.receiver.receive().await? {
+        asked.extend(bytes);
+        if asked.len() > MAX_ASK {
+            return Err(Trouble::Failed("that is too much to ask".into()));
+        }
+    }
+    serde_json::from_slice(&asked)
+        .map_err(|_| Trouble::Failed("that is not a question about a chat".into()))
+}
+
 async fn look(app: &Arc<App>, mut channel: Channel) {
     let looked = async {
-        let mut asked = Vec::new();
-        while let Some(bytes) = channel.receiver.receive().await? {
-            asked.extend(bytes);
-            if asked.len() > MAX_ASK {
-                return Err(Trouble::Failed("that is too much to ask".into()));
-            }
-        }
-        let ask: Ask = serde_json::from_slice(&asked)
-            .map_err(|_| Trouble::Failed("that is not a question about a chat".into()))?;
+        let ask: Ask = asked(&mut channel).await?;
         let signed_in = has_app(app, &ask.app, &ask.app_name)?;
         let lands = match &ask.repo {
             Some(repo) => Some(find(app, repo, &ask.trail).await?),
@@ -183,14 +194,14 @@ async fn look(app: &Arc<App>, mut channel: Channel) {
 }
 
 /// Whether the App is signed in here, if it is here at all.
-fn has_app(app: &App, id: &str, name: &str) -> Result<bool, Trouble> {
+pub(super) fn has_app(app: &App, id: &str, name: &str) -> Result<bool, Trouble> {
     let apps = app.supervisor.harnesses();
     let found = apps.iter().find(|a| a.id == id && a.available && a.enabled);
     let found = found.ok_or_else(|| Trouble::NoApp(name.into()))?;
     Ok(found.signed_in != Some(false) || found.using_api_key)
 }
 
-async fn find(app: &App, repo: &Repo, trail: &[String]) -> Result<Lands, Trouble> {
+pub(super) async fn find(app: &App, repo: &Repo, trail: &[String]) -> Result<Lands, Trouble> {
     let sessions = app.supervisor.sessions();
     let projects = app.supervisor.projects();
     let mut folders: Vec<PathBuf> = projects.into_iter().flat_map(|p| p.folders).collect();
@@ -222,6 +233,8 @@ struct Coming {
     was: Option<SessionId>,
     /// The id of the chat it becomes.
     chat: Option<SessionId>,
+    /// It comes as a worker.
+    worker: bool,
     size: u64,
     sha: String,
 }
@@ -360,7 +373,10 @@ async fn open(
     })
     .await?;
     let made = match opened {
-        Ok(opened) => lay_out(app, chat, me, opened).await,
+        Ok(opened) if opened.manifest.order.is_some() != coming.worker => {
+            Err(Trouble::Failed("that is not what was announced".into()))
+        }
+        Ok(opened) => lay_out(app, chat, (me, coming.from), opened).await,
         Err(why) => Err(why.into()),
     };
     if made.is_err() {
@@ -374,13 +390,38 @@ async fn open(
 async fn lay_out(
     app: &Arc<App>,
     chat: SessionId,
-    me: DeviceId,
+    (me, peer): (DeviceId, DeviceId),
     opened: parcel::Opened,
 ) -> Result<Landed, Trouble> {
     let journal = app.data_dir.join(ARRIVING).join(format!("{chat}.json"));
-    let made = lay_out_as(app, chat, me, opened, &journal).await;
+    let made = if opened.manifest.order.is_some() {
+        workers::take(app, chat, (me, peer), opened, &journal).await
+    } else {
+        lay_out_as(app, chat, me, opened, &journal).await
+    };
     let _ = std::fs::remove_file(&journal);
     made
+}
+
+/// Where it was when the sender asked, unless that changed since.
+pub(super) async fn lands(app: &App, work: &Work) -> Result<Lands, Trouble> {
+    let trail: Vec<String> = [&work.repo.head]
+        .into_iter()
+        .chain(&work.have)
+        .cloned()
+        .collect();
+    let lands = find(app, &work.repo, &trail).await?;
+    if work.have.is_some() && lands.how == How::New {
+        return Err(Trouble::Failed(
+            "the project is no longer where it was on that machine; try again".into(),
+        ));
+    }
+    Ok(lands)
+}
+
+pub(super) fn write_down(journal: &Path, laid: &Laid) -> Result<(), String> {
+    let raw = serde_json::to_vec(laid).map_err(|e| e.to_string())?;
+    openremote_core::fsx::write_private(journal, &raw).map_err(|e| e.to_string())
 }
 
 async fn lay_out_as(
@@ -398,23 +439,8 @@ async fn lay_out_as(
     has_app(app, &manifest.chat.harness, &manifest.chat.harness)?;
     let placed = match &manifest.work {
         Some(work) => {
-            // Where it was when the sender asked, unless that changed since.
-            let trail: Vec<String> = [&work.repo.head]
-                .into_iter()
-                .chain(&work.have)
-                .cloned()
-                .collect();
-            let lands = find(app, &work.repo, &trail).await?;
-            if work.have.is_some() && lands.how == How::New {
-                return Err(Trouble::Failed(
-                    "the project is no longer where it was on that machine; try again".into(),
-                ));
-            }
-            let journal = journal.to_path_buf();
-            let begun = move |laid: &Laid| {
-                let raw = serde_json::to_vec(laid).map_err(|e| e.to_string())?;
-                openremote_core::fsx::write_private(&journal, &raw).map_err(|e| e.to_string())
-            };
+            let lands = lands(app, work).await?;
+            let begun = |laid: &Laid| write_down(journal, laid);
             Some(repo::place(&app.data_dir, work, lands, rest, begun).await?)
         }
         None => None,

@@ -65,7 +65,7 @@ pub enum TeamCommand {
         /// Caller-supplied idempotency key so retries never double-spawn.
         #[arg(long)]
         start_id: Option<String>,
-        /// Target machine: workers start on this one only ("local"), for now.
+        /// The machine it starts on, by name or id (see `team machines`). This one when left out.
         #[arg(long)]
         machine: Option<String>,
         /// Wait up to N seconds for the worker's report after spawning (the

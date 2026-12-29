@@ -17,21 +17,23 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use super::arrive::{Answer, Ask, Landed};
 use super::parcel::{self, Chat, Manifest, Picture, Work};
 use super::repo::{self, Load, Source};
-use super::{Job, OP, Ordering, Partly, Progress, Step, Trouble, held, history};
+use super::{Job, OP, Ordering, Partly, Progress, Step, Trouble, WORKER, held, history};
 use crate::app::App;
 use crate::chat_git;
 
 /// Parcels being sent, under the data folder.
-const LEAVING: &str = "departures";
+pub(super) const LEAVING: &str = "departures";
 /// A machine that says nothing for this long is not there.
 const ANSWER: Duration = Duration::from_secs(60);
 /// Laying out a large project takes a while.
 const OPENING: Duration = Duration::from_secs(45 * 60);
 /// How long a move waits for a machine that went away before all was sent.
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
+/// The same for a worker, whose lead waits for it.
+const WORKER_PATIENCE: Duration = Duration::from_secs(2 * 60);
 /// How often a machine that may have the chat already is asked.
 const ASK_AGAIN: Duration = Duration::from_secs(10);
-const PIECE: usize = 64 * 1024;
+pub(super) const PIECE: usize = 64 * 1024;
 
 /// What the console shows before anything moves.
 #[derive(Serialize)]
@@ -46,7 +48,7 @@ pub(super) struct Seen {
     private: bool,
 }
 
-fn mesh(app: &App) -> Result<Arc<Mesh>, Trouble> {
+pub(super) fn mesh(app: &App) -> Result<Arc<Mesh>, Trouble> {
     app.cloud.mesh().ok_or_else(|| {
         Trouble::Offline("this computer is not connected to your other machines".into())
     })
@@ -59,12 +61,12 @@ async fn survey(session: &Session) -> Result<Option<Source>, Trouble> {
     }
 }
 
-fn header(step: &str, chat: SessionId) -> Value {
-    json!({"op": OP, "step": step, "chat": chat})
+pub(super) fn header(op: &str, step: &str, chat: SessionId) -> Value {
+    json!({"op": op, "step": step, "chat": chat})
 }
 
 /// What a machine says, or its refusal.
-fn said<T: for<'a> Deserialize<'a>>(value: Value) -> Result<T, Trouble> {
+pub(super) fn said<T: for<'a> Deserialize<'a>>(value: Value) -> Result<T, Trouble> {
     if let Some(why) = value["error"].as_str() {
         return Err(match value["code"].as_str() {
             Some("no-app") => Trouble::NoApp(why.into()),
@@ -89,12 +91,19 @@ async fn ask(
         repo: source.map(|source| source.repo.clone()),
         trail: source.map(|s| s.trail.clone()).unwrap_or_default(),
     };
-    let ask = serde_json::to_vec(&ask).map_err(|e| Trouble::Failed(e.to_string()))?;
+    put(app, machine, &header(OP, "look", session.id), &ask).await
+}
+
+/// Asks a machine something, and reads its answer.
+pub(super) async fn put<T: for<'a> Deserialize<'a>>(
+    app: &App,
+    machine: DeviceId,
+    header: &Value,
+    ask: &impl Serialize,
+) -> Result<T, Trouble> {
+    let ask = serde_json::to_vec(ask).map_err(|e| Trouble::Failed(e.to_string()))?;
     let asked = async {
-        let mesh = mesh(app)?;
-        let mut channel = mesh
-            .open_channel(machine, &header("look", session.id))
-            .await?;
+        let mut channel = mesh(app)?.open_channel(machine, header).await?;
         // A machine that refuses hangs up, and says why in its answer.
         let _ = channel.sender.send(&ask).await;
         let _ = channel.sender.end();
@@ -234,7 +243,7 @@ async fn is_there(
     machine: DeviceId,
     chat: SessionId,
 ) -> Result<Option<Landed>, Trouble> {
-    let mut header = header("there", id);
+    let mut header = header(OP, "there", id);
     header["as"] = json!(chat);
     let asked = async {
         let mut channel = mesh(app)?.open_channel(machine, &header).await?;
@@ -276,10 +285,10 @@ pub(super) async fn take_up(app: &Arc<App>) {
 }
 
 /// Tells a machine that the rest of a parcel does not come.
-pub(super) fn never_mind(app: &Arc<App>, id: SessionId, parcel: Partly) {
+pub(super) fn never_mind(app: &Arc<App>, op: &'static str, id: SessionId, parcel: Partly) {
     let app = Arc::clone(app);
     tokio::spawn(async move {
-        let mut header = header("drop", id);
+        let mut header = header(op, "drop", id);
         header["as"] = json!(parcel.chat);
         if let Ok(mesh) = mesh(&app) {
             if let Ok(mut channel) = mesh.open_channel(parcel.machine, &header).await {
@@ -290,7 +299,7 @@ pub(super) fn never_mind(app: &Arc<App>, id: SessionId, parcel: Partly) {
 }
 
 /// A file that goes when the move ends, however it ends.
-struct Parcel(PathBuf);
+pub(super) struct Parcel(pub PathBuf);
 
 impl Drop for Parcel {
     fn drop(&mut self) {
@@ -334,8 +343,7 @@ async fn run(
     let dir = app.data_dir.join(LEAVING);
     openremote_core::fsx::create_private_dir(&dir)?;
     let parcel = Parcel(dir.join(format!("{id}-{turn}.parcel")));
-    let from = mesh.peer(mesh.me()).map(|me| me.name);
-    let from = from.unwrap_or_else(|| "another machine".into());
+    let from = my_name(mesh);
     let have = answer.lands.and_then(|lands| lands.have);
     let stays = source.as_ref().map_or(0, |s| s.load.stays_total);
     pack(app, &session, events, source, have, from, &parcel.0).await?;
@@ -352,7 +360,7 @@ async fn run(
         app,
         mesh,
         id,
-        turn,
+        why: Why::Move(turn),
         chat,
         machine,
         size,
@@ -366,6 +374,12 @@ async fn run(
     settle(app, id, turn, machine, &landed, note)?;
     drop(still);
     Ok(landed)
+}
+
+/// This machine, as the account names it.
+pub(super) fn my_name(mesh: &Mesh) -> String {
+    let me = mesh.peer(mesh.me());
+    me.map_or_else(|| "another machine".into(), |me| me.name)
 }
 
 fn moved_note(app: &App, machine: DeviceId, landed: &Landed) -> String {
@@ -466,6 +480,7 @@ async fn pack(
             work,
             history: 0,
             pictures,
+            order: None,
         };
         parcel::write(&to, &mut manifest, &events, |sha| {
             Ok(blobs.get(sha)?.map(|(_, bytes)| bytes))
@@ -476,7 +491,11 @@ async fn pack(
         let end = std::fs::OpenOptions::new().append(true).open(path)?;
         repo::pack(&top, &work, end).await?;
     }
-    if path.metadata()?.len() > super::arrive::MAX_PARCEL {
+    fits(path)
+}
+
+pub(super) fn fits(parcel: &Path) -> Result<(), Trouble> {
+    if parcel.metadata()?.len() > super::arrive::MAX_PARCEL {
         return Err(Trouble::Failed(
             "This project is too large to move. Clone it on the other machine first.".into(),
         ));
@@ -484,16 +503,25 @@ async fn pack(
     Ok(())
 }
 
+/// What is on its way, and until when it can be called off.
+pub(super) enum Why<'a> {
+    /// The move of a chat with this turn.
+    Move(u64),
+    /// A worker, unless this says nobody wants it any more.
+    Worker(&'a (dyn Fn() -> bool + Send + Sync)),
+}
+
 /// One parcel on its way.
-struct Trip<'a> {
-    app: &'a App,
-    mesh: &'a Arc<Mesh>,
-    id: SessionId,
-    turn: u64,
-    chat: SessionId,
-    machine: DeviceId,
-    size: u64,
-    sha: String,
+pub(super) struct Trip<'a> {
+    pub app: &'a App,
+    pub mesh: &'a Arc<Mesh>,
+    pub id: SessionId,
+    pub why: Why<'a>,
+    /// The chat it becomes there.
+    pub chat: SessionId,
+    pub machine: DeviceId,
+    pub size: u64,
+    pub sha: String,
 }
 
 /// How far a parcel came, over all its connections.
@@ -518,16 +546,28 @@ fn verdict(value: Value) -> Result<Result<Landed, Trouble>, Trouble> {
 
 impl Trip<'_> {
     /// Sends it, going on where it was after a lost connection.
-    async fn there(&self, path: &Path) -> Result<Landed, Trouble> {
+    pub async fn there(&self, path: &Path) -> Result<Landed, Trouble> {
         let mut way = Way::default();
         let mut heard = Instant::now();
         let mut furthest = 0;
+        // An agent waits for its worker, and nobody waits for a move.
+        let worker = matches!(self.why, Why::Worker(_));
+        let patience = if worker { WORKER_PATIENCE } else { PATIENCE };
+        let mut unsure: Option<Instant> = None;
         loop {
             match self.once(path, &mut way).await {
                 Ok(answer) => return answer,
                 Err(why) if way.whole => {
-                    eprintln!("moving chat {}: {why}; asking again", self.id);
-                    self.at(|progress| progress.unsure = true)?;
+                    eprintln!("sending chat {}: {why}; asking again", self.id);
+                    if worker {
+                        if unsure.get_or_insert_with(Instant::now).elapsed() > PATIENCE {
+                            return Err(Trouble::Offline(format!(
+                                "{why}. The worker may have started there; its chat shows up here once that machine is back"
+                            )));
+                        }
+                    } else {
+                        self.at(|progress| progress.unsure = true)?;
+                    }
                     tokio::time::sleep(ASK_AGAIN).await;
                     continue;
                 }
@@ -536,7 +576,7 @@ impl Trip<'_> {
                         furthest = way.sent;
                         heard = Instant::now();
                     }
-                    if heard.elapsed() > PATIENCE {
+                    if heard.elapsed() > patience {
                         return Err(Trouble::Offline(why));
                     }
                 }
@@ -547,15 +587,24 @@ impl Trip<'_> {
     }
 
     fn at(&self, change: impl FnOnce(&mut Progress)) -> Result<(), Trouble> {
-        self.app.moves.with(&self.id, self.turn, |progress| {
-            change(progress);
-            Ok(())
-        })
+        match &self.why {
+            Why::Move(turn) => self.app.moves.with(&self.id, *turn, |progress| {
+                change(progress);
+                Ok(())
+            }),
+            Why::Worker(called_off) if called_off() => {
+                Err(Trouble::NotNow("The start was called off.".into()))
+            }
+            Why::Worker(_) => Ok(()),
+        }
     }
 
     /// Nothing is called off from here on: the chat may be there any moment.
     fn all_sent(&self) -> Result<(), Trouble> {
-        self.app.moves.with(&self.id, self.turn, |progress| {
+        let Why::Move(turn) = &self.why else {
+            return self.at(|_| {});
+        };
+        self.app.moves.with(&self.id, *turn, |progress| {
             let to = MovingTo {
                 device: self.machine,
                 chat: Some(self.chat),
@@ -569,7 +618,11 @@ impl Trip<'_> {
     /// One connection's worth. The outer error is a way that broke off, the
     /// inner one what the machine says.
     async fn once(&self, path: &Path, way: &mut Way) -> Result<Result<Landed, Trouble>, Trouble> {
-        let mut header = header("send", self.id);
+        let op = match self.why {
+            Why::Move(_) => OP,
+            Why::Worker(_) => WORKER,
+        };
+        let mut header = header(op, "send", self.id);
         header["as"] = json!(self.chat);
         header["size"] = json!(self.size);
         header["sha"] = json!(self.sha);
@@ -579,7 +632,10 @@ impl Trip<'_> {
             .await
             .map_err(|_| Trouble::Offline("that machine did not answer".into()))??
             .unwrap_or_default();
-        self.at(|progress| progress.unsure = false)?;
+        // One that may be there already is found out about, wanted or not.
+        if !way.whole {
+            self.at(|progress| progress.unsure = false)?;
+        }
         if head["landed"].is_object() {
             return verdict(head["landed"].clone());
         }

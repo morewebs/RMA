@@ -176,7 +176,7 @@ fn ingest(
     runner: DeviceId,
     events: Vec<Value>,
 ) -> Result<u64, StoreError> {
-    let (fresh, head) = {
+    let (fresh, before, head) = {
         let mut store = lock_recovering(&app.store);
         let before = store.head(&id);
         let done = store.append_replicated(id, runner, events.clone())?;
@@ -189,11 +189,20 @@ fn ingest(
             })
             .map(Value::to_string)
             .collect();
-        (fresh, done.head)
+        (fresh, before, done.head)
     };
+    let has = |kind: &str| {
+        let fresh = |e: &&Value| e["seq"].as_u64().is_some_and(|s| s >= before && s < head);
+        events
+            .iter()
+            .filter(fresh)
+            .any(|e| e["type"].as_str() == Some(kind))
+    };
+    let (ended, reported) = (has("turn.completed"), has("worker.report"));
     for raw in fresh {
         app.supervisor.announce(raw);
     }
+    app.supervisor.far_news(&id, ended, reported);
     Ok(head)
 }
 
