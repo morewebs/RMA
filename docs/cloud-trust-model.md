@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-291 rows: 5 Sync, 234 Machine, 48 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+292 rows: 5 Sync, 234 Machine, 49 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier
@@ -344,6 +344,7 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `POST /sessions/{id}/stop` | Chat | stop the chat's process | - |
 | `POST /sessions/{id}/resume` | Chat | start the chat again, which re-passes its stored model and permission word | choose new settings as part of the resume |
 | `POST /sessions/{id}/title` | Chat | rename the chat, which every device shows | - |
+| `POST /sessions/{id}/title/generate` | Chat | have the chat's App write a new title from its messages, which uses a little of the App's plan, and starts the App for that if it is not running | add to the conversation; choose the words it is asked with; use an App that writes no titles (409) |
 | `GET /sessions/{id}/share` | Chat | which team the chat is shared with | see a private chat (404) |
 | `POST /sessions/{id}/share` | Chat | let one of the account's teams read the chat, and hand it to people of that team (`hands`). The gateway refuses a team the account may not share with, and anyone who is not a member of it | share a private chat (404), change what the rest of the team can see of one, or hand over anything but this chat |
 | `DELETE /sessions/{id}/share` | Chat | stop sharing the chat | - |

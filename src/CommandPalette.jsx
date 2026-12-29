@@ -32,6 +32,7 @@ import {
   Kanban,
   MagnifyingGlass,
   ChatCircleText,
+  ArrowsClockwise,
   PencilSimple,
   Play,
   Plus,
@@ -44,6 +45,8 @@ import {
   UsersThree,
   X,
 } from '@phosphor-icons/react'
+import { openChatActions } from './chat-menu-host.js'
+import { titleWriter } from './rename-chat.js'
 import { useConsole } from './state/console.jsx'
 import { useDialog } from './dialog-focus.js'
 import { dismissSurface, followSelection } from './surface-motion.js'
@@ -186,7 +189,7 @@ export default function CommandPalette({
   // One line on purpose: the stop-everything wiring test reads this call to
   // prove the palette stops teams through the console's one team stop. New
   // names sit before `stopTree`, which stays last.
-  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, api, apiFor, sessionsAnswered, stopTree } = useConsole()
+  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, api, apiFor, sessionsAnswered, stopTree, lastCapabilities } = useConsole()
   const sessions = useMemo(() => {
     if (!includeChats) return NO_ROWS
     return cloudChatsOnly ? sessionsForMode(consoleSessions, 'cloud', thisDevice) : consoleSessions
@@ -607,6 +610,15 @@ export default function CommandPalette({
               icon: <PencilSimple size={15} />,
               run: { renameChat: focusedChatId },
             },
+            ...(titleWriter(chats?.[focusedChatId], { capabilities, lastCapabilities, thisDevice }) ? [{
+              key: 'action:new-title',
+              section: 'Actions',
+              name: 'Regenerate title',
+              sub: chats[focusedChatId].title ?? 'This chat',
+              subVeiled: true,
+              icon: <ArrowsClockwise size={15} />,
+              run: { newTitle: focusedChatId },
+            }] : []),
           ]
         : []
     // "New chat with this setup": the same chat the rename row means, opened
@@ -1265,6 +1277,8 @@ export default function CommandPalette({
       // surface that offers renaming), so the palette closes first and then
       // asks, the same shape as the arms above.
       else if (r.renameChat) onRenameChat?.(r.renameChat)
+      // The chat's own header asks, and says there what went wrong.
+      else if (r.newTitle) openChatActions(r.newTitle)['new-title']?.onSelect()
     // "New chat with this setup" navigates, and navigation belongs to the
     // shell: the palette closes and asks, the same shape as the rename arm.
       else if (r.newWithSetup) onNewWithSetup?.(r.newWithSetup)

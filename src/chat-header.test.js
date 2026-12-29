@@ -41,6 +41,13 @@ test('a chat can be filed away where it is RMA\'s own to file', () => {
   }
   assert.deepEqual(can({ id: 'a' }), ['rename', 'move', 'archive', 'remove', 'sync'])
   assert.deepEqual(can({ id: 'a', executor: 'elsewhere' }, { access: 'offline' }), ['rename', 'move', 'archive', 'remove'])
+  // An App that writes titles is asked for one where the chat can be renamed.
+  const newTitle = (chat, options) => chatRights(chat, { access: 'here', canRename: true, canNewTitle: true, ...options }).newTitle
+  assert.equal(newTitle({ id: 'a' }), true)
+  for (const without of [{ canNewTitle: null }, { canRename: null }, { paired: true }, { ofBot: true }]) {
+    assert.equal(newTitle({ id: 'a' }, without), false, JSON.stringify(without))
+  }
+  assert.equal(newTitle({ id: `native-${'0'.repeat(32)}` }), false)
   assert.deepEqual(can({ id: 'a' }, { cloudReady: false }), ['rename', 'move', 'archive', 'remove'])
   assert.deepEqual(can({ id: 'a' }, { web: true, paired: true, canRename: false }), [])
   // Bots starts a fresh conversation instead of filing the old one away.

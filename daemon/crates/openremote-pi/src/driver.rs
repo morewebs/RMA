@@ -121,9 +121,15 @@ pub struct Driver {
     shared: Arc<Shared>,
     next_id: u64,
     current_provider: Option<String>,
+    titles: crate::titles::TitleRun,
 }
 
 impl Driver {
+    /// Have a title written for what the chat is about.
+    pub fn ask_title(&self, about: &str) -> openremote_harness::titles::TitleAnswer {
+        self.titles.write(about)
+    }
+
     /// Spawn `pi --mode rpc`, run `get_state`, and hand the supervisor
     /// pi's own session id as the conversation ref.
     pub async fn spawn(
@@ -148,6 +154,12 @@ impl Driver {
                 return Err(DriverError::Spawn("pi CLI not found".to_string()));
             }
         };
+        let titles = crate::titles::TitleRun::new(
+            program.clone(),
+            prefix.clone(),
+            &opts,
+            connection.clone(),
+        );
         let mcp = mcp::prepare(&opts)?;
         let extension = mcp.as_ref().map(|(path, _)| path.as_path());
         let args = build_args(&opts, &session_dir(&opts)?, extension)?;
@@ -213,6 +225,7 @@ impl Driver {
             shared: Arc::clone(&shared),
             next_id: 1,
             current_provider: None,
+            titles,
         };
 
         // get_state names the conversation (cloudroom lines 126-151),
@@ -329,6 +342,10 @@ impl Driver {
                 self.current_provider = Some(provider.to_string());
             }
             self.call("set_model", params).await?;
+            self.titles.model = Some(match (&self.current_provider, model.contains('/')) {
+                (Some(provider), false) => format!("{provider}/{model}"),
+                _ => model.to_string(),
+            });
         }
         if let Some(effort) = &settings.effort {
             self.call("set_thinking_level", json!({"level": effort}))

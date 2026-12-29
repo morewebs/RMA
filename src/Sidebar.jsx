@@ -73,10 +73,10 @@ import ContextMenu from './ContextMenu.jsx'
 import { chatMenuItems } from './ChatMenu.jsx'
 import { openChatActions } from './chat-menu-host.js'
 import { machineMarks } from './machine-marks.js'
-import { aroundMenu } from './chat-menu.js'
+import { aroundMenu, newTitleRow } from './chat-menu.js'
 import { useDeleteChat } from './useDeleteChat.jsx'
 import { useShareChat } from './useShareChat.jsx'
-import { shownTitle } from './rename-chat.js'
+import { shownTitle, titleWriter } from './rename-chat.js'
 import { RECONNECTING } from './pane-header.js'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { errorCopy } from './error-copy.js'
@@ -211,7 +211,7 @@ export default function Sidebar({
   // only Needs you and search still show them; without it nothing changes.
   onOpenBotChat = null,
 }) {
-  const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, summariesError, capabilities, removeProject, archived, setChatArchived, api, reconnecting, lateChats = null } = useConsole()
+  const { connection, sessions, chats, cloud, devices, devicesAnswered, thisDevice, machineId = null, projects: localProjects, projectsAnswered: localProjectsAnswered, sessionsAnswered, summariesError, capabilities, removeProject, archived, setChatArchived, api, reconnecting, lateChats = null, regenerateTitle, titling, lastCapabilities } = useConsole()
   const usageChat = active == null ? draftUsage : chats[active] ?? sessions?.find(session => session.id === active)
   const canShowChatSkeleton = web && !sessionsAnswered && !summariesError
   const chatLoadText = web && summariesError ? 'Could not load chats. Retrying...' : 'Loading your chats…'
@@ -1393,6 +1393,9 @@ export default function Sidebar({
       share: openChatActions(row.id).share ?? (sharing.allowed(row, !paired && !row.native) && { onSelect: () => sharing.ask(row) }),
       popout: onPopOut && !isMobile && !row.native && { label: poppedOut ? 'Focus separate window' : 'Open in new window', onSelect: () => onPopOut(row.id) },
       rename: onRenameChat && !row.native && { onSelect: () => onRenameChat(row.id) },
+      // An open chat brings its own, and says there what went wrong.
+      'new-title': openChatActions(row.id)['new-title'] ?? (onRenameChat && !paired && titleWriter(row, { capabilities, lastCapabilities, thisDevice })
+        && newTitleRow(titling?.has(row.id), () => regenerateTitle(row.id).catch((err) => setCopyNote(errorCopy(err))))),
       // Only once the projects list has answered: before that the picker could
       // only say "No project", and a move would be a guess.
       move: (phoneCloud ? catalogById.get(row.executor)?.projects : projectsAnswered) && !paired && !row.native && {
@@ -1634,7 +1637,7 @@ export default function Sidebar({
         <div className="chat-titles">
           <div className="chat-title-line">
             {/* A name reads in its own direction from beside the App mark. */}
-            <span className="chat-title pv" dir="auto" onDoubleClick={renameOnDoubleClick(row.id)}><RowTitle row={row} /></span>
+            <span className="chat-title pv" dir="auto" data-titling={titling?.has(row.id) || undefined} onDoubleClick={renameOnDoubleClick(row.id)}><RowTitle row={row} /></span>
             {mode === 'local' && row.synced && (
               // The mark describes the sync setting, not a confirmed delivery.
               <Cloud size={11} className="chat-synced" aria-label="Syncs to your devices" />

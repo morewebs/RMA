@@ -69,7 +69,7 @@ import SaveLayoutModal from './SaveLayoutModal.jsx'
 import RestoreLayoutConfirm from './RestoreLayoutConfirm.jsx'
 import { restoreConfirm } from './layouts.js'
 import RenameChatModal from './RenameChatModal.jsx'
-import { overlayStale } from './rename-chat.js'
+import { overlayCarried, overlayStale } from './rename-chat.js'
 import { canSeedChat, chatSetup } from './chat-setup.js'
 import { pickable } from './harness-manager.js'
 import { carryAppDraft } from './app-selection.js'
@@ -799,7 +799,8 @@ function Shell() {
       for (const [id, entry] of Object.entries(map)) {
         const session = (sessions ?? []).find((s) => s.id === id)
         const known = chats[id]?.updated_at ?? session?.updated_at
-        if (overlayStale(entry?.stamp ?? null, known)) stale = true
+        const title = chats[id]?.title ?? session?.title
+        if (overlayStale(entry?.stamp ?? null, known) || overlayCarried(entry, title)) stale = true
         else left[id] = entry
       }
       return stale ? left : map
@@ -2201,6 +2202,7 @@ function Shell() {
             renaming.title
           }
               original={renaming.original}
+              chat={chats[renaming.id] ?? (sessions ?? []).find((s) => s.id === renaming.id)}
               synced={renaming.synced}
               onClose={() => setRenaming(null)}
               onRename={(next) => renameTo(renaming.id, next)}

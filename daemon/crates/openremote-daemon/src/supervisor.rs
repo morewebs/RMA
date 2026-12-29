@@ -416,6 +416,7 @@ pub struct Supervisor {
     team: team::Team,
     /// Which Apps may guess the user's next message.
     suggestions: suggestions::Suggestions,
+    titles: titles::Titles,
     /// Fsynced JSONL WAL for `request_id` mutation receipts.
     receipts: StdMutex<crate::receipts::ReceiptStore>,
     /// Per-repository async locks serializing pre-turn/post-turn git shadow
@@ -798,6 +799,7 @@ impl Supervisor {
             plugin_changed: std::sync::OnceLock::new(),
             team: team::Team::open(&data_dir),
             suggestions: suggestions::Suggestions::open(&data_dir),
+            titles: Default::default(),
             receipts: StdMutex::new(receipts),
             repo_snapshot_locks: StdMutex::new(HashMap::new()),
             snapshot_indexes: data_dir.join("snapshot-index"),
@@ -4292,6 +4294,7 @@ impl Supervisor {
             if spent {
                 self.settle_carry(id);
             }
+            self.wants_title(id);
         }
         if let Err(e) = sent {
             if joined && self.session(id).is_ok_and(|s| s.status.is_alive()) {
@@ -6967,6 +6970,7 @@ impl Supervisor {
                 if replied {
                     self.note_model_replied(id);
                     self.turn_was_good(id);
+                    self.wants_better_title(id);
                 } else if let Some(text) = limit_text {
                     self.failed_at_limit(id, &text, held);
                 }

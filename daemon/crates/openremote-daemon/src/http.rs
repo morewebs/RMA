@@ -528,7 +528,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // A chat that starts with what a teammate's shared chat said. It names no
     // folder and runs nothing until a message is sent to it.
     ("POST", "/sessions/from-shared", Tier::Machine),
-    // Chat tier (48)
+    // Chat tier (49)
     ("DELETE", "/sessions/{id}", Tier::Chat),
     ("GET", "/sessions/{id}/decisions", Tier::Chat),
     ("POST", "/sessions/{id}/prompts", Tier::Chat),
@@ -543,6 +543,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("POST", "/sessions/{id}/stop", Tier::Chat),
     ("POST", "/sessions/{id}/resume", Tier::Chat),
     ("POST", "/sessions/{id}/title", Tier::Chat),
+    ("POST", "/sessions/{id}/title/generate", Tier::Chat),
     // Letting one of the account's teams read the chat, and ending that.
     ("GET", "/sessions/{id}/share", Tier::Chat),
     ("POST", "/sessions/{id}/share", Tier::Chat),
@@ -861,6 +862,7 @@ fn api_routes() -> Router<Arc<App>> {
         .route("/diagnostics", get(get_diagnostics))
         .route("/state/backup", post(post_state_backup))
         .route("/sessions/{id}/title", post(post_title))
+        .route("/sessions/{id}/title/generate", post(post_new_title))
         .route("/sync/summary", get(sync_summary))
         .route("/sync/sessions/{id}/events", get(sync_range))
         .route("/harnesses/{id}/models", get(harness_models))
@@ -3114,6 +3116,32 @@ async fn post_title(
         Some(payload_hash),
         |sid| async move {
             let session = sup.rename(&sid, &body.title)?;
+            Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+struct NewTitleBody {
+    request_id: String,
+}
+
+/// Have the chat's App write a new title for it, from what was said by now.
+async fn post_new_title(
+    State(app): State<Arc<App>>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<NewTitleBody>,
+) -> Response {
+    let sup = Arc::clone(&app.supervisor);
+    receipted(
+        &app,
+        body.request_id,
+        &id,
+        crate::receipts::MutationKind::Other,
+        Some(crate::receipts::hash_payload(b"generate-title")),
+        |sid| async move {
+            let session = sup.regenerate_title(&sid).await?;
             Ok(serde_json::to_value(&session).unwrap_or(Value::Null))
         },
     )

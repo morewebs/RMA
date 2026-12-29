@@ -1,12 +1,73 @@
 //! What a chat is called. It starts as the first line of its first message and
 //! takes the title its App writes for it, unless someone chose a name.
 
-use std::sync::{Arc, Weak};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex as StdMutex, Weak};
+use std::time::Duration;
 
-use openremote_core::{EventPayload, Session, SessionId, TitleSource};
+use openremote_core::{ChatMessage, EventPayload, MessageRole, Session, SessionId, TitleSource};
 
-use super::Supervisor;
+use super::{Supervisor, SupervisorError, lock_recovering};
 use crate::native_chats::NativeChats;
+
+/// How long an App may take over a title.
+const ANSWER_WAIT: Duration = Duration::from_secs(60);
+/// A first message of fewer words, such as "let's continue", says too little:
+/// the title is written again once there is a reply.
+const ENOUGH_WORDS: usize = 6;
+/// How much of a chat its title is written from: the first message, and as
+/// many of the last ones as fit.
+const ABOUT: usize = 6_000;
+const ONE_MESSAGE: usize = 1_200;
+
+/// How often each chat's App was asked for a title unbidden, since RMA
+/// started: at a message, and once more after a reply.
+#[derive(Default)]
+pub(super) struct Titles {
+    asked: StdMutex<HashMap<SessionId, u8>>,
+}
+
+/// What a chat is about, short enough to ask with. Tool calls are left out.
+fn about(messages: &[ChatMessage]) -> String {
+    let said: Vec<String> = messages
+        .iter()
+        .filter(|message| !message.text.trim().is_empty())
+        .map(|message| {
+            let who = match message.role {
+                MessageRole::User => "User",
+                MessageRole::Assistant => "Assistant",
+            };
+            let text: String = message.text.trim().chars().take(ONE_MESSAGE).collect();
+            format!("{who}: {text}")
+        })
+        .collect();
+    let Some((first, rest)) = said.split_first() else {
+        return String::new();
+    };
+    let mut room = ABOUT.saturating_sub(first.chars().count());
+    let last: Vec<&String> = rest
+        .iter()
+        .rev()
+        .take_while(|line| {
+            let size = line.chars().count();
+            let fits = size <= room;
+            room = room.saturating_sub(size);
+            fits
+        })
+        .collect();
+    let mut lines = vec![first.as_str()];
+    if last.len() < rest.len() {
+        lines.push("[...]");
+    }
+    lines.extend(last.into_iter().rev().map(String::as_str));
+    lines.join("\n\n")
+}
+
+/// A model's answer as a title. One that goes on is no title.
+fn written(answer: &str) -> Option<String> {
+    let line = answer.lines().map(str::trim).find(|l| !l.is_empty())?;
+    (line.chars().count() <= LONGEST).then(|| plain(line))?
+}
 
 /// A title is a line in a list. An App that sends more sent something else.
 const LONGEST: usize = 120;
@@ -65,6 +126,134 @@ impl Supervisor {
         self.name_from_app(id, title, TitleSource::App);
     }
 
+    fn messages(&self, id: &SessionId) -> Vec<ChatMessage> {
+        let events = self.turn_events(id).into_iter();
+        events
+            .filter_map(|event| match event.payload {
+                EventPayload::MessageAdded { message } => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn writes_titles(&self, harness: &str) -> bool {
+        let registry = self.registry.read().expect("registry lock");
+        let harnesses = registry.harnesses();
+        harnesses.iter().any(|h| h.id == harness && h.honors.titles)
+    }
+
+    /// A message has reached the App of a chat that is still called by its
+    /// first one: have it named. Nobody looks for a worker's chat, a bot's or
+    /// a rule's by its title, so those ask for none.
+    pub(super) fn wants_title(&self, id: &SessionId) {
+        let unnamed = self.with_store(|s| s.title_source(id)) == Some(TitleSource::FirstMessage);
+        if unnamed && !lock_recovering(&self.titles.asked).contains_key(id) {
+            self.ask_unbidden(id, false);
+        }
+    }
+
+    /// The App has replied. Where its first title came to nothing, or was
+    /// written from next to no words, it can do better now.
+    pub(super) fn wants_better_title(&self, id: &SessionId) {
+        if lock_recovering(&self.titles.asked).get(id) != Some(&1) {
+            return;
+        }
+        let few_words = || {
+            let mut said = self.messages(id).into_iter();
+            said.find(|m| m.role == MessageRole::User && !m.text.trim().is_empty())
+                .is_some_and(|first| first.text.split_whitespace().count() < ENOUGH_WORDS)
+        };
+        let better = match self.with_store(|s| s.title_source(id)) {
+            Some(TitleSource::FirstMessage) => true,
+            Some(TitleSource::App) => few_words(),
+            _ => false,
+        };
+        if better {
+            self.ask_unbidden(id, true);
+        }
+    }
+
+    /// Have the App name the chat, in the background. Where that fails the
+    /// chat keeps the name it has, and nobody is told.
+    fn ask_unbidden(&self, id: &SessionId, again: bool) {
+        let Ok(session) = self.session(id) else {
+            return;
+        };
+        if session.parent.is_some()
+            || session.bot_id.is_some()
+            || session.started_by.is_some()
+            || !self.writes_titles(&session.harness)
+        {
+            return;
+        }
+        let Some(this) = self.this.upgrade() else {
+            return;
+        };
+        *lock_recovering(&self.titles.asked).entry(*id).or_default() += 1;
+        let id = *id;
+        tokio::spawn(async move {
+            let _ = this.title_from_app(&id, again, TitleSource::App).await;
+        });
+    }
+
+    /// Ask the chat's running App for a title and name the chat by it, where
+    /// the name it has by then is not above `over`.
+    async fn title_from_app(
+        &self,
+        id: &SessionId,
+        again: bool,
+        over: TitleSource,
+    ) -> Result<Session, SupervisorError> {
+        let app = self.harness_name(&self.session(id)?.harness);
+        let about = about(&self.messages(id));
+        if about.is_empty() {
+            return Err(SupervisorError::Conflict(
+                "There is no message yet to name this chat by.".into(),
+            ));
+        }
+        let entry = self.entry(id).await?;
+        // The driver is let go before the wait: a prompt or an interrupt
+        // must not queue behind this answer.
+        let asked = entry.driver.lock().await.ask_title(&about, again).await?;
+        let Some(answer) = asked else {
+            return Err(cannot_write(&app));
+        };
+        let failed = |why: &str| {
+            SupervisorError::Conflict(format!("{app} could not write a title: {}", why.trim()))
+        };
+        let answer = match tokio::time::timeout(ANSWER_WAIT, answer).await {
+            Ok(Ok(Ok(answer))) => answer,
+            Ok(Ok(Err(why))) => return Err(failed(&why)),
+            Ok(Err(_)) => return Err(failed("it stopped before it answered.")),
+            Err(_) => return Err(failed("it took too long.")),
+        };
+        let title = written(&answer).ok_or_else(|| failed("its answer was not a title."))?;
+        let Some(session) = self.name_from_app(id, &title, over) else {
+            return self.session(id);
+        };
+        entry.driver.lock().await.keep_title(&title, again).await;
+        Ok(session)
+    }
+
+    /// The user wants a new title, from all that was said by now. It replaces
+    /// a name they typed too. An App that is not running is started for it,
+    /// and sleeps again when nothing else is asked of it.
+    pub async fn regenerate_title(
+        self: &Arc<Self>,
+        id: &SessionId,
+    ) -> Result<Session, SupervisorError> {
+        self.ensure_here(id)?;
+        let session = self.session(id)?;
+        if !self.writes_titles(&session.harness) {
+            return Err(cannot_write(&self.harness_name(&session.harness)));
+        }
+        if !session.status.is_alive() {
+            let slept = self.sleeps(id);
+            self.wake(id, slept).await?;
+        }
+        self.title_from_app(id, true, TitleSource::User).await
+    }
+
     /// Chats still called by their first message take the titles their Apps
     /// have saved, now and whenever those change.
     pub(crate) fn follow_saved_titles(self: &Arc<Self>, chats: &Arc<NativeChats>) {
@@ -110,9 +299,47 @@ impl Supervisor {
     }
 }
 
+fn cannot_write(app: &str) -> SupervisorError {
+    SupervisorError::Conflict(format!("{app} cannot write a title. Type a name instead."))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::plain;
+    use super::{ABOUT, about, plain, written};
+    use openremote_core::{ChatMessage, MessageRole};
+
+    fn message(role: MessageRole, text: &str) -> ChatMessage {
+        serde_json::from_value(serde_json::json!({
+            "id": "m", "turn": 0, "role": role, "text": text
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_title_is_asked_with_the_first_message_and_the_last_ones() {
+        let (user, app) = (MessageRole::User, MessageRole::Assistant);
+        let few = [
+            message(user, " fix login "),
+            message(user, ""),
+            message(app, "Done"),
+        ];
+        assert_eq!(about(&few), "User: fix login\n\nAssistant: Done");
+        assert_eq!(about(&[message(user, "  ")]), "");
+        let mut many = vec![message(user, "the first")];
+        many.extend((0..100).map(|n| message(app, &format!("{n} {}", "word ".repeat(100)))));
+        many.push(message(user, "the last"));
+        let about = about(&many);
+        assert!(about.starts_with("User: the first\n\n[...]\n\nAssistant: "));
+        assert!(about.ends_with("User: the last"));
+        assert!(about.chars().count() < ABOUT + 100);
+    }
+
+    #[test]
+    fn an_answer_that_goes_on_is_no_title() {
+        assert_eq!(written("\n\"Fix login\"\n").as_deref(), Some("Fix login"));
+        assert_eq!(written(&"I looked at it. ".repeat(20)), None);
+        assert_eq!(written(" \n"), None);
+    }
 
     #[test]
     fn an_apps_title_is_one_plain_line() {

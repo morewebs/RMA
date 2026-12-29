@@ -34,6 +34,7 @@ import { outdates } from './presence.js'
 import { firstMessageDelivery } from '../first-message.js'
 import { useConnections } from '../models/use-connections.js'
 import { relayAppSignIn } from '../app-signin.js'
+import { useTitling } from '../use-titling.js'
 import { workspaceMachine, workspaceSummaries } from './workspace-route.js'
 
 const NO_PLUGINS = { builtin: [], installed: [], found: [], global_pending: [] }
@@ -989,6 +990,14 @@ export function WebConsoleProvider({
     [chatAction],
   )
 
+  const { titling, whileTitling } = useTitling()
+  const regenerateTitle = useCallback((id) => whileTitling(id, async () => {
+    const session = await chatAction(id, (client) => client.regenerateTitle(id))
+    if (!alive.current || session?.id !== id) return
+    takeSession(id, session)
+    setChats((current) => (current[id] ? { ...current, [id]: { ...current[id], title: session.title } } : current))
+  }), [chatAction, takeSession, whileTitling])
+
   const moveChat = useCallback(
     async (chatId, projectId) => {
       const reply = await chatAction(chatId, (client) => client.moveChat(chatId, projectId))
@@ -1627,6 +1636,8 @@ export function WebConsoleProvider({
       commandsRev,
       filesFor,
       renameChat,
+      regenerateTitle,
+      titling,
       moveChat,
       switchChatApp,
       setNextApp,
@@ -1750,6 +1761,8 @@ export function WebConsoleProvider({
       commandsRev,
       filesFor,
       renameChat,
+      regenerateTitle,
+      titling,
       moveChat,
       switchChatApp,
       setNextApp,

@@ -115,6 +115,7 @@ import { toolTitle } from './decision-text.js'
 import { addAttachment, setFocusedComposer } from './attachments.js'
 import { AttachmentChips, useAttachInput, useAttachments } from './ComposerAttachments.jsx'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
+import { titleWriter } from './rename-chat.js'
 import { ChatImages, HeldPictures, chatImageDataUrl } from './chat-images.jsx'
 import { ShownCards, WorkTiles } from './chat-media.jsx'
 import RichReply from './RichReply.jsx'
@@ -701,6 +702,7 @@ export default function ChatView({
     resumeQueue,
     goOnAfterLimit,
     renameChat,
+    regenerateTitle,
     chats,
     sessions,
     archived,
@@ -2311,6 +2313,8 @@ export default function ChatView({
           onClearError={() => setHeaderError(null)}
           onRename={onRename}
           onRetitle={onRetitle}
+          onNewTitle={titleWriter(chat, { capabilities, lastCapabilities: () => appCaps, thisDevice })
+            ? () => headerControl(() => regenerateTitle(chat.id)) : null}
           tools={<>
             {teamChip}
             {chat.workspace && !paired && <ChangesButton chat={chat} open={changesOpen} onToggle={() => setChangesOpen((open) => !open)} />}

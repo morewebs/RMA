@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { aroundMenu, chatMenu } from './chat-menu.js'
+import { aroundMenu, chatMenu, newTitleRow } from './chat-menu.js'
 import { hostChatMenu, openChatActions, openChatMenu } from './chat-menu-host.js'
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8')
@@ -26,6 +26,15 @@ test('a row brings its own action, and its own words where they differ', () => {
   const [archive, gone] = chatMenu({ archive: {}, delete: {} })
   assert.equal(archive.danger, undefined)
   assert.deepEqual([gone.label, gone.danger], ['Delete chat', true])
+})
+
+test('a new title is asked for under Rename, once at a time', () => {
+  const asked = []
+  const row = (writing) => chatMenu({ rename: {}, move: {}, 'new-title': newTitleRow(writing, () => asked.push('title')) })[1]
+  assert.deepEqual([row(false).id, row(false).label, row(false).disabled], ['new-title', 'Regenerate title', undefined])
+  row(false).onSelect()
+  assert.deepEqual(asked, ['title'])
+  assert.deepEqual([row(true).label, row(true).disabled], ['Writing a title…', true])
 })
 
 test('the rows of a place stand around the list, never in it', () => {

@@ -426,6 +426,10 @@ export class OpenRemoteClient {
             title: String(title ?? ''),
           },
         }),
+      regenerateTitle: (id, opts = {}) =>
+        this.#requestJson('POST', `/sessions/${encodeSegment(id, 'chat id')}/title/generate`, {
+          body: { request_id: opts.requestId ?? opts.request_id ?? makeRequestId() },
+        }),
       fork: (id, opts = {}) => {
         const beforeMessageId = opts.beforeMessageId ?? opts.before_message_id;
         if (!beforeMessageId || typeof beforeMessageId !== 'string') {

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { MAX_NAME, cleanName, overlayStale, renameState, shownTitle } from './rename-chat.js'
+import { MAX_NAME, cleanName, overlayCarried, overlayStale, renameState, shownTitle, titleWriter } from './rename-chat.js'
 
 test('a name is trimmed at its ends and keeps the spacing inside it', () => {
   assert.equal(cleanName('  My chat  '), 'My chat')
@@ -114,6 +114,36 @@ test('the overlay is stale once the record is newer than the ack', () => {
   assert.equal(overlayStale('x', 200), false, 'an unreadable stamp never clears the overlay')
 })
 
+test('the overlay goes once the record carries the saved name, so the next title shows', () => {
+  assert.equal(overlayCarried({ name: 'Mine', stamp: 100 }, 'Mine'), true)
+  assert.equal(overlayCarried({ name: 'Mine', stamp: 100 }, 'Old name'), false)
+  assert.equal(overlayCarried({ name: 'Mine', stamp: null }, 'Mine'), false, 'the save has not answered yet')
+  assert.equal(overlayCarried(undefined, 'Mine'), false)
+})
+
+test('a new title is offered where the App on the chat\'s own machine writes them', () => {
+  const caps = (id, honors) => ({ harnesses: [{ id, name: id, honors }] })
+  const here = { capabilities: caps('claude', { titles: true }), thisDevice: 'here' }
+  assert.ok(titleWriter({ id: 'a', harness: 'claude' }, here))
+  assert.ok(titleWriter({ id: 'a', harness: 'claude', executor: 'here' }, here))
+  assert.equal(titleWriter({ id: 'a', harness: 'claude' }, { capabilities: caps('claude', { titles: false }) }), null)
+  assert.equal(titleWriter({ id: 'a', harness: 'claude' }, { capabilities: caps('claude', {}) }), null, 'an older RMA')
+  // Another machine answers for its own chats, and this one never does.
+  const there = { id: 'a', harness: 'claude', executor: 'there' }
+  assert.equal(titleWriter(there, { ...here, lastCapabilities: () => caps('claude', { titles: false }) }), null)
+  assert.ok(titleWriter(there, { thisDevice: 'here', capabilities: caps('claude', {}), lastCapabilities: () => null }), 'not answered yet')
+  assert.equal(titleWriter({ id: 'a', harness: 'grok', executor: 'there' }, here), null)
+  assert.equal(titleWriter({ id: `native-${'0'.repeat(32)}`, harness: 'claude' }, here), null)
+  assert.equal(titleWriter(null, here), null)
+})
+
+test('an empty field asks an App that writes titles for a new one', () => {
+  assert.deepEqual(renameState('Mine', '  ', 'first words', 'Claude Code'), { state: 'generate', value: '' })
+  assert.deepEqual(renameState('Mine', 'New', 'first words', 'Claude Code'), { state: 'saveable', value: 'New' })
+  const modal = source('RenameChatModal.jsx')
+  assert.match(modal, /if \(verdict\.state === 'generate'\) await shell\.regenerateTitle\(chat\.id\)/)
+})
+
 test('the sidebar menu offers Rename and asks the shell to open the dialog', () => {
   const sidebar = source('Sidebar.jsx')
   // Its row is the shared chat menu's, which the sidebar gives the action.
@@ -167,7 +197,7 @@ test('an empty field puts back the name the chat was given from its first messag
 test('the dialog offers the first-message name for an empty field, and the shell finds it', () => {
   const modal = source('RenameChatModal.jsx')
   assert.match(modal, /export default function RenameChatModal\(\{ title, original = null,/)
-  assert.match(modal, /const verdict = renameState\(title, text, original\)/)
+  assert.match(modal, /const verdict = renameState\(title, text, original, writer\)/)
   // The note says which name comes back, veiled in privacy mode like any title.
   assert.match(modal, /verdict\.state === 'restore'/)
   assert.match(modal, /<span className="pv">\{verdict\.value\}<\/span>/)

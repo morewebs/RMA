@@ -274,6 +274,8 @@ export class OpenRemoteClient {
     resume(id: string, options?: RequestIdOptions): Promise<Session>;
     setSettings(id: string, settings: ChatSettingsPatch, options?: RequestIdOptions): Promise<Session>;
     rename(id: string, title: string, options?: RequestIdOptions): Promise<Receipt<Session>>;
+    /** Have the chat's App write a new title from the conversation so far. */
+    regenerateTitle(id: string, options?: RequestIdOptions): Promise<Receipt<Session>>;
     fork(id: string, options: ForkChatOptions): Promise<Session>;
     snapshots(id: string): Promise<{ session_id: string; snapshots: TurnSnapshot[] }>;
     revert(

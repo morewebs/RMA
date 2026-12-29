@@ -7,6 +7,7 @@ const GROUPS = [
   [
     ['popout', 'Open in new window'],
     ['rename', 'Rename'],
+    ['new-title', 'Regenerate title'],
     ['move', 'Move to project'],
     ['refresh', 'Refresh chat'],
     ['revert', 'Revert turn'],
@@ -39,6 +40,10 @@ export function chatMenu(actions) {
     .filter((group) => group.length)
   return groups.flatMap((group, i) => (i ? [{ divider: true }, ...group] : group))
 }
+
+/** Asking the App for a new title, once at a time. */
+export const newTitleRow = (writing, onSelect) =>
+  (writing ? { label: 'Writing a title…', disabled: true, onSelect } : { onSelect })
 
 /** Rows a place adds before and after the list, with a line between them. */
 export const aroundMenu = (before, list, after = []) =>

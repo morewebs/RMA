@@ -134,6 +134,9 @@ pub struct HarnessHonors {
     /// computer, by the system and not by its word.
     #[serde(default)]
     pub folder_limit: bool,
+    /// It writes a chat's title when asked.
+    #[serde(default)]
+    pub titles: bool,
 }
 
 /// How a person signs an App's added account in.

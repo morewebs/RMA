@@ -4,7 +4,8 @@ import { isMobile } from './platform.js'
 import { X } from '@phosphor-icons/react'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
-import { renameState } from './rename-chat.js'
+import { renameState, titleWriter } from './rename-chat.js'
+import { useConsole } from './state/console.jsx'
 import './devices.css'
 import './panels.css'
 import './contextmenu.css'
@@ -24,8 +25,9 @@ import { errorCopy } from './error-copy.js'
 // rename had landed and the sidebar would still show the old name.
 // `original` is the name the chat was given from its first message, or null
 // while it is unknown: an empty field puts it back (the daemon refuses an empty
-// name, so "no name" means the chat's own one).
-export default function RenameChatModal({ title, original = null, synced = false, onRename, onClose }) {
+// name, so "no name" means the chat's own one). Where the App of `chat` writes
+// titles, an empty field asks it for a new one instead.
+export default function RenameChatModal({ title, original = null, chat = null, synced = false, onRename, onClose }) {
   useBack(true, onClose)
   const panelRef = useRef(null)
   const noteId = useId()
@@ -34,7 +36,9 @@ export default function RenameChatModal({ title, original = null, synced = false
   const [text, setText] = useState(title ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const verdict = renameState(title, text, original)
+  const shell = useConsole()
+  const writer = titleWriter(chat, shell)
+  const verdict = renameState(title, text, original, writer)
   // A synced chat's new name reaches another device when that device next
   // syncs, so the sentence says when it lands instead of promising it is
   // already there - the same rule the remove-a-device hint follows.
@@ -63,7 +67,8 @@ export default function RenameChatModal({ title, original = null, synced = false
     setBusy(true)
     setError(null)
     try {
-      await onRename(verdict.value)
+      if (verdict.state === 'generate') await shell.regenerateTitle(chat.id)
+      else await onRename(verdict.value)
       onClose()
     } catch (err) {
       setError(errorCopy(err))
@@ -123,6 +128,8 @@ export default function RenameChatModal({ title, original = null, synced = false
           <p id={noteId} className={`rn-note${verdict.state === 'empty' ? ' is-bad' : ''}`}>
             {verdict.state === 'empty' ? (
               'A chat needs a name.'
+            ) : verdict.state === 'generate' ? (
+              `Leave blank and ${writer} writes a new title.`
             ) : verdict.state === 'restore' ? (
               <>
                 Leave blank to restore the first-message name: <span className="pv">{verdict.value}</span>
@@ -143,7 +150,7 @@ export default function RenameChatModal({ title, original = null, synced = false
             onClick={save}
             disabled={busy || verdict.state === 'empty'}
           >
-            {busy ? 'Saving...' : 'Save'}
+            {!busy ? 'Save' : verdict.state === 'generate' ? 'Writing...' : 'Saving...'}
           </button>
         </div>
       </div>

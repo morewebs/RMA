@@ -547,6 +547,9 @@ fn timeout_for(method: &Method, rest: &str) -> std::time::Duration {
     } else if method == Method::GET && rest.contains("/accounts/") && rest.ends_with("/models") {
         // The App is started on the account to say.
         90
+    } else if method == Method::POST && rest.ends_with("/title/generate") {
+        // The App may have to start, and then its model writes.
+        90
     } else {
         30
     };
@@ -677,6 +680,7 @@ fn mesh_response(result: Result<openremote_cloud::rpc::Response, MeshError>) -> 
 
 /// What a machine whose RMA does not know of App accounts yet comes to.
 const UPDATE_FOR_ACCOUNTS: &str = "Update RMA on that machine to use an App account.";
+const UPDATE_FOR_TITLES: &str = "Update RMA on that machine to regenerate titles.";
 
 /// Whether the machine answered that it has no such route. One that has it
 /// says in JSON what else is wrong, and that is for the person to read.
@@ -777,6 +781,7 @@ const FORWARDED: &[&str] = &[
     "/sessions/{id}/resume",
     "/sessions/{id}/wake",
     "/sessions/{id}/title",
+    "/sessions/{id}/title/generate",
     "/sessions/{id}/workspace",
     "/sessions/{id}/app",
     "/sessions/{id}/next-app",
@@ -843,6 +848,8 @@ pub async fn forward_remote(
         return json_error(StatusCode::PAYLOAD_TOO_LARGE, "the request is too large");
     };
     let on_account = path.ends_with("/with-app-account");
+    let new_title = path.ends_with("/title/generate");
+    let wait = timeout_for(&parts.method, path);
     let names_account = matches!(path, "/sessions/{id}/app" | "/sessions/{id}/next-app")
         && serde_json::from_slice::<Value>(&body).is_ok_and(|body| {
             body["app_account_id"]
@@ -867,9 +874,10 @@ pub async fn forward_remote(
             .map(str::to_string),
         body: body.to_vec(),
     };
-    let result = mesh
-        .request(executor, forwarded, std::time::Duration::from_secs(30))
-        .await;
+    let result = mesh.request(executor, forwarded, wait).await;
+    if new_title && result.as_ref().is_ok_and(lacks_route) {
+        return json_error(StatusCode::CONFLICT, UPDATE_FOR_TITLES);
+    }
     if (on_account || names_account) && result.as_ref().is_ok_and(lacks_route) {
         return json_error(StatusCode::CONFLICT, UPDATE_FOR_ACCOUNTS);
     }
@@ -922,6 +930,9 @@ mod tests {
         assert_eq!(secs("harnesses/pi/accounts/a/models"), 90);
         assert_eq!(secs("harnesses/pi/models"), 30);
         assert_eq!(secs("harnesses/pi/accounts"), 30);
+        let post = |rest| timeout_for(&Method::POST, rest).as_secs();
+        assert_eq!(post("sessions/a/title/generate"), 90);
+        assert_eq!(post("sessions/a/title"), 30);
     }
 
     #[test]

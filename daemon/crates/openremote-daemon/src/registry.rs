@@ -181,6 +181,36 @@ impl SessionDriver {
         }
     }
 
+    /// Ask the App for the chat's title. `again` asks for a new one, for a chat
+    /// that has one or that says more by now. `None` for an App that writes
+    /// none on request, or names its chats without being asked.
+    pub async fn ask_title(
+        &mut self,
+        about: &str,
+        again: bool,
+    ) -> Result<Option<openremote_harness::titles::TitleAnswer>, DriverError> {
+        match self {
+            SessionDriver::Claude(driver) => driver.ask_title(about, again).await.map(Some),
+            SessionDriver::Codex(driver) => Ok(Some(driver.ask_title(about))),
+            SessionDriver::Pi(driver) => Ok(Some(driver.ask_title(about))),
+            SessionDriver::Opencode(driver) if again => Ok(driver.ask_title()),
+            _ => Ok(None),
+        }
+    }
+
+    /// Tell the App the title it wrote, so its own list shows the same one.
+    /// Claude Code keeps its first by itself.
+    pub async fn keep_title(&mut self, title: &str, again: bool) {
+        match self {
+            SessionDriver::Claude(driver) if again => {
+                let _ = driver.keep_title(title).await;
+            }
+            SessionDriver::Codex(driver) => driver.keep_title(title).await,
+            SessionDriver::Opencode(driver) => driver.keep_title(title),
+            _ => {}
+        }
+    }
+
     /// Ask for the end of what a running task wrote. `None` for an App that
     /// sends that by itself, or not at all.
     pub async fn ask_task_output(
@@ -707,6 +737,7 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             tools: true,
             attachments: true,
             folder_limit: false,
+            titles: true,
         },
         "codex" => openremote_core::HarnessHonors {
             effort: true,
@@ -716,6 +747,7 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             tools: true,
             attachments: true,
             folder_limit: codex_keeps_to_folder(version),
+            titles: true,
         },
         "grok" => openremote_core::HarnessHonors {
             effort: true,
@@ -725,6 +757,7 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             tools: false,
             attachments: true,
             folder_limit: false,
+            titles: false,
         },
         "pi" => openremote_core::HarnessHonors {
             effort: true,
@@ -735,11 +768,13 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             tools: false,
             attachments: true,
             folder_limit: false,
+            titles: true,
         },
         "opencode" => openremote_core::HarnessHonors {
             effort: true,
             mcp: true,
             attachments: version.is_some_and(|v| version_at_least(v, (2, 0, 0))),
+            titles: version.is_some_and(|v| version_at_least(v, (2, 0, 0))),
             ..Default::default()
         },
         // Antigravity's effort rides in the model id; prompt images travel as
@@ -768,6 +803,7 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             tools: false,
             attachments: true,
             folder_limit: false,
+            titles: false,
         },
         _ => openremote_core::HarnessHonors::default(),
     }

@@ -36,6 +36,10 @@ impl HttpClient {
         self.request("POST", path, Some(body)).await
     }
 
+    pub async fn patch(&self, path: &str, body: Value) -> Result<Value, DriverError> {
+        self.request("PATCH", path, Some(body)).await
+    }
+
     pub async fn delete(&self, path: &str) -> Result<Value, DriverError> {
         self.request("DELETE", path, None).await
     }

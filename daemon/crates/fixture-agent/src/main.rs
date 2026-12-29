@@ -149,6 +149,7 @@ pub const SCENARIOS: &[&str] = &[
     "no-hook",
     "deaf-hook",
     "unknown-ask",
+    "titles",
 ];
 
 /// One whole Messages request over plain HTTP, and the text of its answer.
@@ -309,7 +310,7 @@ fn main() {
         grok::main_grok(&argv);
         return;
     }
-    if argv.iter().any(|a| a == "--mode") {
+    if argv.iter().any(|a| a == "--mode" || a == "--no-session") {
         pi::main_pi();
         return;
     }
@@ -1179,6 +1180,20 @@ impl FixtureAgent {
                     &request_id,
                     serde_json::json!({"output": output, "truncated": false, "task_id": task}),
                 );
+            }
+            // Saved, it is the conversation's one title. Unsaved, each is new.
+            Some("generate_session_title") => {
+                let title = match (&*self.scenario, &frame["request"]["persist"]) {
+                    ("titles", serde_json::Value::Bool(true)) => Some("Titled by the fixture"),
+                    ("titles", _) => Some("Titled again"),
+                    _ => None,
+                };
+                self.control_response_ok(&request_id, serde_json::json!({"title": title}));
+            }
+            Some("rename_session") => {
+                let title = frame["request"]["title"].as_str().unwrap_or("");
+                record("fixture-renamed", title);
+                self.control_response_ok(&request_id, serde_json::json!({}));
             }
             // The real CLI reports a command it stopped like one that ended.
             Some("stop_task") => {

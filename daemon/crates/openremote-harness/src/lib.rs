@@ -17,6 +17,7 @@ pub mod startup;
 #[cfg(windows)]
 mod store_package;
 pub mod tasks;
+pub mod titles;
 
 pub use events::{ApprovalRequest, DecisionSpec, DriverEvent, offer_stderr, without_ansi};
 pub use line_reader::LineReader;

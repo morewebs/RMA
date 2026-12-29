@@ -24,6 +24,7 @@ use std::io::{BufRead, Write};
 
 use serde_json::{Value, json};
 
+const TITLE_THREAD: &str = "thread-of-a-title";
 const THREAD_ID: &str = "thread-fixture-1";
 /// The server's own request id for approvals, pinned deliberately in
 /// the range the old host call ids occupied: 3 was the first
@@ -224,6 +225,47 @@ impl CodexFixture {
                     }),
                 );
                 serve_browser_login();
+            }
+            // A title is written on a thread of its own, beside the chat's.
+            ("thread/start", Some(id))
+                if params["ephemeral"] == true
+                    && params["baseInstructions"]
+                        .as_str()
+                        .is_some_and(|told| told.starts_with("You name conversations")) =>
+            {
+                self.respond(id, json!({"thread": {"id": TITLE_THREAD}}));
+            }
+            ("turn/start", Some(id)) if params["threadId"] == TITLE_THREAD => {
+                let title = match self.scenario.as_str() {
+                    "titles" => "\"Titled by the fixture.\"",
+                    _ => "",
+                };
+                self.respond(id, json!({"turn": {"id": "title-turn"}}));
+                let item = json!({"type": "agentMessage", "id": "title", "text": title});
+                for (method, params) in [
+                    ("turn/started", json!({"turn": {"id": "title-turn"}})),
+                    ("item/completed", json!({"item": item})),
+                    (
+                        "turn/completed",
+                        json!({"turn": {"id": "title-turn", "status": "completed"}}),
+                    ),
+                ] {
+                    let mut params = params;
+                    params["threadId"] = json!(TITLE_THREAD);
+                    self.notify(method, params);
+                }
+            }
+            ("thread/unsubscribe", Some(id)) if params["threadId"] == TITLE_THREAD => {
+                self.respond(id, json!({}));
+            }
+            ("thread/name/set", Some(id)) => {
+                let name = params["name"].as_str().unwrap_or_default().to_string();
+                crate::record("fixture-renamed", &name);
+                self.respond(id, json!({}));
+                self.notify(
+                    "thread/name/updated",
+                    json!({"threadId": params["threadId"], "threadName": name}),
+                );
             }
             ("thread/start", Some(id)) => {
                 if self.scenario == "slow-start" {

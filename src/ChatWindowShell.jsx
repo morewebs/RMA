@@ -31,7 +31,7 @@ import { onPopup } from './popups.js'
 import { usePrivacyMode } from './privacy.js'
 import { signedIn } from './cloud.js'
 import { TeamsContext } from './use-team.js'
-import { overlayStale, shownTitle } from './rename-chat.js'
+import { overlayCarried, overlayStale, shownTitle } from './rename-chat.js'
 import { chatTitle } from './shape.js'
 import { useConsole } from './state/console.jsx'
 import StaleNotice from './StaleNotice.jsx'
@@ -149,14 +149,14 @@ export default function ChatWindowShell({ initialChatId }) {
   useEffect(() => {
     if (!renamed[activeChatId]) return
     const known = chat?.updated_at ?? session?.updated_at
-    if (overlayStale(renamed[activeChatId]?.stamp ?? null, known)) {
+    if (overlayStale(renamed[activeChatId]?.stamp ?? null, known) || overlayCarried(renamed[activeChatId], chat?.title ?? session?.title)) {
       setRenamed((current) => {
         const next = { ...current }
         delete next[activeChatId]
         return next
       })
     }
-  }, [activeChatId, chat?.updated_at, session?.updated_at, renamed])
+  }, [activeChatId, chat?.updated_at, session?.updated_at, chat?.title, session?.title, renamed])
 
   const displayTitle = shownTitle(
     renamed[activeChatId]?.name ?? renamed[activeChatId],
@@ -460,6 +460,7 @@ export default function ChatWindowShell({ initialChatId }) {
           <RenameChatModal
             title={chat?.title ?? session?.title ?? renaming.title}
             original={renaming.original}
+            chat={chat ?? session}
             synced={renaming.synced}
             onClose={() => setRenaming(null)}
             onRename={(next) => renameTo(renaming.id, next)}

@@ -20,6 +20,15 @@ pub fn main_pi() {
     // Where the driver told pi to keep the transcript, for the e2e to check
     // it is not the workspace. Written into the cwd, which is the workspace.
     let argv: Vec<String> = std::env::args().collect();
+    // One run for a title: it reads what to name, answers and ends.
+    if argv.iter().any(|arg| arg == "-p") {
+        let mut asked = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut asked);
+        if PiFixture::from_env().scenario == "titles" && asked.contains("<conversation>") {
+            println!("Titled by the fixture");
+        }
+        return;
+    }
     if let Some(pair) = argv.windows(2).find(|pair| pair[0] == "--session-dir") {
         crate::record("fixture-pi-session-dir", &pair[1]);
     }

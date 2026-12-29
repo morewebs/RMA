@@ -44,7 +44,7 @@ const client = new RmaClient({
 - `client.openapi()` - `GET /openapi.json` (Bearer auth)
 - `client.capabilities()` - `GET /capabilities`
 - `client.request(method, path, opts?)` - call any daemon endpoint directly
-- `client.chats` - `list`, `create`, `get`, `delete`, `send`, `queue`, `steer`, `interrupt`, `stop`, `resume`, `setSettings`, `rename`, `fork`, `snapshots`, `revert`, `wake`, `recovery`, `decisions`, `answerDecision`, `stream`
+- `client.chats` - `list`, `create`, `get`, `delete`, `send`, `queue`, `steer`, `interrupt`, `stop`, `resume`, `setSettings`, `rename`, `regenerateTitle`, `fork`, `snapshots`, `revert`, `wake`, `recovery`, `decisions`, `answerDecision`, `stream`
 - `client.harnesses` - `models`, `refreshCatalog`
 - `client.plugins` - `list`, `stage`, `installStaged`, `cancelStaged`, `setEnabled`, `remove`, `getSettings`, `saveSettings`, `request`, `readFile`
 - `client.marketplaces` - `list`, `add`, `catalog`, `refresh`, `setEnabled`, `remove`

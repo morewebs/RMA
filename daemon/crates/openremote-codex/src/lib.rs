@@ -21,6 +21,7 @@ mod folder_limit;
 mod managed_account;
 pub mod resolve;
 mod tasks;
+mod titles;
 mod tool_hook;
 
 use std::path::Path;

@@ -1,10 +1,10 @@
 import {
-  Archive, ArrowClockwise, ArrowSquareOut, ArrowUUpLeft, ChartDonut, CloudArrowUp, Copy, Folders, Info, PencilSimple, TextT, TrashSimple, UserCircle, UsersThree,
+  Archive, ArrowClockwise, ArrowsClockwise, ArrowSquareOut, ArrowUUpLeft, ChartDonut, CloudArrowUp, Copy, Folders, Info, PencilSimple, TextT, TrashSimple, UserCircle, UsersThree,
 } from '@phosphor-icons/react'
 import { chatMenu } from './chat-menu.js'
 
 const ICONS = {
-  popout: ArrowSquareOut, rename: PencilSimple, move: Folders, refresh: ArrowClockwise, revert: ArrowUUpLeft,
+  popout: ArrowSquareOut, rename: PencilSimple, 'new-title': ArrowsClockwise, move: Folders, refresh: ArrowClockwise, revert: ArrowUUpLeft,
   'copy-clean': Copy, copy: Copy, 'copy-title': TextT, context: ChartDonut, details: Info, account: UserCircle,
   share: UsersThree, sync: CloudArrowUp, archive: Archive, delete: TrashSimple,
 }

@@ -401,6 +401,42 @@ impl Driver {
         self.client.delete(&path).await.map(|_| ())
     }
 
+    /// Have OpenCode write a new title from what it knows of the session. Its
+    /// first one it writes unasked. `None` for OpenCode 1, which cannot.
+    pub fn ask_title(&self) -> Option<openremote_harness::titles::TitleAnswer> {
+        if self.wire != Wire::V2 {
+            return None;
+        }
+        let path = self
+            .wire
+            .path(&format!("/session/{}/generate", self.session_id));
+        let client = self.client.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let asked = json!({"prompt": openremote_harness::titles::INSTRUCTION});
+            let title = match client.post(&path, asked).await {
+                Ok(answer) => Ok(answer
+                    .pointer("/data/text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()),
+                Err(DriverError::Harness(why)) => Err(why),
+                Err(other) => Err(other.to_string()),
+            };
+            let _ = tx.send(title);
+        });
+        Some(rx)
+    }
+
+    /// Show a title in OpenCode's own list too.
+    pub fn keep_title(&self, title: &str) {
+        let path = self.wire.path(&format!("/session/{}", self.session_id));
+        let (client, body) = (self.client.clone(), json!({"title": title}));
+        tokio::spawn(async move {
+            let _ = client.patch(&path, body).await;
+        });
+    }
+
     /// Read the end of what a running command wrote, beside everything else.
     pub fn ask_task_output(&self, id: &str) -> Option<openremote_harness::tasks::TaskAnswer> {
         let path = shells::output_path(&self.shells.lock().expect("shells"), id)?;

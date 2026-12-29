@@ -248,6 +248,27 @@ impl Driver {
         Ok(answer)
     }
 
+    /// Ask for the chat's title, or for a new one made from `about`.
+    pub async fn ask_title(
+        &mut self,
+        about: &str,
+        again: bool,
+    ) -> Result<openremote_harness::titles::TitleAnswer, DriverError> {
+        let (request_id, answer) = self.task_ask();
+        self.write_line(frames::title_envelope(&request_id, about, !again))
+            .await?;
+        Ok(answer)
+    }
+
+    /// Show a title in Claude Code's own list too. An older one that cannot
+    /// says so to nobody.
+    pub async fn keep_title(&mut self, title: &str) -> Result<(), DriverError> {
+        let request_id = format!("{UNHEARD}{}", self.next_request_id);
+        self.next_request_id += 1;
+        self.write_line(frames::rename_envelope(&request_id, title))
+            .await
+    }
+
     fn task_ask(&mut self) -> (String, TaskAnswer) {
         let request_id = format!("or-{}", self.next_request_id);
         self.next_request_id += 1;
@@ -431,7 +452,7 @@ fn answer_context_ask(asks: &ContextAsks, response: &Value) -> bool {
     true
 }
 
-/// The same for a question about a task.
+/// The same for a question about a task, or for a title.
 fn answer_task_ask(asks: &TaskAsks, response: &Value) -> bool {
     let ask = response
         .get("request_id")
@@ -443,6 +464,7 @@ fn answer_task_ask(asks: &TaskAsks, response: &Value) -> bool {
     let _ = ask.send(match response.get("subtype").and_then(Value::as_str) {
         Some("success") => Ok(response
             .pointer("/response/output")
+            .or_else(|| response.pointer("/response/title"))
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string()),

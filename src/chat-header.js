@@ -38,7 +38,7 @@ export function metaItems(chat, { app, device = null, gitPlace = null, account =
   ].filter(Boolean)
 }
 
-export function chatRights(chat, { access, web, paired = false, cloudReady, canRename, canManageAccount, canPopOut = false, ofBot = false } = {}) {
+export function chatRights(chat, { access, web, paired = false, cloudReady, canRename, canNewTitle, canManageAccount, canPopOut = false, ofBot = false } = {}) {
   const reachable = access === 'here' || access === 'remote'
   // A bot's conversation is the bot's: Bots starts a fresh one instead of
   // filing it away. A chat another App keeps can be hidden here, and no more.
@@ -47,6 +47,7 @@ export function chatRights(chat, { access, web, paired = false, cloudReady, canR
   return {
     popout: Boolean(canPopOut),
     rename: Boolean(canRename),
+    newTitle: own && Boolean(canRename && canNewTitle),
     account: reachable && Boolean(canManageAccount && chat.appAccountId),
     sync: !web && !ofBot && !chat.executor && Boolean(cloudReady),
     move: own,
