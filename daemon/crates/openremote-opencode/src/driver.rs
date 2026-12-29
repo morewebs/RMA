@@ -420,7 +420,14 @@ impl Driver {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_string()),
-                Err(DriverError::Harness(why)) => Err(why),
+                // Without the request it was the answer to.
+                Err(DriverError::Harness(why)) => Err(match why.split_once(" → HTTP ") {
+                    Some((_, status)) => {
+                        let said = status.split_once(": ").map(|(_, said)| said);
+                        said.unwrap_or(status).to_string()
+                    }
+                    None => why,
+                }),
                 Err(other) => Err(other.to_string()),
             };
             let _ = tx.send(title);

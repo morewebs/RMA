@@ -111,10 +111,7 @@ impl HttpClient {
         if status >= 400 {
             let message = format!(
                 "opencode {method} {path} → HTTP {status}: {}",
-                String::from_utf8_lossy(&body_bytes)
-                    .chars()
-                    .take(200)
-                    .collect::<String>()
+                said(&body_bytes)
             );
             return Err(if status == 404 {
                 DriverError::NotFound(message)
@@ -231,9 +228,31 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
+/// What a refusal says: its own sentence where OpenCode wrapped one.
+fn said(body: &[u8]) -> String {
+    let wrapped = serde_json::from_slice::<Value>(body).ok();
+    let sentence = wrapped.as_ref().and_then(|body| {
+        ["/message", "/data/message"]
+            .iter()
+            .find_map(|at| body.pointer(at)?.as_str())
+            .filter(|text| !text.trim().is_empty())
+    });
+    let whole = String::from_utf8_lossy(body);
+    sentence.unwrap_or(&whole).chars().take(200).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_is_told_in_its_own_sentence() {
+        let wrapped = br#"{"_tag":"ServiceUnavailableError","message":"Sign in again."}"#;
+        assert_eq!(said(wrapped), "Sign in again.");
+        assert_eq!(said(br#"{"data":{"message":"No model"}}"#), "No model");
+        assert_eq!(said(br#"{"code":1}"#), r#"{"code":1}"#);
+        assert_eq!(said(b"plain words"), "plain words");
+    }
 
     #[test]
     fn base64_matches_known_vectors() {
