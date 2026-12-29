@@ -114,7 +114,7 @@ jobs:
         # trim below are bash-isms.
         shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The preflight below compares this tag against the previous
           # v* tag's tauri.conf.json (the versionCode check), so the
@@ -128,7 +128,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
           cache: npm
@@ -452,7 +452,7 @@ jobs:
           scripts/make-update-delta.sh OpenRemote-Setup-x64 "${TAG#v}" \
             "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download" \
             src-tauri/target/stable-raw-tauri.conf.json .
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.build.outputs.skip != '1'
         with:
           name: windows-installers
@@ -528,7 +528,7 @@ jobs:
           scripts/make-update-delta.sh OpenRemote-Nightly-Setup-x64 "$VERSION" \
             "$previous_base" \
             src-tauri/target/nightly-raw-tauri.conf.json staged-nightly
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.nightly_windows.outcome == 'success'
         continue-on-error: true
         with:
@@ -543,12 +543,12 @@ jobs:
     # Debian 12 and everything after them.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: channel
         run: |
           set -euo pipefail
           echo "TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
           cache: npm
@@ -637,7 +637,7 @@ jobs:
           cp daemon/target/x86_64-unknown-linux-gnu/release/rma-mcp rma-mcp-linux-x86_64
           sha256sum openremote-daemon-linux-x86_64 LICENSE THIRD-PARTY_NOTICES.md > SHA256SUMS
           sha256sum rma-cli-linux-x86_64 rma-mcp-linux-x86_64 openremote-daemon-linux-x86_64 > SHA256SUMS-cli-linux-x86_64
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-installers
           path: |
@@ -681,7 +681,7 @@ jobs:
           node scripts/linux-smoke.mjs /usr/bin/openremote-ui-desktop "$opencode" smoke-pictures/deb
           chmod +x OpenRemote-x86_64.AppImage
           APPIMAGE_EXTRACT_AND_RUN=1 node scripts/linux-smoke.mjs "$PWD/OpenRemote-x86_64.AppImage" "$opencode" smoke-pictures/appimage
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: linux-smoke-pictures
@@ -727,7 +727,7 @@ jobs:
           mkdir -p staged-nightly
           cp "${images[0]}" staged-nightly/OpenRemote-Nightly-x86_64.AppImage
           cp "${sigs[0]}" staged-nightly/OpenRemote-Nightly-x86_64.AppImage.sig
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.nightly_linux.outcome == 'success'
         continue-on-error: true
         with:
@@ -747,17 +747,17 @@ jobs:
     env:
       VITE_ANDROID_DISTRIBUTION: github
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: channel
         run: |
           set -euo pipefail
           echo "TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
           cache: npm
       # Gradle 9 / AGP 9 want JDK 17 at least; 21 is the LTS in play.
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
@@ -864,7 +864,7 @@ jobs:
             cp "$APK" "OpenRemote_${TAG#v}_${name}.apk"
             cp "$APK" "OpenRemote-${name}.apk"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.build.outputs.skip != '1'
         with:
           name: android-apk
@@ -911,7 +911,7 @@ jobs:
             fi
             cp "$APK" "staged-nightly/OpenRemote-Nightly-${name}.apk"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.nightly_android.outcome == 'success'
         continue-on-error: true
         with:
@@ -932,10 +932,10 @@ jobs:
       available: ${{ steps.mac.outputs.available }}
       run: ${{ steps.mac.outputs.run }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
       - id: mac
@@ -966,7 +966,7 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The notes file is read from the checkout.
           fetch-depth: 0
@@ -1019,12 +1019,12 @@ jobs:
       STAMP: ${{ needs.release.outputs.nightly_stamp }}
       SHA: ${{ needs.release.outputs.nightly_sha }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.release.outputs.nightly_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
       - name: check whether nightly-feed still needs this release

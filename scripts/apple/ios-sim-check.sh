@@ -133,7 +133,17 @@ tap_open() {
 }
 
 open_callback() {
-  xcrun simctl openurl "$udid" "$callback"
+  local status
+  xcrun simctl openurl "$udid" "$callback" || {
+    status=$?
+    # LaunchServices can time out while a cold launch is already underway.
+    # Never resend the URL. The caller still requires a fresh callback log.
+    if [ "$1" = cold ] && [ "$status" = 60 ]; then
+      note "simctl timed out during cold launch; checking delivery in the app log"
+      return 0
+    fi
+    return "$status"
+  }
   # With prior consent no prompt appears. The log must still show delivery.
   if callback_seen "$2"; then return 0; fi
   if tap_open "$out/$1-open-prompt.txt" --label Open --element-type Button --wait-timeout 5; then

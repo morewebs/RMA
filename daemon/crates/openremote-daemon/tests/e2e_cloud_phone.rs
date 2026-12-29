@@ -79,6 +79,52 @@ async fn ios_does_not_restore_a_cancelled_browser_signin() {
 }
 
 #[tokio::test]
+async fn ios_late_cancellation_leaves_the_reopened_replacement_finishable() {
+    let cloud = FakeCloud::start().await;
+    let mut cfg = config(&cloud, "iPhone");
+    cfg.platform = "ios".into();
+    cfg.redirect_uri = Some(openremote_cloud::config::APP_REDIRECT.into());
+    let dir = tempfile::tempdir().unwrap();
+    let handoff = dir.path().join("rma-ios-signin.json");
+    let first = openremote_cloud::Cloud::open(cfg.clone(), dir.path());
+    let (url, _) = first.begin_signin(0);
+    let cancelled = reqwest::Url::parse(&url)
+        .unwrap()
+        .query_pairs()
+        .find(|(name, _)| name == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    first.cancel_signin();
+    let (replacement, _) = first.begin_signin(0);
+    drop(first);
+
+    // The phone reopens a request that is already eight minutes old.
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&handoff).unwrap()).unwrap();
+    saved["started_ms"] = json!(openremote_core::now_ms() - 480_000);
+    std::fs::write(&handoff, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let phone = openremote_daemon::embedded::start(dir.path().into(), cfg)
+        .await
+        .unwrap();
+    assert!(phone.app.cloud.begin_signin(0).0 == replacement);
+    let remaining = phone.app.cloud.ios_signin_remaining().unwrap();
+    assert!(remaining.as_secs() <= 120);
+    let late =
+        format!("space.moreweb.openremote:/cloud/callback?error=access_denied&state={cancelled}");
+    assert!(!openremote_daemon::embedded::sign_in_returned(&phone.app, &late).await);
+    assert_eq!(phone.app.cloud.view()["state"], "signing_in");
+    assert!(handoff.exists());
+    let page = Http::new()
+        .request("GET", &replacement, &[], None)
+        .await
+        .unwrap();
+    let callback = page.headers["location"].to_str().unwrap();
+    assert!(openremote_daemon::embedded::sign_in_returned(&phone.app, callback).await);
+    assert!(phone.app.cloud.enrolled());
+    assert!(!handoff.exists());
+}
+
+#[tokio::test]
 async fn ios_discards_expired_or_invalid_browser_signins_on_launch() {
     let cloud = FakeCloud::start().await;
     let mut cfg = config(&cloud, "iPhone");
