@@ -1,0 +1,18 @@
+/* The placeholder takes its opacity from the field, where a transition works in
+   every webview (passing-placeholder.js). */
+@property --placeholder-shown {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .nc-box textarea {
+    transition: --placeholder-shown 280ms ease-out;
+  }
+  html:not([data-reduce-motion]) .nc-box textarea[data-placeholder-fading] {
+    --placeholder-shown: 0;
+    transition: --placeholder-shown 160ms ease-in;
+  }
+  html:not([data-reduce-motion]) .nc-box textarea::placeholder { opacity: var(--placeholder-shown); }
+}
