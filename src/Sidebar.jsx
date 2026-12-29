@@ -76,6 +76,8 @@ import { machineMarks } from './machine-marks.js'
 import { aroundMenu, newTitleRow } from './chat-menu.js'
 import { useDeleteChat } from './useDeleteChat.jsx'
 import { useShareChat } from './useShareChat.jsx'
+import { useSyncChat } from './useSyncChat.jsx'
+import { chatRights } from './chat-header.js'
 import { shownTitle, titleWriter } from './rename-chat.js'
 import { RECONNECTING } from './pane-header.js'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
@@ -358,6 +360,7 @@ export default function Sidebar({
   // daemon's own words for why it didn't, lands on the copy's status line.
   const move = useMoveChat({ onNote: setCopyNote })
   const sharing = useShareChat({ onNote: setCopyNote })
+  const syncing = useSyncChat({ onNote: setCopyNote })
   // The chat row being dragged, and the place a drop would move it into (a
   // project's id, or 'flat' for the Chats section): lit only where a drop
   // would actually move it.
@@ -1387,8 +1390,12 @@ export default function Sidebar({
         : []),
     ]
     const copyable = (options) => canCopyChat(chats?.[row.id], options)
+    const rights = chatRights(row, { web, paired, ofBot: Boolean(row.botId), cloudReady: signedIn(cloud) })
     return aroundMenu(before, chatMenuItems({
       ...openChatActions(row.id),
+      // An open App history knows its unsent settings. Closed chats need
+      // no mounted header to join Cloud.
+      sync: rights.sync && (openChatActions(row.id).sync ?? syncing.menuItem(row)),
       // An open chat knows whether it is shared, and brings Stop sharing.
       share: openChatActions(row.id).share ?? (sharing.allowed(row, !paired && !row.native) && { onSelect: () => sharing.ask(row) }),
       popout: onPopOut && !isMobile && !row.native && { label: poppedOut ? 'Focus separate window' : 'Open in new window', onSelect: () => onPopOut(row.id) },
@@ -2311,6 +2318,7 @@ export default function Sidebar({
       {move.modal}
       {deletion.modal}
       {sharing.modal}
+      {syncing.modal}
     </aside>
   )
 }

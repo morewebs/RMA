@@ -56,16 +56,23 @@ test('a chat can be filed away where it is RMA\'s own to file', () => {
   assert.deepEqual(can({ id: `native-${'0'.repeat(32)}` }, { cloudReady: false, canRename: false }), ['archive'])
 })
 
-test('notices keep failed operations visible next to the confirmation', () => {
+test('Move to Cloud is for private chats on the signed-in desktop, including App histories', () => {
+  const offered = (chat, options) => chatRights(chat, { cloudReady: true, ...options }).sync
+  assert.equal(offered({ id: 'local' }), true)
+  assert.equal(offered({ id: `native-${'a'.repeat(32)}` }), true)
+  assert.equal(offered({ id: 'synced', executor: 'this-device' }), false)
+  for (const options of [{ web: true }, { paired: true }, { ofBot: true }, { cloudReady: false }]) {
+    assert.equal(offered({ id: 'local' }, options), false)
+  }
+})
+
+test('notices keep failed operations visible next to the machine action', () => {
   const rights = chatRights({ executor: 'another' }, { access: 'not-machine' })
   const rows = notices({ status: 'failed', lastError: 'Stopped unexpectedly' }, rights, {
     error: 'Try again',
   })
   assert.deepEqual(rows.map(({ kind }) => kind), ['error', 'failure', 'machine'])
   assert.equal(rows[0].text, 'Try again')
-  const local = chatRights({}, { access: 'here', cloudReady: true })
-  assert.equal(notices({}, local, { confirmation: 'sync', error: 'Try again' }).at(-1).action, 'Sync')
-  assert.deepEqual(notices({}, chatRights({}, { web: true }), { confirmation: 'sync' }), [])
 })
 
 test('a failed chat reports the stop without painting the terminal log across the header', () => {

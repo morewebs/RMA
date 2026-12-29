@@ -49,7 +49,7 @@ export function chatRights(chat, { access, web, paired = false, cloudReady, canR
     rename: Boolean(canRename),
     newTitle: own && Boolean(canRename && canNewTitle),
     account: reachable && Boolean(canManageAccount && chat.appAccountId),
-    sync: !web && !ofBot && !chat.executor && Boolean(cloudReady),
+    sync: kept && !web && !chat.executor && Boolean(cloudReady),
     move: own,
     share: own,
     archive: kept,
@@ -58,16 +58,13 @@ export function chatRights(chat, { access, web, paired = false, cloudReady, canR
   }
 }
 
-export function notices(chat, rights, { app = 'The App', confirmation, error } = {}) {
+export function notices(chat, rights, { app = 'The App', error } = {}) {
   return [
     error && { kind: 'error', text: error },
     chat.status === 'failed' && {
       kind: 'failure', ...failure(chat, app),
     },
     rights.machine && { kind: 'machine', text: 'This device is not set up to run chats for your other devices.' },
-    confirmation === 'sync' && rights.sync && {
-      kind: 'sync', text: 'Copy this chat, tool output included, to your other devices?', action: 'Sync', cancel: 'Cancel',
-    },
   ].filter(Boolean)
 }
 

@@ -10,6 +10,7 @@ import { scheduleFold } from './fold-clock.js'
 import { createChatStreams } from '../api/chat-streams.js'
 import { samePayload } from './same.js'
 import { createMadeChats, withLate } from './made-chats.js'
+import { syncLocalChat } from './sync-chat.js'
 import { errorCopy } from '../error-copy.js'
 import { isMobile, openExternal } from '../platform.js'
 import { finishSignInHandoff } from '../cloud-sign-in.js'
@@ -1316,14 +1317,15 @@ export function ConsoleProvider({ children }) {
   // A private chat joins Cloud: every device copies it, transcript and
   // tool output included; it keeps running here.
   const syncChat = useCallback(
-    async (id) => {
-      const session = await api.syncSession(id)
+    async (chatId) => {
+      const session = await syncLocalChat(api, chatId, takeNewChat)
+      const { id } = session
       setSessions((current) => current.map((s) => (s.id === id ? { ...s, ...session } : s)))
       setChats((current) =>
         current[id] ? { ...current, [id]: { ...current[id], executor: session.executor ?? null } } : current,
       )
     },
-    [api],
+    [api, takeNewChat],
   )
 
   // The client for the daemon that runs a chat: this one for a chat it

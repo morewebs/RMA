@@ -2079,11 +2079,14 @@ export default function ChatView({
     if (!item?.text) return false
     setPressed({ item, element, link })
   })
+  const showNote = (said) => {
+    setSlashNote(said)
+    setTimeout(() => setSlashNote((now) => (now === said ? null : now)), 2000)
+  }
   const copyWords = (words, said) => headerControl(async () => {
     if (!navigator.clipboard?.writeText) throw new Error('Could not copy: this window has no clipboard.')
     await navigator.clipboard.writeText(words)
-    setSlashNote(said)
-    setTimeout(() => setSlashNote((now) => (now === said ? null : now)), 2000)
+    showNote(said)
   })
   const startSelecting = (element) => {
     endSelecting.current?.()
@@ -2308,9 +2311,10 @@ export default function ChatView({
           access={access}
           web={web}
           paired={paired}
-          cloudReady={cloudReady && !planAccount && !isChatGpt(chatSource) && !waitingForBoundAccount}
+          cloudReady={cloudReady}
+          localPlan={planAccount || isChatGpt(chatSource)}
+          onNote={showNote}
           error={headerError}
-          onClearError={() => setHeaderError(null)}
           onRename={onRename}
           onRetitle={onRetitle}
           onNewTitle={titleWriter(chat, { capabilities, lastCapabilities: () => appCaps, thisDevice })
@@ -2331,7 +2335,6 @@ export default function ChatView({
           onCopyClean={() => headerControl(() => copyConversation({ conversationOnly: true }))}
           onAccount={!paired ? () => setManagingHarnesses(chat.harness) : null}
           accountDisconnected={boundAccount?.status === 'disconnected'}
-          onSync={() => headerControl(() => syncChat(chat.id))}
           onControl={headerControl}
           onMakeMachine={() => headerControl(() => setDeviceKind(chat.executor, 'machine'))}
           onRevert={canRevert ? () => setRevertModal({ turn: null }) : null}
