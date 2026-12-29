@@ -181,12 +181,10 @@ fn over_ssh(host: &str, command: &str) -> String {
         .stdin(std::process::Stdio::null())
         .output()
         .expect("run ssh");
-    let said = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(
-        out.status.success(),
-        "{command}: {said}{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // Both, so a check that finds other words than it wants shows why.
+    let said = [out.stdout, out.stderr].concat();
+    let said = String::from_utf8_lossy(&said).into_owned();
+    assert!(out.status.success(), "{command}: {said}");
     said
 }
 

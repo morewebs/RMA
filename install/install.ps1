@@ -111,6 +111,17 @@ function Install-RmaMachine {
         Stop-Rma 1 'RMA could not be stopped. Restart this computer, then run this again'
     }
 
+    # Windows can hold a program's file for a moment after it ended, for a virus
+    # scan for one.
+    function Wait-RmaFile([scriptblock]$change) {
+        foreach ($round in 1..40) {
+            try { & $change; return } catch {
+                if ($round -eq 40) { throw }
+                Start-Sleep -Milliseconds 500
+            }
+        }
+    }
+
     function Uninstall-Rma([bool]$purge) {
         if (-not (Test-Path -LiteralPath $root)) { Stop-Rma 1 'RMA is not installed here' }
         if (Test-RmaTask) {
@@ -129,7 +140,7 @@ function Install-RmaMachine {
         if ($purge) { $parts += 'data' }
         foreach ($part in $parts) {
             $path = Join-Path $root $part
-            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force -Confirm:$false }
+            if (Test-Path -LiteralPath $path) { Wait-RmaFile { Remove-Item -LiteralPath $path -Recurse -Force -Confirm:$false } }
         }
         if ($purge) {
             Write-Output 'RMA is removed, with its chats and keys.'
@@ -214,10 +225,10 @@ function Install-RmaMachine {
             # The installed program wins over what updates left: that is what
             # running this again is for. Nothing may run from there meanwhile.
             Stop-RmaTask
-            Move-Item -LiteralPath $new -Destination $program -Force
+            Wait-RmaFile { Move-Item -LiteralPath $new -Destination $program -Force }
             foreach ($part in 'versions', 'keep.json', 'next.json') {
                 $path = Join-Path $root $part
-                if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force -Confirm:$false }
+                if (Test-Path -LiteralPath $path) { Wait-RmaFile { Remove-Item -LiteralPath $path -Recurse -Force -Confirm:$false } }
             }
         }
     } finally {
@@ -233,7 +244,7 @@ function Install-RmaMachine {
     if (-not (Test-Path -LiteralPath $data) -and (Test-Path -LiteralPath $app)) {
         $device = Get-RmaDevice $app
         if ($device) {
-            Remove-Item -LiteralPath $program -Force -Confirm:$false
+            Wait-RmaFile { Remove-Item -LiteralPath $program -Force -Confirm:$false }
             if ($overSsh) {
                 Write-Output 'RMA_JOINED=before'
                 Write-Output "RMA_DEVICE=$device"
