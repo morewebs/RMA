@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react'
+import { ArrowCircleUp } from '@phosphor-icons/react'
 import { errorCopy } from '../error-copy.js'
 import { useConsole } from '../state/console.jsx'
 import { onEscape } from './keep-focus.js'
 import { updateFor, updatesLater } from './machine-line.js'
+import { Row } from './parts.jsx'
 import { cancelUpdate, startUpdate } from './use-machines.js'
 
 const chatsWord = (n) => `${n} ${n === 1 ? 'chat' : 'chats'}`
@@ -32,7 +34,7 @@ function UpdateChoice({ label, working, busy, onChoose }) {
   const askedAt = useRef(0)
   if (!asking || !working) {
     return (
-      <button type="button" className="mc-do" disabled={busy} onClick={() => {
+      <button type="button" className="dv-act" disabled={busy} onClick={() => {
         if (!working) { onChoose('now'); return }
         askedAt.current = performance.now()
         setAsking(true)
@@ -46,15 +48,15 @@ function UpdateChoice({ label, working, busy, onChoose }) {
   }
   return (
     <span className="mc-choice" role="group" aria-label={label} onKeyDown={onEscape(() => setAsking(false))}>
-      <button type="button" className="mc-do" autoFocus onClick={choose('idle')}>When {working === 1 ? 'its chat finishes' : 'chats finish'}</button>
-      <button type="button" className="mc-do" onClick={choose('now')}>Now, stops {chatsWord(working)}</button>
-      <button type="button" className="mc-do is-quiet" onClick={() => setAsking(false)}>Cancel</button>
+      <button type="button" className="dv-act" autoFocus onClick={choose('idle')}>When {working === 1 ? 'its chat finishes' : 'chats finish'}</button>
+      <button type="button" className="dv-act" onClick={choose('now')}>Now, stops {chatsWord(working)}</button>
+      <button type="button" className="dv-act" onClick={() => setAsking(false)}>Cancel</button>
     </span>
   )
 }
 
-/** The update of one machine, on its page. */
-export function UpdateAction({ device, entry, chats, refresh, said, onLog }) {
+/** The update of one machine, as the first row of its page. */
+export function UpdateRow({ device, entry, chats, refresh, onLog }) {
   const { apiFor, thisDevice } = useConsole()
   const { busy, error, run } = useRun()
   const api = apiFor(device.id === thisDevice ? null : device.id)
@@ -67,40 +69,32 @@ export function UpdateAction({ device, entry, chats, refresh, said, onLog }) {
     await startUpdate(api, to, when)
     await refresh(device.id)
   })
+  if (!version && !waits) return error ? <p className="mc-problem" role="alert">{error}</p> : null
+  const waiting = asks === 0 ? 'When its chats finish' : asks === 1 ? 'When its chats finish. One waits for your answer.' : `When its chats finish. ${asks} wait for your answer.`
   return (
-    <>
-      {version && (
-        <UpdateChoice
-          label={failed ? 'Try again' : `Update to ${version}`}
-          working={chats.length}
-          busy={busy}
-          onChoose={(when) => go(version, when)}
-        />
-      )}
-      {version && failed && <button type="button" className="mc-do is-quiet" onClick={onLog}>Show log</button>}
-      {waits && (
-        <span className="mc-choice">
-          <button type="button" className="mc-do" disabled={busy} onClick={() => go(status.update.version, 'now')}>
-            {chats.length ? `Update now, stops ${chatsWord(chats.length)}` : 'Update now'}
-          </button>
-          <button type="button" className="mc-do is-quiet" disabled={busy} onClick={() => run(async () => {
-            await cancelUpdate(api)
-            await refresh(device.id)
-          })}>Do not update</button>
-        </span>
-      )}
-      {error && <span className="mc-problem" role="alert">{error}</span>}
-      {waits && (said !== 'updating' || asks > 0) && (
-        <p className="mc-more">
-          {said !== 'updating' && `Updates to ${status.update.version} when its chats finish. `}
-          {asks > 0 && (asks === 1 ? 'One of them waits for your answer.' : `${asks} of them wait for your answer.`)}
-        </p>
-      )}
-    </>
+    <Row
+      mark={<ArrowCircleUp size={20} />}
+      name={`Update to ${waits ? status.update.version : version}`}
+      tone={error ? 'bad' : undefined}
+      meta={error ? <span role="alert">{error}</span> : waits ? waiting : failed ? 'It did not work last time' : `It runs ${status.release}`}
+    >
+      {waits ? <>
+        <button type="button" className="dv-act" disabled={busy} onClick={() => run(async () => {
+          await cancelUpdate(api)
+          await refresh(device.id)
+        })}>Do not update</button>
+        <button type="button" className="dv-act" disabled={busy} onClick={() => go(status.update.version, 'now')}>
+          {chats.length ? `Now, stops ${chatsWord(chats.length)}` : 'Update now'}
+        </button>
+      </> : <>
+        {failed && <button type="button" className="dv-act" onClick={onLog}>Show log</button>}
+        <UpdateChoice label={failed ? 'Try again' : 'Update'} working={chats.length} busy={busy} onChoose={(when) => go(version, when)} />
+      </>}
+    </Row>
   )
 }
 
-/** The one line over the list: machines that are behind, and those that will update by themselves. */
+/** Over the list: machines that are behind, and those that will update by themselves. */
 export function UpdateAll({ rows, refresh, children = null }) {
   const { apiFor, thisDevice } = useConsole()
   const { busy, error, run } = useRun()

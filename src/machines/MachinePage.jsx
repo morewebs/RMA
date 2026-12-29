@@ -1,44 +1,36 @@
 // One machine: what it does now, what it has, and what can be done with it.
 // The same page on a wide window and on a phone, where it slides in over the list.
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { CaretLeft } from '@phosphor-icons/react'
-import DeviceActions from '../DeviceActions.jsx'
+import { ArrowsClockwise, Broadcast, CaretLeft, DotsThree, FileText, PencilSimple, SquaresFour, Trash } from '@phosphor-icons/react'
+import DeviceActions, { changesKind } from '../DeviceActions.jsx'
+import PickerMenu from '../PickerMenu.jsx'
+import { HarnessMark } from '../brand-marks.jsx'
 import { useDialog } from '../dialog-focus.js'
+import { isPhone, platformLabel } from '../cloud.js'
 import { errorCopy } from '../error-copy.js'
+import { harnessName } from '../harness-names.js'
 import { chatTitle } from '../shape.js'
 import { useConsole } from '../state/console.jsx'
 import { useBack } from '../use-back.js'
 import CommandText from './CommandText.jsx'
-import MachineApps from './MachineApps.jsx'
+import MachineAccounts from './MachineAccounts.jsx'
+import { Part, Row, SystemMark } from './parts.jsx'
 import { onEscape, useKeptFocus } from './keep-focus.js'
-import { UpdateAction } from './UpdateAction.jsx'
-import { LINUX_RESTART, diskLow, handUpdate, machineLine, machineName, offlineHelp, riskLines, size, systemName } from './machine-line.js'
+import { UpdateRow } from './UpdateAction.jsx'
+import { LINUX_RESTART, diskLow, handUpdate, machineLine, machineName, isBrowser, offlineHelp, riskLines, size, systemName } from './machine-line.js'
 import { canKeep } from './this-computer.js'
 import { readLog, renameMachine, restartMachine } from './use-machines.js'
 
 const RESTART_MS = 60_000
 
-function Part({ title, children }) {
-  return (
-    <section className="mc-part">
-      <h2>{title}</h2>
-      <div>{children}</div>
-    </section>
-  )
-}
-
-/** Where this computer's own chats can be started from, and whether RMA stays on for them. */
-export function KeepAvailable({ device, kept, onKeep, onKept = null, quiet = false }) {
+/** Whether other devices may start chats on this computer, and whether RMA stays on for them. */
+function KeepAvailable({ device, kept, onKeep }) {
   const { setDeviceKind } = useConsole()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const machine = device.kind === 'machine'
-  const stop = async () => {
-    await setDeviceKind(device.id, 'desktop')
-    if (kept) await onKeep(false)
-  }
   const run = (work) => async () => {
     setBusy(true)
     setError(null)
@@ -50,28 +42,27 @@ export function KeepAvailable({ device, kept, onKeep, onKept = null, quiet = fal
       setBusy(false)
     }
   }
+  const stop = run(async () => {
+    await setDeviceKind(device.id, 'desktop')
+    if (kept) await onKeep(false)
+  })
   const keep = run(async () => {
     if (!machine) await setDeviceKind(device.id, 'machine')
-    if (canKeep && !(await onKeep(true))) { setError('This computer did not let RMA start by itself. It is available while RMA is open.'); return }
-    onKept?.({ device, wasMachine: machine })
+    if (canKeep && !(await onKeep(true))) setError('This computer did not let RMA start by itself. It is available while RMA is open.')
   })
-  const offer = (!machine || kept === false) && (
-    <button type="button" className="mc-do" disabled={busy} onClick={keep}>{canKeep ? 'Keep it available' : 'Let other devices use it'}</button>
-  )
-  if (quiet) return <>{error && <span className="mc-problem" role="alert">{error}</span>}{offer}</>
   return (
-    <>
-      <p>{!machine ? 'They cannot run chats here.'
-        : kept ? 'They can run chats here whenever this computer is on and you are signed in to it.'
-          : 'They can run chats here while RMA is open.'}</p>
-      {canKeep && offer && <p>Keep it available {machine ? '' : 'lets them run chats here, '}starts RMA when you sign in to this computer{machine ? ' and' : ', and'} leaves it in the tray when you close its window.</p>}
-      <div className="mc-actions">
-        {offer}
-        {machine && kept && <button type="button" className="mc-do" disabled={busy} onClick={run(() => onKeep(false))}>Only while RMA is open</button>}
-        {machine && <button type="button" className="mc-do" disabled={busy} onClick={run(stop)}>Stop letting them</button>}
-      </div>
-      {error && <p className="mc-problem" role="alert">{error}</p>}
-    </>
+    <Row
+      mark={<Broadcast size={20} />}
+      name={machine ? 'Used by your other devices' : 'Use it from your other devices'}
+      tone={error ? 'bad' : undefined}
+      meta={error ? <span role="alert">{error}</span>
+        : !machine ? (canKeep ? 'They can run chats here. RMA then starts when you sign in, and stays on when you close its window.' : 'They can run chats here.')
+          : kept ? 'Whenever this computer is on and you are signed in to it' : 'While RMA is open'}
+    >
+      {machine && <button type="button" className="dv-act" disabled={busy} onClick={stop}>Stop letting them</button>}
+      {machine && kept && <button type="button" className="dv-act" disabled={busy} onClick={run(() => onKeep(false))}>Only while RMA is open</button>}
+      {(!machine || kept === false) && <button type="button" className="dv-act" disabled={busy} onClick={keep}>{canKeep ? 'Keep it available' : 'Let other devices use it'}</button>}
+    </Row>
   )
 }
 
@@ -95,17 +86,22 @@ function Rename({ name, onSave, onDone }) {
   return (
     <form className="mc-rename" onSubmit={save} onKeyDown={onEscape(onDone)}>
       <input aria-label="Machine name" value={value} maxLength={64} autoFocus onFocus={(event) => event.target.select()} onChange={(event) => setValue(event.target.value)} />
-      <button type="submit" className="mc-do" disabled={busy}>Save</button>
-      <button type="button" className="mc-do is-quiet" onClick={onDone}>Cancel</button>
+      <button type="submit" className="dv-act dv-apps-primary" disabled={busy}>Save</button>
+      <button type="button" className="dv-act" onClick={onDone}>Cancel</button>
       {error && <p className="mc-problem" role="alert">{error}</p>}
     </form>
   )
 }
 
-function Body({ device, entry, chats, here, kept, onKeep, refresh, web, embedded, back, headingRef, activeMachineId, onPickMachine, onOpenChat, onNewChat, onRemoved }) {
-  const { apiFor, refreshCloud } = useConsole()
+function Body({ device, entry, chats, says = null, addFirst = false, here, kept, onKeep, refresh, web, embedded, phone = false, back, headingRef, activeMachineId, onPickMachine, onOpenChat, onNewChat, onRemoved }) {
+  const { apiFor, refreshCloud, thisDevice } = useConsole()
+  const [menu, setMenu] = useState(false)
+  const closeMenu = useCallback(() => setMenu(false), [])
+  const [asked, setAsked] = useState(null)
+  const [settled, setSettled] = useState(false)
+  const appsSettled = useCallback(() => setSettled(true), [])
   const [renaming, setRenaming] = useState(false)
-  const renameButton = useRef(null)
+  const menuButton = useRef(null)
   const logText = useRef(null)
   const [log, setLog] = useState(null)
   const [restarting, setRestarting] = useState(null)
@@ -131,11 +127,11 @@ function Body({ device, entry, chats, here, kept, onKeep, refresh, web, embedded
     return () => { clearInterval(asks); clearTimeout(enough) }
   }, [away, refresh, device.id])
   const online = here || away || (device.online && device.problem !== 'key_changed')
-  const line = away ? { tone: 'quiet', text: 'Restarting RMA', kind: 'updating' } : machineLine({ device, entry, chats, here, kept })
+  const line = away ? { tone: 'quiet', text: 'Restarting RMA', kind: 'updating' } : says ?? machineLine({ device, entry, chats, here, kept })
   const risks = riskLines(status)
   const canRestart = online && !here && status?.updates === 'here'
   const release = status?.release ?? (entry?.state === 'old' ? null : device.app_version)
-  const facts = [status?.system_name ?? systemName(device.platform), status?.arch, release && release !== 'web' ? `RMA ${release}` : null].filter(Boolean)
+  const facts = [status?.system_name ?? (isBrowser(device) ? 'Browser' : isPhone(device) ? platformLabel(device.platform) : systemName(device.platform)), release && release !== 'web' ? `RMA ${release}` : null].filter(Boolean)
 
   const readTheLog = async () => {
     setError(null)
@@ -167,23 +163,67 @@ function Body({ device, entry, chats, here, kept, onKeep, refresh, web, embedded
     }
   }
 
+  const hasApps = (here || device.kind === 'machine') && device.problem !== 'key_changed'
+  // What it says about itself stands over its chats and Apps, so they wait for it.
+  const known = !online || Boolean(says || entry)
+  const canChat = onNewChat && (here || device.kind === 'machine')
+  const actions = [
+    ...(status && online ? [{ id: 'rename', name: 'Rename', icon: PencilSimple }] : []),
+    ...(canRestart ? [
+      { id: 'restart', name: 'Restart RMA', icon: ArrowsClockwise, disabled: away },
+      { id: 'log', name: log ? 'Hide log' : 'Show log', icon: FileText },
+    ] : []),
+    ...(!says && changesKind(device, thisDevice) ? [{ id: 'kind', name: device.kind === 'machine' ? 'Stop running chats…' : 'Make it a machine…', icon: Broadcast }] : []),
+    ...(says ? [] : [{ id: 'remove', name: 'Remove…', icon: Trash, tone: 'danger' }]),
+  ]
+  const choose = (id) => {
+    // The menu gives the keyboard back as it goes, so what is chosen comes
+    // after it. One thing is asked at a time.
+    flushSync(closeMenu)
+    setAsked(null)
+    setRestarting((now) => (now?.state === 'ask' ? null : now))
+    if (id === 'rename') setRenaming(true)
+    else if (id === 'restart') { if (chats.length) setRestarting({ state: 'ask' }); else restart() }
+    else if (id === 'log') { if (log) setLog(null); else goToLog() }
+    else setAsked(id)
+  }
+  const leave = (close) => () => { flushSync(close); menuButton.current?.focus({ preventScroll: true }) }
+
   const Title = embedded ? 'h3' : 'h1'
+  const more = !renaming && actions.length > 0 && (
+    <span className="mc-menu">
+      <button ref={menuButton} type="button" className="dv-apps-icon-button" aria-label={`Actions for ${machineName(device)}`} title="Machine actions"
+        aria-haspopup="menu" aria-expanded={menu} data-picker="machine-actions" onClick={() => setMenu((now) => !now)}>
+        <DotsThree size={20} weight="bold" />
+      </button>
+      {menu && <PickerMenu label="Machine actions" presentation="actions" hideSearch items={actions} renderIcon={({ icon: Icon }) => <Icon size={16} />} onChoose={choose} onClose={closeMenu} />}
+    </span>
+  )
+  const newChat = !renaming && canChat && (
+    <button type="button" className={addFirst ? 'dv-act' : 'mc-main'} disabled={!online} onClick={() => onNewChat(here ? null : device.id)}>New chat</button>
+  )
   return (
     <>
       <header className="mc-page-head">
         {back}
-        {renaming
-          ? <Rename name={machineName(device)} onDone={() => { flushSync(() => setRenaming(false)); renameButton.current?.focus({ preventScroll: true }) }} onSave={async (name) => { await renameMachine(api, name); await refreshCloud() }} />
-          : <Title ref={headingRef} tabIndex={-1} data-focus-home="" className="mc-title pv">{machineName(device)}</Title>}
-        {!renaming && online && onNewChat && (here || device.kind === 'machine') && (
-          <button type="button" className="mc-main" onClick={() => onNewChat(here ? null : device.id)}>New chat</button>
-        )}
+        {!phone && <span className="mc-mark"><SystemMark device={device} size={40} /></span>}
+        <div className="mc-who">
+          {renaming
+            ? <Rename name={machineName(device)} onDone={leave(() => setRenaming(false))} onSave={async (name) => { await renameMachine(api, name); await refreshCloud() }} />
+            : <Title ref={headingRef} tabIndex={-1} data-focus-home="" className="mc-title pv">{machineName(device)}</Title>}
+          {!phone && <>
+            <p className="mc-says" data-tone={line.tone} role="status">{line.text}</p>
+            <p className="mc-facts">{here ? 'This computer · ' : ''}{facts.join(' · ')}</p>
+          </>}
+        </div>
+        {!phone && newChat}
+        {more}
       </header>
-      <div className="mc-state">
+      {phone && <>
         <p className="mc-says" data-tone={line.tone} role="status">{line.text}</p>
-        {!away && <UpdateAction device={device} entry={entry} chats={chats} refresh={refresh} said={line.kind} onLog={goToLog} />}
-        <p className="mc-facts">{facts.join(' · ')}{here ? ' · This computer' : ''}</p>
-      </div>
+        <p className="mc-facts">{here ? 'This computer · ' : ''}{facts.join(' · ')}</p>
+        {newChat}
+      </>}
 
       {line.kind === 'key' && <p className="mc-help">Remove it, then add it again. If you did not reinstall it, find out why its key changed first.</p>}
       {line.kind === 'offline' && (
@@ -198,71 +238,85 @@ function Body({ device, entry, chats, here, kept, onKeep, refresh, web, embedded
             <p>Its RMA is too old to be updated from here. Run this on it once. After that, updates are one press.</p>
             <CommandText command={handUpdate(device.platform)} />
           </div>)}
-      {entry?.state === 'failed' && !status && online && <p className="mc-help">It is online but did not answer. <button type="button" className="mc-do" onClick={() => refresh(device.id)}>Ask again</button></p>}
+      {entry?.state === 'failed' && !status && online && <div className="mc-help"><p>It is online but did not answer.</p><button type="button" className="dv-act" onClick={() => refresh(device.id)}>Ask again</button></div>}
 
-      {here && !web && <Part title="Other devices"><KeepAvailable device={device} kept={kept} onKeep={onKeep} /></Part>}
-      {chats.length > 0 && online && (
-        <Part title="Working now">
-          <ul className="mc-lines">
-            {chats.map(({ session, attention }) => (
-              <li key={session.id}>
-                <button type="button" className="mc-line mc-open" onClick={() => onOpenChat?.(session.id)}>
-                  <span className="mc-line-name pv">{chatTitle(session)}</span>
-                  <span className="mc-line-note" data-tone={attention ? 'attention' : undefined}>{attention ? 'Needs you' : 'Working'}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Part>
-      )}
-      {status?.disk?.total > 0 && online && (
-        <Part title="Disk"><p data-tone={diskLow(status.disk) ? 'bad' : undefined}>{size(status.disk.free)} free of {size(status.disk.total)}</p></Part>
-      )}
-      {risks.length > 0 && online && (
-        <Part title="Staying online">{risks.map((words) => <p key={words}>{words}</p>)}</Part>
-      )}
-      {(here || device.kind === 'machine') && device.problem !== 'key_changed' && (
-        <Part title="Apps"><MachineApps device={device} online={online} manage web={web} /></Part>
-      )}
-      {onPickMachine && device.kind === 'machine' && device.id !== activeMachineId && (
-        <Part title="This workspace">
-          <p>It shows the projects and Apps of one machine, and starts new chats there.</p>
-          <button type="button" className="mc-do" disabled={!online} onClick={() => onPickMachine(device.id)}>Use this machine</button>
-        </Part>
-      )}
-      <Part title="More">
-        <div className="mc-actions">
-          {status && online && <button ref={renameButton} type="button" className="mc-do is-quiet" onClick={() => setRenaming(true)}>Rename</button>}
-          {canRestart && (restarting?.state === 'ask' ? (
-            <span className="mc-choice" role="group" aria-label="Restart RMA" onKeyDown={onEscape(() => setRestarting(null))}>
-              <button type="button" className="mc-do is-quiet" autoFocus onClick={() => setRestarting(null)}>Keep running</button>
-              <button type="button" className="mc-do is-quiet" onClick={restart}>Restart, stops {chats.length} {chats.length === 1 ? 'chat' : 'chats'}</button>
-            </span>
-          ) : (
-            <button type="button" className="mc-do is-quiet" disabled={away} onClick={() => (chats.length ? setRestarting({ state: 'ask' }) : restart())}>
-              {away ? 'Restarting RMA' : 'Restart RMA'}
-            </button>
-          ))}
-          {canRestart && <button type="button" className="mc-do is-quiet" aria-expanded={Boolean(log)} onClick={() => (log ? setLog(null) : readTheLog())}>{log ? 'Hide log' : 'Log'}</button>}
-          <DeviceActions device={device} className="mc-do is-quiet" onRemoved={onRemoved} />
-        </div>
+      <div className="mc-first">
+        {asked && (
+          <div className="mc-ask">
+            <DeviceActions device={device} only={asked} onClose={leave(() => setAsked(null))} onRemoved={onRemoved} />
+          </div>
+        )}
+        {restarting?.state === 'ask' && (
+          <div role="group" aria-label="Restart RMA" onKeyDown={onEscape(leave(() => setRestarting(null)))}>
+            <Row mark={<ArrowsClockwise size={20} />} name="Restart RMA" meta={`It stops ${chats.length} ${chats.length === 1 ? 'chat' : 'chats'}`}>
+              <button type="button" className="dv-act" autoFocus onClick={leave(() => setRestarting(null))}>Keep running</button>
+              <button type="button" className="dv-act" onClick={restart}>Restart</button>
+            </Row>
+          </div>
+        )}
         {error && <p className="mc-problem" role="alert">{error}</p>}
         <p className="mc-done" role="status">{restarting?.state === 'done' && 'RMA restarted'}</p>
-        {log && (log.text == null ? <p className="mc-quiet mc-late">Reading the log</p> : <pre ref={logText} className="mc-log" tabIndex={0} aria-label="Log">{log.text}</pre>)}
-      </Part>
+        {!away && <UpdateRow device={device} entry={entry} chats={chats} refresh={refresh} onLog={goToLog} />}
+        {says && !asked && changesKind(device, thisDevice) && (
+          <Row mark={<Broadcast size={20} />} name="Use it from your other devices" meta="They can run chats on it">
+            <button type="button" className="dv-act" onClick={() => setAsked('kind')}>Make it a machine…</button>
+          </Row>
+        )}
+        {says && !asked && (
+          <Row mark={<Trash size={20} />} name="Remove from your account" meta="It can no longer reach your Cloud chats">
+            <button type="button" className="dv-act" onClick={() => setAsked('remove')}>Remove…</button>
+          </Row>
+        )}
+        {here && !web && <KeepAvailable device={device} kept={kept} onKeep={onKeep} />}
+        {onPickMachine && device.kind === 'machine' && device.id !== activeMachineId && (
+          <Row mark={<SquaresFour size={20} />} name="Use it for this workspace" meta="Shows its projects and Apps, and starts new chats on it">
+            <button type="button" className="dv-act" disabled={!online} onClick={() => onPickMachine(device.id)}>Use it</button>
+          </Row>
+        )}
+      </div>
+
+      {known && chats.length > 0 && online && (
+        <Part title="Working now">
+          {chats.map(({ session, attention }) => (
+            <Row key={session.id} mark={<HarnessMark harness={session.harness} size={18} />} name={<span className="pv">{chatTitle(session)}</span>}
+              tone={attention ? 'attention' : undefined} meta={`${harnessName(session.harness)} · ${attention ? 'Needs you' : 'Working'}`}
+              action="Open" onOpen={() => onOpenChat?.(session.id)} />
+          ))}
+        </Part>
+      )}
+      {known && hasApps && <MachineAccounts device={device} online={online} web={web} onSettled={appsSettled} />}
+      {/* Under the Apps, so it waits for them and nothing below them moves. */}
+      {online && known && (settled || !hasApps) && <>
+        {status?.disk?.total > 0 && (
+          <Part title="Disk">
+            <div className="mc-disk" data-low={diskLow(status.disk) || undefined}>
+              <span className="usage-bar" aria-hidden="true"><span style={{ width: `${Math.round((status.disk.free / status.disk.total) * 100)}%` }} /></span>
+              <b>{size(status.disk.free)} free</b>
+              <span>of {size(status.disk.total)}</span>
+            </div>
+          </Part>
+        )}
+        {risks.length > 0 && <Part title="Staying online">{risks.map((words) => <p key={words}>{words}</p>)}</Part>}
+      </>}
+      {log && (
+        <Part title="Log">
+          {log.text == null ? <p className="mc-quiet mc-late">Reading the log</p> : <pre ref={logText} className="mc-log" tabIndex={0} aria-label="Log">{log.text}</pre>}
+        </Part>
+      )}
     </>
   )
 }
 
-export default function MachinePage({ onBack, ...props }) {
+/** Beside the list it has no way back, and leaves the keyboard in the list. */
+export default function MachinePage({ onBack, beside = false, ...props }) {
   const headingRef = useRef(null)
-  useEffect(() => { headingRef.current?.focus({ preventScroll: true }) }, [])
+  useEffect(() => { if (!beside) headingRef.current?.focus({ preventScroll: true }) }, [beside])
   return (
     <Body
       {...props}
       headingRef={headingRef}
       onRemoved={onBack}
-      back={<button type="button" className="mc-back" onClick={onBack}><CaretLeft size={14} aria-hidden="true" />Machines</button>}
+      back={!beside && <button type="button" className="mc-back" onClick={onBack}><CaretLeft size={14} aria-hidden="true" />Machines</button>}
     />
   )
 }
@@ -272,11 +326,13 @@ export function PhoneMachinePage({ onBack, ...props }) {
   const panelRef = useRef(null)
   useBack(true, onBack)
   useDialog(panelRef, onBack)
+  useKeptFocus(panelRef)
   return (
     <div className="dv-modal-backdrop">
       <div className="dv-modal dv-devmodal mc-phone-page" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={machineName(props.device)}>
         <Body
           {...props}
+          phone
           onRemoved={onBack}
           back={<button type="button" className="dv-modal-close screen-back" onClick={onBack} aria-label="Back"><CaretLeft aria-hidden="true" /></button>}
         />

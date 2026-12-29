@@ -200,7 +200,7 @@ impl Place {
         let Some(trying) = record.trying.take() else {
             return;
         };
-        note(&format!("rma: {} is online", trying.version));
+        tell(&format!("rma: {} is online", trying.version));
         record.current = Some(trying.version.clone());
         self.save(&record);
         let _ = fs::remove_file(self.root.join("online"));
@@ -226,7 +226,7 @@ impl Place {
             .current
             .clone()
             .unwrap_or_else(|| RELEASE.to_string());
-        note(&format!(
+        tell(&format!(
             "rma: {} did not come online, going back to {back_on}",
             trying.version
         ));
@@ -327,7 +327,7 @@ pub fn run(args: &[String], data_dir: &Path) -> ExitCode {
     };
     stop::listen();
     shutdown::hold_children();
-    let log = Arc::new(Log::open(&place.root));
+    let log = Arc::clone(LOG.get_or_init(|| Arc::new(Log::open(&place.root))));
     let trial = std::env::var(TRIAL_MS_ENV)
         .ok()
         .and_then(|ms| ms.parse().ok())
@@ -340,7 +340,7 @@ pub fn run(args: &[String], data_dir: &Path) -> ExitCode {
         let ended = match start(&place, program, &run, boot, &log) {
             Ok(child) => watch(child, &place, &run, trial),
             Err(e) => {
-                note(&format!("rma: cannot start {}: {e}", program.display()));
+                tell(&format!("rma: cannot start {}: {e}", program.display()));
                 if run.program.is_some() && run.trial.is_none() {
                     place.use_installed();
                 }
@@ -603,6 +603,17 @@ impl Log {
                 *size += line.len() as u64;
             }
         }
+    }
+}
+
+/// The keeper's own log: one process keeps one place.
+static LOG: OnceLock<Arc<Log>> = OnceLock::new();
+
+/// What the keeper itself has to say, where the daemon's words are too.
+fn tell(said: &str) {
+    match LOG.get() {
+        Some(log) => log.line(said),
+        None => note(said),
     }
 }
 

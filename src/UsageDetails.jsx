@@ -7,10 +7,13 @@ import './app-usage.css'
 // So that a click is seen to have done something, also when the answer is quick.
 const SPIN_AT_LEAST = 500
 
+// The last limits of each machine, for a page that is left and opened again.
+const lastRows = new Map()
+
 // Every consumer is keyed by machine. Fetch once for the whole list, including
 // managed sign-ins, rather than making a request for every account row.
-export function useAppUsage(apiFor, target, { enabled = true, open = true, revision = 0, chat } = {}) {
-  const [rows, setRows] = useState(null)
+export function useAppUsage(apiFor, target, { enabled = true, open = true, revision = 0, chat, keep = false } = {}) {
+  const [rows, setRows] = useState(() => (keep && lastRows.get(target)) || null)
   const [busy, setBusy] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [now, setNow] = useState(Date.now)
@@ -41,6 +44,7 @@ export function useAppUsage(apiFor, target, { enabled = true, open = true, revis
       }
       if (signal.aborted) return
       latest.current = next
+      if (keep && next) lastRows.set(target, next)
       setNow(Date.now())
       setRows(next)
       setBusy(false)
@@ -73,7 +77,7 @@ export function useAppUsage(apiFor, target, { enabled = true, open = true, revis
       document.removeEventListener('visibilitychange', wake)
       window.removeEventListener('online', reconnected)
     }
-  }, [apiFor, target, enabled, revision, open])
+  }, [apiFor, target, enabled, revision, open, keep])
   const refresh = useCallback(async () => {
     if (!check.current) return
     setRefreshing(true)

@@ -5,13 +5,16 @@ import { HarnessMark } from '../brand-marks.jsx'
 import { errorCopy } from '../error-copy.js'
 import { harnessRows } from '../harness-manager.js'
 import { useConsole } from '../state/console.jsx'
+import { useAppAccounts } from '../use-app-accounts.js'
+import { appLine } from './app-words.js'
 
 const FIRST = ['claude', 'codex']
 
 // The last answers, so that a page opened again shows them at once.
 const kept = new Map()
+const keptAccounts = new Map()
 
-function useApps(deviceId, online) {
+export function useApps(deviceId, online) {
   const { apiFor, thisDevice } = useConsole()
   const [answer, setAnswer] = useState(() => kept.get(deviceId) ?? null)
   const [revision, setRevision] = useState(0)
@@ -33,7 +36,26 @@ function useApps(deviceId, online) {
     const timer = setTimeout(() => setRevision((n) => n + 1), 2500)
     return () => clearTimeout(timer)
   }, [installing, answer])
-  return { target, rows, view: answer?.view ?? null, error: answer?.error ?? null, reload: useCallback(() => setRevision((n) => n + 1), []) }
+  return { target, rows, revision, view: answer?.view ?? null, error: answer?.error ?? null, reload: useCallback(() => setRevision((n) => n + 1), []) }
+}
+
+// An App that is there: what its sign-ins say, and the way to its accounts.
+function InstalledApp({ row, deviceId, target, revision, onOpen, onSignIn }) {
+  const { apiFor } = useConsole()
+  const key = `${deviceId} ${row.id}`
+  const read = useAppAccounts(apiFor, target, row.accounts?.supported ? row.id : null, { signInRevision: revision, keepListWhileRefreshing: true })
+  const known = !row.accounts?.supported || read.error ? [] : read.loading ? keptAccounts.get(key) ?? null : read.accounts
+  useEffect(() => { if (known) keptAccounts.set(key, known) }, [key, known])
+  const line = appLine(row, known)
+  return (
+    <li className="mc-app">
+      <button type="button" className="mc-line mc-open" onClick={() => onOpen(row.id)}>
+        <span className="mc-line-name"><HarnessMark harness={row.id} size={15} />{row.name}</span>
+        <span className="mc-line-note">{line.text}</span>
+      </button>
+      {line.signIn && <button type="button" className="mc-do" onClick={() => onSignIn(row.id)}>Sign in<span className="mc-sr"> to {row.name}</span></button>}
+    </li>
+  )
 }
 
 /**
@@ -42,7 +64,7 @@ function useApps(deviceId, online) {
  */
 export default function MachineApps({ device, online = true, wanted = null, manage = false, web = false }) {
   const { installHarness } = useConsole()
-  const { target, rows, view, error, reload } = useApps(device.id, online)
+  const { target, rows, revision, view, error, reload } = useApps(device.id, online)
   const [busy, setBusy] = useState(null)
   const [failed, setFailed] = useState(null)
   const [signIn, setSignIn] = useState(null)
@@ -78,17 +100,16 @@ export default function MachineApps({ device, online = true, wanted = null, mana
         <ul className="mc-lines" data-arrives={late.current ? '' : undefined}>
           {[...installed, ...offered].map((row) => {
             const working = busy === row.id || row.installing
+            if (row.installed && !working) {
+              return <InstalledApp key={row.id} row={row} deviceId={device.id} target={target} revision={revision} onOpen={setManaging} onSignIn={setSignIn} />
+            }
             return (
               <li className="mc-line" key={row.id}>
                 <span className="mc-line-name"><HarnessMark harness={row.id} size={15} />{row.name}</span>
                 <span className="mc-line-note" role={failed?.id === row.id ? 'alert' : undefined}>
                   {failed?.id === row.id ? failed.text
-                    : working ? 'Installing'
-                      : row.installed && !(row.signedOut && row.canSignIn) ? (row.accounts?.supported && row.ready ? 'Ready' : row.statusLabel) : ''}
+                    : working ? 'Installing' : ''}
                 </span>
-                {!working && row.installed && row.signedOut && row.canSignIn && !row.usingApiKey && (
-                  <button type="button" className="mc-do" onClick={() => setSignIn(row.id)}>Sign in<span className="mc-sr"> to {row.name}</span></button>
-                )}
                 {!working && !row.installed && (
                   <button type="button" className="mc-do" disabled={Boolean(busy)} onClick={() => install(row)}>Install<span className="mc-sr"> {row.name}</span></button>
                 )}

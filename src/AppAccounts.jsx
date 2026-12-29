@@ -35,10 +35,12 @@ function useRowGlide(listRef, order) {
   })
 }
 
-export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision, usage, helpFirst = false, keysHere = true, machineName = null }) {
+/** `heading` stands for "Accounts" on a page that names the App itself. */
+export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision, usage, helpFirst = false, keysHere = true, machineName = null, heading = null, known = null }) {
   const { accounts: saved, actions, error: loadError, loading, refresh } = useAppAccounts(apiFor, deviceId, row.id, {
     signInRevision: revision,
     keepListWhileRefreshing: true,
+    known,
   })
   const [menuId, setMenuId] = useState(null)
   const [editor, setEditor] = useState(null)
@@ -164,7 +166,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
   return (
     <section className="dv-apps-accounts" aria-label={`${row.name} accounts`}>
       <div className="dv-apps-account-head">
-        <h4>Accounts</h4>
+        {heading ?? <h4>Accounts</h4>}
         {usage && <UsageRefresh usage={usage} app={row.id} className="dv-apps-icon-button" />}
         <button
           type="button"
@@ -246,7 +248,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
       <p className="dv-apps-account-moved" role="status">{moved}</p>
       {accounts.length > 0 && !support.usage && <p className="dv-apps-account-help">{NO_ACCOUNT_LIMITS}</p>}
       {accounts.length > 0 && !support.models && <p className="dv-apps-account-help">The model list comes from the App’s own sign-in. An added account may not have every model in it.</p>}
-      {!helpFirst && <p className="dv-apps-account-help">These {row.name} sign-ins are separate from your RMA login.</p>}
+      {!helpFirst && !heading && <p className="dv-apps-account-help">These {row.name} sign-ins are separate from your RMA login.</p>}
       {loading && <p className="dv-apps-account-status" role="status">Loading accounts…</p>}
       {accountWarning && <p className="dv-apps-account-help" role="status">{accountWarning}</p>}
       {loadError && (

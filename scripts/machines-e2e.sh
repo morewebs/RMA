@@ -165,7 +165,8 @@ windows_hosts() {
 
 fingerprints() {
   if [ -n "$exe" ]; then
-    cat "$PROGRAMDATA"/ssh/ssh_host_*_key.pub
+    # Git Bash keeps the name as Windows spells it.
+    cat "${PROGRAMDATA:-${ProgramData:-C:/ProgramData}}"/ssh/ssh_host_*_key.pub
   else
     cat /etc/ssh/ssh_host_*_key.pub
   fi | ssh-keygen -lf - | cut -d' ' -f2 | tr '\n' ' '

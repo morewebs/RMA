@@ -12,9 +12,14 @@ import { onEscape } from './machines/keep-focus.js'
 import { useConsole } from './state/console.jsx'
 import { useCloudSignIn } from './use-cloud-sign-in.js'
 
-export default function DeviceActions({ device, onRemoved, className = 'dv-act' }) {
+/** Whether another device can be told to run chats, or to stop. */
+export const changesKind = (device, thisDevice) => device.created_via !== 'enrollment' && device.id !== thisDevice
+  && !isPhone(device) && device.kind !== 'web' && device.platform !== 'web'
+
+/** `only` is the one thing asked for, 'remove' or 'kind', and `onClose` leaves it undone. */
+export default function DeviceActions({ device, onRemoved, className = 'dv-act', only = null, onClose = null }) {
   const { sessions, thisDevice, setDeviceKind, removeDevice } = useConsole()
-  const [confirmRemove, setConfirmRemove] = useState(false)
+  const [confirmRemove, setConfirmRemove] = useState(only === 'remove')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   // The account's sign-in can end while this computer stays connected. Holds
@@ -28,7 +33,6 @@ export default function DeviceActions({ device, onRemoved, className = 'dv-act' 
     : `Your moreweb sign-in on this ${isPhone(signIn.cloud?.device) ? 'phone' : 'computer'} has ended. Sign in again to change your devices.`)
   const signInAlert = needsSignIn ? signIn.alertFor(signInText) : null
   const isMe = device.id === thisDevice
-  const isWeb = device.kind === 'web' || device.platform === 'web'
   // Leaving Cloud here deletes all synced copies, even those that run elsewhere.
   // Removing another device only concerns that device's chats.
   let affectedChats = 0
@@ -53,7 +57,8 @@ export default function DeviceActions({ device, onRemoved, className = 'dv-act' 
     }
   }
 
-  const canChangeKind = device.created_via !== 'enrollment' && !isMe && !isPhone(device) && !isWeb
+  const canChangeKind = changesKind(device, thisDevice)
+  const keep = () => (only ? onClose?.() : setConfirmRemove(false))
 
   return (
     <>
@@ -71,16 +76,19 @@ export default function DeviceActions({ device, onRemoved, className = 'dv-act' 
             type="button"
             className={className}
             disabled={busy}
-            onClick={() => act(() => setDeviceKind(device.id, device.kind === 'machine' ? 'desktop' : 'machine'))}
+            onClick={() => act(async () => {
+              await setDeviceKind(device.id, device.kind === 'machine' ? 'desktop' : 'machine')
+              if (only) onClose?.()
+            })}
           >
             {device.kind === 'machine' ? 'Stop running chats for other devices' : 'Make it a machine'}
           </button>
         )}
         {confirmRemove ? (
-          <span className="dv-question" role="group" aria-label="Remove" onKeyDown={onEscape(() => setConfirmRemove(false))}>
+          <span className="dv-question" role="group" aria-label="Remove" onKeyDown={onEscape(keep)}>
             {/* The safe answer first: the eye, the cursor and the Tab order
                 all reach "Keep" before the press that leaves. */}
-            <button type="button" className={className} autoFocus onClick={() => setConfirmRemove(false)}>Keep</button>
+            <button type="button" className={className} autoFocus onClick={keep}>Keep</button>
             <button
               type="button"
               className={className}
@@ -94,6 +102,8 @@ export default function DeviceActions({ device, onRemoved, className = 'dv-act' 
               {isMe ? 'Leave Cloud' : 'Remove'}
             </button>
           </span>
+        ) : only ? (
+          <button type="button" className={className} onClick={keep}>Cancel</button>
         ) : (
           <button type="button" className={className} onClick={() => setConfirmRemove(true)}>
             {isMe ? `Remove ${selfLabel(device).toLowerCase()}` : 'Remove'}

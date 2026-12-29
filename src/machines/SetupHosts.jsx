@@ -86,7 +86,7 @@ export function HostList({ hosts, added, reading, problem, ticked, onTick, onAdd
         {reading && <p className="mc-quiet mc-late">Reading your SSH config</p>}
         {problem && <p className="mc-problem" role="alert">{problem}</p>}
         {!reading && !problem && hosts.length === 0 && <p className="mc-quiet">Your SSH config names no hosts. Type an address instead.</p>}
-        {hosts.length > 8 && <input className="mc-filter" type="search" aria-label="Find a host" placeholder="Find a host" value={filter} onChange={(event) => setFilter(event.target.value)} />}
+        {hosts.length > 8 && <input className="mc-filter" type="search" autoFocus aria-label="Find a host" placeholder="Find a host" value={filter} onChange={(event) => setFilter(event.target.value)} />}
         {hosts.length > 0 && (
           <ul className="mc-lines mc-hosts" aria-label="SSH hosts">
             {shown.map((host) => (

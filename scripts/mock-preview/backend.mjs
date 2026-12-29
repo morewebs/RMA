@@ -677,7 +677,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         if (answer) return reply(res, answer)
         // One server has nothing yet, another has an App that is signed out.
         if (path === '/machines' && asked) return reply(res, [{ machine: { id: asked, name: asked, platform: 'linux', status: 'online', this_machine: true }, sessions: [], presence: [],
-          harnesses: harnesses.map((app) => ({ ...app, available: asked === 'studio' ? false : ['claude', 'codex'].includes(app.id), signed_in: app.id !== 'codex', app_accounts_supported: false })),
+          harnesses: harnesses.map((app) => ({ ...app, available: asked === 'studio' ? false : ['claude', 'codex'].includes(app.id), signed_in: app.id !== 'codex' })),
           installable: harnesses.map((app) => ({ harness_id: app.id, command: `install ${app.id}` })) }])
       }
       if (scenario === 'error') return reply(res, { error: 'Simulated preview service error' }, 503)
