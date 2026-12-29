@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use crate::app::App;
 
 mod context;
+pub(crate) mod files;
 pub(crate) mod machine;
 pub(crate) mod machine_mcp;
 pub(crate) mod machine_setup;
@@ -51,6 +52,7 @@ const REGISTRY: &[Registration] = &[
     machine::REGISTRATION,
     machine_mcp::REGISTRATION,
     machine_setup::REGISTRATION,
+    files::REGISTRATION,
     mcp_apps::REGISTRATION,
     shared_chats::REGISTRATION,
 ];

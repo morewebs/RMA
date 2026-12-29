@@ -2,6 +2,7 @@
 
 mod disk;
 mod edit;
+pub mod manage;
 mod native;
 mod near;
 mod picture;

@@ -142,6 +142,15 @@ impl Encoding {
         }
     }
 
+    /// Its name, for all but UTF-8.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Utf8 { .. } => None,
+            Self::Utf16 { .. } => Some("UTF-16"),
+            Self::Windows1252 => Some("Windows-1252"),
+        }
+    }
+
     /// Said once under a Read, when it is worth knowing.
     pub fn note(self) -> Option<&'static str> {
         match self {

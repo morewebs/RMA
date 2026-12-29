@@ -250,7 +250,7 @@ async fn git<A: AsRef<OsStr>>(dir: &Path, args: &[A], run: Run<'_>) -> Result<Ou
     })
 }
 
-async fn git_text<A: AsRef<OsStr>>(dir: &Path, args: &[A]) -> Result<String, String> {
+pub(crate) async fn git_text<A: AsRef<OsStr>>(dir: &Path, args: &[A]) -> Result<String, String> {
     git(dir, args, Run::default()).await.map(|o| o.stdout)
 }
 

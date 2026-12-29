@@ -101,6 +101,7 @@ pub struct App {
     /// Machine MCP: the switch, the tools and what agents did with them.
     pub(crate) machine: crate::features::machine::ThisMachine,
     pub(crate) machine_mcp: crate::features::machine_mcp::MachineMcp,
+    pub(crate) file_manager: crate::features::files::FileManager,
     /// The chats this computer shares with a team.
     pub(crate) shared_chats: Arc<crate::features::shared_chats::SharedChats>,
     pub(crate) limits: Arc<crate::limits::Limits>,
@@ -992,6 +993,7 @@ impl App {
             features,
             machine,
             machine_mcp,
+            file_manager: crate::features::files::FileManager::new(&options.data_dir),
             shared_chats,
             limits,
             plugin_runtime,
