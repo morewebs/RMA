@@ -115,20 +115,26 @@ screenshot() {
     xcrun simctl io "$udid" screenshot "$1" > /dev/null
 }
 
+# Whether AXe says that no touch was sent: the simulator refused it, or AXe
+# never got a connection to its input, as on a slow Mac just after boot.
+nothing_sent() {
+  grep -q '"code":"rejectedBeforeInput"' "$1" ||
+    grep -q 'AXe could not establish simulator input' "$1"
+}
+
 tap_open() {
   local log="$1" attempt
   shift
-  # A busy simulator can reject input before dispatch. Only retry when
-  # AXe explicitly confirms that no touch was sent.
-  for attempt in 1 2 3; do
+  # Only retry when no touch was sent. The waits add up to 50 seconds.
+  for attempt in 1 2 3 4 5; do
     if "$axe" --output json tap "$@" --udid "$udid" > "$log" 2>&1; then
       return 0
     fi
-    grep -q '"code":"rejectedBeforeInput"' "$log" || return 1
-    [ "$attempt" -lt 3 ] || return 1
-    note "simulator refused input before dispatch; retrying ($attempt/2)"
+    nothing_sent "$log" || return 1
+    [ "$attempt" -lt 5 ] || return 1
+    note "the simulator took no input yet; retrying ($attempt/4)"
     cp "$log" "$log.$attempt"
-    sleep "$attempt"
+    sleep $((attempt * 5))
   done
 }
 
@@ -151,8 +157,9 @@ open_callback() {
     return
   fi
   # An ambiguous failure might already have delivered a touch. Do not
-  # tap again unless the selector missed or input was explicitly refused.
-  grep -Eq '"code":"(elementNotFound|rejectedBeforeInput)"' "$out/$1-open-prompt.txt" || return 0
+  # tap again unless the selector missed or no touch was sent.
+  grep -q '"code":"elementNotFound"' "$out/$1-open-prompt.txt" ||
+    nothing_sent "$out/$1-open-prompt.txt" || return 0
   # On the second open iOS usually delivers the URL without asking again.
   # Do not try to locate a button on the already running app.
   if callback_seen "$2"; then
