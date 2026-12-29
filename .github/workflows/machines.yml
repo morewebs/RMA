@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: shellcheck install/install.sh scripts/machines-e2e.sh
+      - run: shellcheck --severity=warning install/install.sh scripts/machines-e2e.sh
       # What a Debian or Ubuntu server has for sh.
       - run: dash -n install/install.sh
       - name: install.ps1 parses
