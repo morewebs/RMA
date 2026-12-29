@@ -55,7 +55,7 @@
 .ma-note { flex: none; color: var(--text-3); font-weight: 400; }
 
 /* The lines a machine usually answers with. */
-.ma-says { min-height: 114px; margin-top: 14px; font: 400 var(--type-ui) var(--font-sans); }
+.ma-says { min-height: 126px; margin-top: 14px; font: 400 var(--type-ui) var(--font-sans); }
 .ma-says :is(p, dl, dd) { margin: 0; }
 
 .ma-lines > div { display: grid; grid-template-columns: 80px minmax(0, 1fr); padding-block: 3px; }
