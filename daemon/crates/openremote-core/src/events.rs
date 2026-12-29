@@ -181,6 +181,21 @@ pub enum EventPayload {
         queue: Vec<QueuedMessage>,
         paused: bool,
     },
+    /// What a worker has to say to a lead on another machine. It is kept in
+    /// the worker's own chat, whose copy brings it to that machine, so it
+    /// also gets there when the machine was away.
+    #[serde(rename = "worker.report")]
+    WorkerReport {
+        /// The turn it is about.
+        turn: u64,
+        text: String,
+        /// Sent mid-way, not at the end of the turn.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        note: bool,
+        /// The message it was made from, as a read of the chat numbers it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<usize>,
+    },
 }
 
 impl Event {
@@ -208,6 +223,7 @@ impl Event {
             EventPayload::DecisionRetired { .. } => "decision.retired",
             EventPayload::DaemonError { .. } => "daemon.error",
             EventPayload::QueueChanged { .. } => "queue.changed",
+            EventPayload::WorkerReport { .. } => "worker.report",
         }
     }
 }

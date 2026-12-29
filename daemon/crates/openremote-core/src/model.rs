@@ -744,6 +744,10 @@ pub struct ParentLink {
     /// Main repository root for linked worktree cleanup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_repo: Option<PathBuf>,
+    /// The machine `chat` runs on, for a worker started on another one. The
+    /// worktree above is then on the worker's own machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<crate::ids::DeviceId>,
 }
 
 /// A message that did not come from the user: another agent in the same

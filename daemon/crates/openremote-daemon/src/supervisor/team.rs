@@ -1714,6 +1714,7 @@ impl Supervisor {
             worktree_branch: created_wt.as_ref().map(|wt| wt.branch.clone()),
             worktree_base: created_wt.as_ref().map(|wt| wt.base_sha.clone()),
             worktree_repo: created_wt.as_ref().map(|wt| wt.repo.clone()),
+            device: None,
         };
         let new = match self.record_chat_in(
             &harness.id,

@@ -149,6 +149,7 @@ fn a_rules_run_goes_on_while_its_agents_work() {
             worktree_branch: None,
             worktree_base: None,
             worktree_repo: None,
+            device: None,
         });
         let id = chat.id;
         store
@@ -851,6 +852,7 @@ fn a_worker_keeps_its_place_in_the_tree_through_updates_from_older_devices() {
         worktree_branch: None,
         worktree_base: None,
         worktree_repo: None,
+        device: None,
     });
     store
         .append(

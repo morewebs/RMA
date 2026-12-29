@@ -2938,6 +2938,7 @@ impl Store {
             | EventPayload::ReasoningDelta { .. }
             | EventPayload::ThinkingTokens { .. }
             | EventPayload::NoteAdded { .. }
+            | EventPayload::WorkerReport { .. }
             | EventPayload::DaemonError { .. } => {
                 if let Some(session) = self.state.sessions.get_mut(&event.session_id) {
                     session.updated_at = now;
