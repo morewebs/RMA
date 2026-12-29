@@ -566,7 +566,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     // A chat that starts with what a teammate's shared chat said. It names no
     // folder and runs nothing until a message is sent to it.
     ("POST", "/sessions/from-shared", Tier::Machine),
-    // Chat tier (49)
+    // Chat tier (53)
     ("DELETE", "/sessions/{id}", Tier::Chat),
     ("GET", "/sessions/{id}/decisions", Tier::Chat),
     ("POST", "/sessions/{id}/prompts", Tier::Chat),
@@ -606,6 +606,11 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sessions/{id}/snapshots", Tier::Chat),
     ("POST", "/sessions/{id}/turns/{turn_id}/revert", Tier::Chat),
     ("POST", "/sessions/{id}/fork", Tier::Chat),
+    // To another of the owner's machines.
+    ("POST", "/sessions/{id}/move/look", Tier::Chat),
+    ("POST", "/sessions/{id}/move", Tier::Chat),
+    ("GET", "/sessions/{id}/move", Tier::Chat),
+    ("DELETE", "/sessions/{id}/move", Tier::Chat),
     // A chat's own git, where the chat runs.
     ("GET", "/sessions/{id}/git", Tier::Chat),
     // A file of the chat's folder, for the preview its link opens.
@@ -5262,6 +5267,7 @@ async fn post_assistant_imports(
             imported_from: Some(source.clone()),
             pinned: false,
             limit: None,
+            moved_to: None,
         };
         if app.supervisor.import_session(session, messages).is_ok() {
             imported_conversations += 1;
@@ -6622,6 +6628,7 @@ mod bot_parity_http_tests {
             imported_from: None,
             pinned: false,
             limit: None,
+            moved_to: None,
         };
         let mut payloads = vec![openremote_core::EventPayload::SessionCreated { session }];
         for (idx, text) in messages.iter().enumerate() {

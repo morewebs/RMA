@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-326 rows: 5 Sync, 268 Machine, 49 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+330 rows: 5 Sync, 268 Machine, 53 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier
@@ -393,6 +393,10 @@ can touch a private chat or point a chat at a folder this machine has not regist
 | `GET /sessions/{id}/snapshots` | Chat | list recorded per-turn shadow git snapshots for a synced chat running here | inspect a private chat's snapshots (404) |
 | `POST /sessions/{id}/turns/{turn_id}/revert` | Chat | revert the working tree of a synced chat to a turn's shadow snapshot (`files_only`) | revert a private chat (404) or rewind a synced append-only log (`files_and_rewind` returns conflict on synced chats) |
 | `POST /sessions/{id}/fork` | Chat | fork a synced chat before a message into a new synced chat on this machine | fork a private chat (404) |
+| `POST /sessions/{id}/move/look` | Chat | ask another of the account's machines whether it can take a synced chat, and read what would go along: how many commits and unsaved files, and the names of up to 12 files and folders git ignores, which stay | look at a private chat (404), or name a folder on either machine |
+| `POST /sessions/{id}/move` | Chat | send a synced chat, its commits and its unsaved changes to another of the account's machines, which decides for itself whether this computer may (see `move` under the channels). The chat here can then only be read | move a private chat (404), a bot's or a worker's; send it to another account; send sign-ins, keys, model connections or a file git ignores |
+| `GET /sessions/{id}/move` | Chat | follow that move | follow a private chat's (404) |
+| `DELETE /sessions/{id}/move` | Chat | call the move off, or go on here with a chat that moved | touch the chat on the other machine |
 | `GET /sessions/{id}/file` | Chat | read one file inside the folder of a synced chat running here, for a preview: a picture, a PDF, or text, up to 10 MB | reach a file outside that folder, also through a link in it (links are followed before the check, `media.rs`), a network path, a secrets file (`.env*`, private keys) or anything in `.git`, or read from a private chat (404) |
 | `GET /sessions/{id}/git` | Chat | read the git status of a synced chat's own folder: branch, upstream, ahead and behind, changed files, the remote (its URL without credentials), and the chat's RMA worktree | name a folder (the chat's own is the only one), or read a private chat (404) |
 | `GET /sessions/{id}/git/diff` | Chat | read the diff of that folder against `HEAD`, untracked files included, through a copy of the index (the staging area is untouched), capped at 512 KB | name a folder, or change anything |
@@ -524,7 +528,7 @@ and a bookmark deletion are driven end to end in `tests/e2e_browser_sync.rs`.
 
 Next to requests, a device of the account can open a channel: bytes both ways, for as long as both
 sides want. It arrives at `DaemonHost::channel` (`host.rs`), past `peer_gate`, so each kind checks for
-itself. There is one kind.
+itself. There are two kinds.
 
 - `port` (`features/sites/serve.rs`) connects the device to a port on this computer's own loopback
   address, so that the owner sees a dev server that runs here. It first asks what the Machine tier asks:
@@ -532,6 +536,13 @@ itself. There is one kind.
   address, to RMA's own API, or to a site of a third machine that is open here. A program that
   trusts everything on loopback trusts this too; a device that may open a terminal could reach it
   as well. A device's first look at a port, and one after half an hour away, goes in the audit log.
+- `move` (`features/moves/arrive.rs`) takes in a chat that moves here from another device of the account: its
+  history, its pictures, and its project with the unsaved changes. It asks what the Machine tier asks. On a
+  computer that is no machine, it takes only a chat that the person at this computer asked for in the last day
+  (`POST /moves/expect`, which is local only and not a row). The sender never names a path: this computer finds
+  the project among the folders it already has, or makes a new one beside them, and never writes over
+  files that are there. What arrives is checked against its size and its hash first. The chat uses this computer's own
+  sign-ins. Each arrival goes in the audit log.
 
 The other end is local only: `POST /sites` listens on the asking computer's loopback address, and is not a
 row. While a site is open, every program on that computer can reach it, as with a dev server of its

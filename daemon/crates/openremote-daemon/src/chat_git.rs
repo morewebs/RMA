@@ -124,7 +124,7 @@ pub fn put_record(data_dir: &Path, chat: &SessionId, wt: ChatWorktree) -> Result
     save_records(data_dir, &records)
 }
 
-fn drop_record(data_dir: &Path, chat: &SessionId) -> Result<(), String> {
+pub(crate) fn drop_record(data_dir: &Path, chat: &SessionId) -> Result<(), String> {
     let _guard = RECORDS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut records = load_records(data_dir)?;
     if records.remove(&chat.to_string()).is_some() {
@@ -332,6 +332,50 @@ pub struct Created {
     pub notes: Vec<String>,
 }
 
+/// A name for a chat's branch that no other chat has.
+pub(crate) fn chat_branch() -> String {
+    let short = uuid::Uuid::new_v4().simple().to_string();
+    format!("{BRANCH_PREFIX}{}", &short[..8])
+}
+
+/// A new worktree of `repo`, the repository's main folder, at the commit `at`,
+/// and the branch made for it: `wanted` when no branch there has that name.
+pub(crate) async fn add_worktree(
+    data_dir: &Path,
+    repo: &Path,
+    at: &str,
+    wanted: Option<&str>,
+) -> Result<(PathBuf, String), String> {
+    let own = chat_branch();
+    let root = data_dir.join(WORKTREE_DIR);
+    std::fs::create_dir_all(&root)
+        .map_err(|e| format!("could not make {}: {e}", root.display()))?;
+    let path = root.join(own.replace(BRANCH_PREFIX, "c-"));
+    let path_text = path.to_string_lossy().into_owned();
+    let gate = repo_gate(repo);
+    let _gate = gate.lock().await;
+    let free = match wanted {
+        Some(name) => {
+            let full = format!("refs/heads/{name}");
+            let look = in_main(repo, &["show-ref", "--verify", "--quiet", &full]);
+            git_text(repo, &look).await.is_err()
+        }
+        None => false,
+    };
+    let branch = wanted.filter(|_| free).map_or(own, str::to_string);
+    git(
+        repo,
+        &in_main(repo, &["worktree", "add", "-b", &branch, &path_text, at]),
+        Run {
+            timeout: Some(WRITE_TIMEOUT),
+            ..Run::default()
+        },
+    )
+    .await
+    .map_err(|e| format!("git could not make the worktree: {e}"))?;
+    Ok((path, branch))
+}
+
 /// Make a new worktree on a new branch from the commit `folder` is at.
 pub async fn create_worktree(data_dir: &Path, folder: &Path) -> Result<Created, String> {
     let place = crate::git_place::place(folder)
@@ -350,26 +394,7 @@ pub async fn create_worktree(data_dir: &Path, folder: &Path) -> Result<Created, 
         })?
         .trim()
         .to_string();
-    let short = uuid::Uuid::new_v4().simple().to_string();
-    let short = &short[..8];
-    let branch = format!("{BRANCH_PREFIX}{short}");
-    let root = data_dir.join(WORKTREE_DIR);
-    std::fs::create_dir_all(&root)
-        .map_err(|e| format!("could not make {}: {e}", root.display()))?;
-    let path = root.join(format!("c-{short}"));
-    let path_text = path.to_string_lossy().into_owned();
-    let gate = repo_gate(&place.main);
-    let _gate = gate.lock().await;
-    git(
-        &place.root,
-        &["worktree", "add", "-b", &branch, &path_text, &base_sha],
-        Run {
-            timeout: Some(WRITE_TIMEOUT),
-            ..Run::default()
-        },
-    )
-    .await
-    .map_err(|e| format!("git could not make the worktree: {e}"))?;
+    let (path, branch) = add_worktree(data_dir, &place.main, &base_sha, None).await?;
     let commit = &base_sha[..base_sha.len().min(7)];
     let mut notes = vec![format!(
         "This chat works in its own worktree, on branch {branch} from commit {commit}. Your folder stays as it is."
@@ -825,15 +850,8 @@ async fn get_status(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>)
 
 // ---- Diff ----
 
-/// The real diff of a folder's working tree against `HEAD`, untracked files
-/// included. It goes through a copy of the index, so what the user staged is
-/// never touched.
-pub async fn working_diff(data_dir: &Path, top: &Path) -> Result<(String, bool), String> {
-    const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-    let against = match git_text(top, &["rev-parse", "--verify", "-q", "HEAD"]).await {
-        Ok(sha) if !sha.trim().is_empty() => sha.trim().to_string(),
-        _ => EMPTY_TREE.to_string(),
-    };
+/// A copy of the folder's index, to change and throw away.
+async fn scratch_index(data_dir: &Path, top: &Path) -> Result<PathBuf, String> {
     let index = git_text(
         top,
         &["rev-parse", "--path-format=absolute", "--git-path", "index"],
@@ -848,6 +866,39 @@ pub async fn working_diff(data_dir: &Path, top: &Path) -> Result<(String, bool),
     if let Some(index) = index.filter(|p| p.is_file()) {
         std::fs::copy(&index, &tmp).map_err(|e| format!("could not copy the index: {e}"))?;
     }
+    Ok(tmp)
+}
+
+/// The folder as the next commit would have it with every change in it,
+/// untracked files too: a tree in the repository, which no name leads to. What
+/// the user staged is not touched.
+pub(crate) async fn tree_of(data_dir: &Path, top: &Path) -> Result<String, String> {
+    let tmp = scratch_index(data_dir, top).await?;
+    let result = async {
+        add_all(top, Some(&tmp)).await?;
+        let run = Run {
+            envs: vec![("GIT_INDEX_FILE", tmp.clone().into_os_string())],
+            timeout: Some(WRITE_TIMEOUT),
+            ..Run::default()
+        };
+        let tree = git(top, &["write-tree"], run).await?;
+        Ok(tree.stdout.trim().to_string())
+    }
+    .await;
+    let _ = std::fs::remove_file(&tmp);
+    result
+}
+
+/// The real diff of a folder's working tree against `HEAD`, untracked files
+/// included. It goes through a copy of the index, so what the user staged is
+/// never touched.
+pub async fn working_diff(data_dir: &Path, top: &Path) -> Result<(String, bool), String> {
+    const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    let against = match git_text(top, &["rev-parse", "--verify", "-q", "HEAD"]).await {
+        Ok(sha) if !sha.trim().is_empty() => sha.trim().to_string(),
+        _ => EMPTY_TREE.to_string(),
+    };
+    let tmp = scratch_index(data_dir, top).await?;
     let env = || vec![("GIT_INDEX_FILE", tmp.clone().into_os_string())];
     let result = async {
         add_all(top, Some(&tmp)).await?;
@@ -1302,6 +1353,24 @@ async fn registered(repo: &Path, path: &Path) -> Result<bool, String> {
         }))
 }
 
+/// What git is in the middle of in `wt`, if anything.
+pub(crate) async fn in_progress(wt: &Path) -> Result<Option<&'static str>, String> {
+    let git_dir = git_text(wt, &["rev-parse", "--absolute-git-dir"]).await?;
+    let git_dir = PathBuf::from(git_dir.trim());
+    let begun = [
+        ("rebase-merge", "a rebase"),
+        ("rebase-apply", "a rebase"),
+        ("MERGE_HEAD", "a merge"),
+        ("CHERRY_PICK_HEAD", "a cherry-pick"),
+        ("REVERT_HEAD", "a revert"),
+        ("BISECT_LOG", "a bisect"),
+    ];
+    let begun = begun
+        .into_iter()
+        .find(|(file, _)| git_dir.join(file).exists());
+    Ok(begun.map(|(_, what)| what))
+}
+
 /// Why the worktree can't go yet without losing something, if anything.
 async fn removal_blocker(wt: &Path, discard_ignored: bool) -> Result<Option<Value>, String> {
     let status = git_text(wt, &["--no-optional-locks", "status", "--porcelain"]).await?;
@@ -1325,25 +1394,11 @@ async fn removal_blocker(wt: &Path, discard_ignored: bool) -> Result<Option<Valu
             ),
         })));
     }
-    let git_dir = PathBuf::from(
-        git_text(wt, &["rev-parse", "--absolute-git-dir"])
-            .await?
-            .trim(),
-    );
-    for (file, what) in [
-        ("rebase-merge", "a rebase"),
-        ("rebase-apply", "a rebase"),
-        ("MERGE_HEAD", "a merge"),
-        ("CHERRY_PICK_HEAD", "a cherry-pick"),
-        ("REVERT_HEAD", "a revert"),
-        ("BISECT_LOG", "a bisect"),
-    ] {
-        if git_dir.join(file).exists() {
-            return Ok(Some(json!({
-                "code": "in-progress",
-                "error": format!("{what} is in progress in the worktree - finish or abort it first"),
-            })));
-        }
+    if let Some(what) = in_progress(wt).await? {
+        return Ok(Some(json!({
+            "code": "in-progress",
+            "error": format!("{what} is in progress in the worktree - finish or abort it first"),
+        })));
     }
     if git_text(wt, &["symbolic-ref", "--quiet", "HEAD"])
         .await

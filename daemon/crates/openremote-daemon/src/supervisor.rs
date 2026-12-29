@@ -54,6 +54,7 @@ mod suggestions;
 mod switch_harness;
 mod tasks;
 mod titles;
+mod to_machines;
 mod undelivered;
 mod usage;
 pub(crate) use attention::waiting_on;
@@ -65,6 +66,7 @@ pub use guards::{DecisionReply, SupervisorError, WebhookFire, forget_live_settin
 pub use reading::ReadPage;
 pub(crate) use reading::work_in;
 pub(crate) use tasks::TaskState;
+pub(crate) use to_machines::Arrived;
 use undelivered::{FORCE_STOP_WAIT, STOP_WAIT};
 mod team;
 mod tell;
@@ -1045,16 +1047,24 @@ impl Supervisor {
     /// A copy of a chat that runs on another device is only ever read here:
     /// acting on it (above all, resuming it) would start a second runner.
     fn ensure_here(&self, id: &SessionId) -> Result<(), SupervisorError> {
-        let here = self
-            .with_store(|s| s.session(id).map(|session| s.executes_here(session)))
+        let (here, moved) = self
+            .with_store(|s| {
+                s.session(id)
+                    .map(|session| (s.executes_here(session), session.moved_to.is_some()))
+            })
             .map_err(store_error)?;
-        if here {
-            Ok(())
-        } else {
-            Err(SupervisorError::Conflict(
+        if !here {
+            return Err(SupervisorError::Conflict(
                 "this chat runs on another device".into(),
-            ))
+            ));
         }
+        if moved {
+            return Err(SupervisorError::Conflict(
+                "This chat moved to another machine. Go on there, or choose to continue it here."
+                    .into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Attach the shared [`crate::lifecycle::LifecycleTracker`] so session
@@ -2790,7 +2800,7 @@ impl Supervisor {
 
     /// Where a project-less chat runs: the home folder, the place the OS
     /// already means by "nowhere in particular".
-    fn home_dir() -> std::path::PathBuf {
+    pub(crate) fn home_dir() -> std::path::PathBuf {
         std::env::var_os("USERPROFILE")
             .or_else(|| std::env::var_os("HOME"))
             .map(std::path::PathBuf::from)
@@ -3302,6 +3312,7 @@ impl Supervisor {
             imported_from: None,
             pinned: false,
             limit: None,
+            moved_to: None,
             parent,
         };
         Ok(Draft {

@@ -45,7 +45,7 @@ pub use model::{
     HarnessHonors, ImageRef, InstallSpec, InstalledPlugin, IntegrationLevel, LOCAL_MARKETPLACE,
     LimitNext, Machine, MachineStatus, MachineView, MarketplaceRecord, MarketplaceSource,
     McpConnection, McpServerEntry, MediaRef, MessageRole, ModelEndpoint, ModelEndpointView,
-    NextApp, Origin, ParentLink, PluginContributions, PluginHarnessRef, PluginPower, PluginRuntime,
+    MovedTo, NextApp, Origin, ParentLink, PluginContributions, PluginHarnessRef, PluginPower, PluginRuntime,
     PluginScope, PluginSource, Project, QueuedMessage, RUN_LONGEST_MINUTES, RUN_QUIET_MINUTES,
     Receipt, ReceiptStatus, Session, SessionStatus, SettingField, SettingKind, SettingOption,
     Shown, TitleSource, ToolContribution, Trigger, TriggerKind, TurnOutcome, ViewContribution,

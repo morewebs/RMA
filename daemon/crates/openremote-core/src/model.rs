@@ -647,6 +647,17 @@ pub struct Session {
     /// the chat goes on in another App.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<ChatLimit>,
+    /// The chat goes on on another machine, in a chat of its own there. This
+    /// one is kept to be read, and takes nothing more until that is undone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<MovedTo>,
+}
+
+/// Where a chat that moved to another machine goes on.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub struct MovedTo {
+    pub device: crate::ids::DeviceId,
+    pub chat: SessionId,
 }
 
 /// Where a chat's name came from. A later one here outranks an earlier one:

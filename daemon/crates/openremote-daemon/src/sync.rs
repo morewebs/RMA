@@ -1139,6 +1139,7 @@ mod tests {
             imported_from: None,
             pinned: false,
             limit: None,
+            moved_to: None,
             parent: None,
         };
         let private = session(None);

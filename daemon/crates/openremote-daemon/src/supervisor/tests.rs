@@ -54,6 +54,7 @@ pub(super) fn session(status: SessionStatus) -> Session {
         imported_from: None,
         pinned: false,
         limit: None,
+        moved_to: None,
         parent: None,
     }
 }
@@ -486,6 +487,7 @@ async fn lifecycle_supervisor() -> (Arc<Supervisor>, SessionId) {
         imported_from: None,
         pinned: false,
         limit: None,
+        moved_to: None,
         parent: None,
     };
     let id = session.id;
@@ -537,6 +539,7 @@ async fn a_resume_or_steer_mid_move_is_refused_and_the_slot_freed_lets_it_throug
         imported_from: None,
         pinned: false,
         limit: None,
+        moved_to: None,
         parent: None,
     };
     let id = session.id;

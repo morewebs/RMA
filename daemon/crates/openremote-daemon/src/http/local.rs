@@ -823,6 +823,7 @@ mod bot_mcp_policy_tests {
             imported_from: None,
             pinned: false,
             limit: None,
+            moved_to: None,
         };
         store
             .append(

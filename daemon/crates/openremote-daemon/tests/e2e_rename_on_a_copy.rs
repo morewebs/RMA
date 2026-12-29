@@ -57,6 +57,7 @@ fn chat(executor: Option<DeviceId>) -> Session {
         imported_from: None,
         pinned: false,
         limit: None,
+        moved_to: None,
         parent: None,
     }
 }

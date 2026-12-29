@@ -61,7 +61,7 @@ pub(super) fn refuse_moving(id: &SessionId) -> Result<(), SupervisorError> {
 }
 
 /// A chat's place in [`moving_chats`], given back however its move ends.
-pub(super) struct Moving(pub(super) SessionId);
+pub(crate) struct Moving(pub(super) SessionId);
 
 impl Moving {
     pub(super) fn reserve(id: &SessionId) -> Result<Self, SupervisorError> {

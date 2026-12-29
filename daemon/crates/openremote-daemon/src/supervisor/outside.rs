@@ -216,6 +216,7 @@ impl Supervisor {
             imported_from: None,
             pinned: false,
             limit: None,
+            moved_to: None,
         };
         // Before the chat is there: one without its link could not tell what
         // the App adds to the log, or that it is a copy.
@@ -321,7 +322,7 @@ impl Supervisor {
 
     /// Tells open consoles of events that happened elsewhere, earlier. No
     /// plugin, sound or notice hears of them: nothing ended just now.
-    fn publish_history(&self, events: &[Event]) {
+    pub(super) fn publish_history(&self, events: &[Event]) {
         for event in events {
             let _ = self
                 .events

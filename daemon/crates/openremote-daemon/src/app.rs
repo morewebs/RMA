@@ -107,6 +107,8 @@ pub struct App {
     /// Other machines' sites that are open here, and who looks at this one's.
     pub(crate) sites: crate::features::sites::Sites,
     pub(crate) visits: crate::features::sites::Visits,
+    /// Chats on their way to another machine, or from one.
+    pub(crate) moves: crate::features::moves::Moves,
     /// The chats this computer shares with a team.
     pub(crate) shared_chats: Arc<crate::features::shared_chats::SharedChats>,
     pub(crate) limits: Arc<crate::limits::Limits>,
@@ -1003,6 +1005,7 @@ impl App {
             terminals: Default::default(),
             sites: Default::default(),
             visits: Default::default(),
+            moves: Default::default(),
             shared_chats,
             limits,
             plugin_runtime,
@@ -1750,6 +1753,7 @@ mod tests {
                     imported_from: None,
                     pinned: false,
                     limit: None,
+                    moved_to: None,
                 };
                 store
                     .append_batch(
@@ -2172,6 +2176,7 @@ mod tests {
                 imported_from: None,
                 pinned: false,
                 limit: None,
+                moved_to: None,
             };
             store
                 .append(

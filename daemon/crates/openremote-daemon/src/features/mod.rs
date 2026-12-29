@@ -30,6 +30,7 @@ pub(crate) mod machine;
 pub(crate) mod machine_mcp;
 pub(crate) mod machine_setup;
 pub(crate) mod mcp_apps;
+pub(crate) mod moves;
 pub(crate) mod recap;
 pub(crate) mod shared_chats;
 pub(crate) mod sites;
@@ -59,6 +60,7 @@ const REGISTRY: &[Registration] = &[
     machine_setup::REGISTRATION,
     files::REGISTRATION,
     mcp_apps::REGISTRATION,
+    moves::REGISTRATION,
     shared_chats::REGISTRATION,
     sites::REGISTRATION,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

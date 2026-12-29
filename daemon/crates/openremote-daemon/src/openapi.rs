@@ -168,6 +168,7 @@ fn core_schemas() -> Value {
                     "enum": ["starting", "working", "waiting", "idle", "stopped", "failed"]
                 },
                 "limit": { "type": "object", "description": "The App limit that stopped this chat: harness, since, reset when known, and next when RMA goes on by itself. Absent when there is none" },
+                "moved_to": { "type": "object", "description": "The `device` and `chat` this chat goes on in, after it moved to another machine. Prompts are refused while it is there" },
                 "title": { "type": ["string", "null"] },
                 "last_prompt_at": { "type": ["integer", "null"], "description": "When the user last sent this chat a message (ms). Absent: not since the daemon began to keep it." },
                 "workspace": { "type": ["string", "null"] },
