@@ -152,6 +152,28 @@ async fn pi_writes_a_title_in_a_run_of_its_own() {
 }
 
 #[tokio::test]
+async fn a_title_that_comes_after_the_reply_is_asked_for_once() {
+    let daemon = start_daemon(&[("pi", fixture_agent())]).await;
+    let ws = workspace(Some("titles"));
+    let held = ws.path().join("fixture-title-held");
+    std::fs::write(&held, "").expect("hold the title");
+    let id = chat(&daemon, "pi", ws.path()).await;
+    say(&daemon, &id, "t-1", ASK).await;
+    until_status(&daemon, &id, &["idle"]).await;
+    until_kinds(
+        &daemon,
+        &format!("/sessions/{id}/events"),
+        &["turn.completed"],
+    )
+    .await;
+    std::fs::remove_file(&held).expect("let the title go");
+    until_titled(&daemon, &id, TITLE).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let runs = std::fs::read_to_string(ws.path().join("fixture-title-runs")).expect("the runs");
+    assert_eq!(runs.lines().count(), 1, "{runs}");
+}
+
+#[tokio::test]
 async fn an_app_that_writes_no_titles_says_so_and_the_name_stays() {
     let daemon = start_daemon(&[("grok", fixture_agent())]).await;
     let ws = workspace(Some("plain"));

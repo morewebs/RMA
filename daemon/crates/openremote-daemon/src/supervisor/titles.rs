@@ -24,7 +24,16 @@ const ONE_MESSAGE: usize = 1_200;
 /// started: at a message, and once more after a reply.
 #[derive(Default)]
 pub(super) struct Titles {
-    asked: StdMutex<HashMap<SessionId, u8>>,
+    asked: StdMutex<HashMap<SessionId, Asked>>,
+}
+
+#[derive(Default)]
+struct Asked {
+    times: u8,
+    /// Its answer is still to come.
+    waiting: bool,
+    /// The App has replied in the chat while its title was still to come.
+    replied: bool,
 }
 
 /// What a chat is about, short enough to ask with. Tool calls are left out.
@@ -155,8 +164,14 @@ impl Supervisor {
     /// The App has replied. Where its first title came to nothing, or was
     /// written from next to no words, it can do better now.
     pub(super) fn wants_better_title(&self, id: &SessionId) {
-        if lock_recovering(&self.titles.asked).get(id) != Some(&1) {
-            return;
+        match lock_recovering(&self.titles.asked).get_mut(id) {
+            // Whether it needs a better one shows when this one is here.
+            Some(asked) if asked.times == 1 && asked.waiting => {
+                asked.replied = true;
+                return;
+            }
+            Some(asked) if asked.times == 1 => {}
+            _ => return,
         }
         let few_words = || {
             let mut said = self.messages(id).into_iter();
@@ -189,10 +204,24 @@ impl Supervisor {
         let Some(this) = self.this.upgrade() else {
             return;
         };
-        *lock_recovering(&self.titles.asked).entry(*id).or_default() += 1;
         let id = *id;
+        {
+            let mut chats = lock_recovering(&self.titles.asked);
+            let asked = chats.entry(id).or_default();
+            asked.times += 1;
+            asked.waiting = true;
+        }
         tokio::spawn(async move {
             let _ = this.title_from_app(&id, again, TitleSource::App).await;
+            let replied = {
+                let mut chats = lock_recovering(&this.titles.asked);
+                let asked = chats.entry(id).or_default();
+                asked.waiting = false;
+                asked.replied
+            };
+            if replied {
+                this.wants_better_title(&id);
+            }
         });
     }
 
