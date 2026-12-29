@@ -137,8 +137,8 @@ export function harnessStopping(name, count) {
  * the one that says whose work stopped, followed by the workers outside the
  * app that stopped with it (`others`), which are never counted as its own.
  */
-export function harnessSummary({ name, stopped = 0, others = 0, elsewhere = 0, unreachable = 0, gone = 0, failed = 0 } = {}) {
-  const rest = stopSummary({ stopped, elsewhere, unreachable, gone, failed }).replace(/^[^.]*\.\s*/, '')
+export function harnessSummary({ name, stopped = 0, others = 0, elsewhere = 0, unreachable = 0, unreachableOn = [], gone = 0, failed = 0 } = {}) {
+  const rest = stopSummary({ stopped, elsewhere, unreachable, unreachableOn, gone, failed }).replace(/^[^.]*\.\s*/, '')
   const head = stopped > 0 ? `Stopped ${chats(stopped)} in ${name}.` : `Nothing was stopped in ${name}.`
   return [head, othersLine(others, stopped), rest].filter(Boolean).join(' ')
 }

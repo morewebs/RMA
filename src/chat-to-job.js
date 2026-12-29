@@ -184,5 +184,8 @@ export const requestJob = jobRequest.send
 /** Collect a draft staged before the editor's view mounted; null if none. */
 export const takeJobRequest = jobRequest.take
 
+/** Whether a draft is staged and not collected yet. */
+export const jobWaiting = jobRequest.waiting
+
 /** Follow requests while the editor's view is open. Returns the undo. */
 export const onJobRequest = jobRequest.follow

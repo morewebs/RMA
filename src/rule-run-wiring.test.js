@@ -47,7 +47,7 @@ test('choosing a rule shows the answer line and asks the view, not the daemon', 
 test('the Automations view lends its own Run now and takes it back on unmount', () => {
   assert.match(view, /import \{[^}]*RULE_GONE[^}]*registerRuleRun[^}]*\} from '\.\/rule-run\.js'/) 
   // Registered once per mount: the effect returns the seam's unregister.
-  assert.match(view, /useEffect\(\(\) => registerRuleRun\(\(id\) => paletteRun\.current\(id\)\), \[\]\)/)
+  assert.match(view, /useEffect\(\(\) => \(elsewhere \? undefined : registerRuleRun\(\(id\) => paletteRun\.current\(id\)\)\), \[elsewhere\]\)/)
   // The handler is the view's runNow, the same path the row's button uses.
   assert.match(view, /paletteRun\.current = async \(id\) => \{[\s\S]{0,300}const session = await runNow\(rule\)/)
   assert.equal(

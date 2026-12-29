@@ -5,6 +5,12 @@ import { composerChatId } from './composer-scope.js'
 // that had it goes away: into the message box, so the next key is typed there.
 // It is left alone when it is already doing something for the person.
 
+/// The message box, with the cursor after what is in it already.
+export function focusAtEnd(field) {
+  field?.focus()
+  field?.setSelectionRange(field.value.length, field.value.length)
+}
+
 /// What owns the keyboard while it is open.
 const LAYER = '[role="dialog"], .ctx-menu, .nc-menu'
 const FIELD = 'input, textarea, select, [contenteditable="true"]'

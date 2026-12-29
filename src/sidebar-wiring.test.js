@@ -214,7 +214,7 @@ test('a search opens the projects it matches, whatever the person folded', () =>
     'the arrows walk into a project the search opened, and skip its folded rows',
   )
   assert.match(source, /const isCollapsed = folded\(project\.id\)/, 'the head uses the same rule')
-  assert.match(source, /if \(!folded\(project\.id\)\) lists\.set/, 'only open lists take placement actions')
+  assert.match(source, /if \(!folded\(project\.id\) && !\(machineHeads && machineFolded\(project\.projectMachine\)\)\) lists\.set/, 'only open lists take placement actions')
 })
 
 test('the folded projects are remembered, and stale ids are forgotten', () => {

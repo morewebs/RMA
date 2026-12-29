@@ -16,10 +16,10 @@ test('the palette offers the row only where the setup rule can deliver it', () =
   const palette = read('CommandPalette.jsx')
   assert.match(palette, /import \{ canSeedChat, chatSetup \} from '\.\/chat-setup\.js'/)
   assert.match(palette, /const rowSetup = useMemo\(/)
-  assert.match(palette, /\[setupFields, capabilities, projects, thisDevice\],/)
+  assert.match(palette, /\[setupFields, setupApps, projects, thisDevice\],/)
   assert.match(
     palette,
-    /chatSetup\(setupRecord, \{\s*harnesses: \(capabilities\?\.harnesses \?\? \[\]\)\.filter\(pickable\),\s*projects: projects \?\? \[\],\s*thisDevice,?\s*\}\)/,
+    /chatSetup\(setupRecord, \{\s*harnesses: \(setupApps\?\.harnesses \?\? \[\]\)\.filter\(pickable\),\s*projects: projects \?\? \[\],\s*thisDevice,?\s*\}\)/,
   )
   // The row itself: the same shape as the rename row beside it.
   assert.match(palette, /key: 'action:new-with-setup'/)
@@ -37,8 +37,12 @@ test('the shell builds the seed with the same rule and hands it to New chat', ()
   const app = read('App.jsx')
   assert.match(app, /import \{ canSeedChat, chatSetup \} from '\.\/chat-setup\.js'/)
   assert.match(app, /const newChatWithSetup = \(chatId\) => \{/)
-  assert.match(app, /chatSetup\(record, \{\s*harnesses: \(capabilities\?\.harnesses \?\? \[\]\)\.filter\(pickable\),\s*projects: projects \?\? \[\],\s*thisDevice,?\s*\}\)/)
-  assert.match(app, /if \(!canSeedChat\(setup\)\) return/)
+  assert.match(app, /chatSetup\(record, \{\s*harnesses: \(caps\?\.harnesses \?\? \[\]\)\.filter\(pickable\),\s*projects: projects \?\? \[\],\s*thisDevice,?\s*\}\)/)
+  for (const [shell, seed] of [[app, /openSeed\(isMobile \? setup : \{ target: null, \.\.\.setup \}\)/], [read('web/WebShell.jsx'), /openSeed\(setup\)/]]) {
+    assert.match(shell, /const known = machine \? lastCapabilities\(machine\) : capabilities/, "a chat's own machine says which Apps it has")
+    assert.match(shell, new RegExp(`if \\(canSeedChat\\(setup\\) \\|\\| !caps\\) ${seed.source}`))
+    assert.match(shell, /else if \(setup\?\.workspace\) openSeed\(setup\)/, 'and its project takes the shortcut too')
+  }
   assert.match(app, /setSetupSeed\(\{ nonce: Date\.now\(\), \.\.\.setup, leafId:/)
   assert.match(app, /setupSeed=\{setupSeed\?\.leafId === leaf\.id \? setupSeed : undefined\}/, 'promotion never inherits another pane\'s setup')
   assert.match(app, /onNewWithSetup=\{newChatWithSetup\}/)

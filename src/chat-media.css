@@ -70,8 +70,8 @@
 .cm-preview-page { display: block; width: 100%; height: 100%; border: 0; border-radius: var(--radius-control); background: #fff; }
 .cm-preview-words { overflow-wrap: anywhere; }
 .cm-preview .cm-lines { width: max-content; min-width: 100%; max-height: none; margin: 0; padding: 0; overflow: visible; border-radius: 0; background: none; white-space: pre; }
-.cm-line { display: block; }
-.cm-line::before { content: attr(data-line); display: inline-block; width: calc(var(--cm-digits, 3) * 1ch); margin-right: 16px; color: var(--text-3); text-align: right; user-select: none; }
+.cm-lines .cm-line { display: block; }
+.cm-lines .cm-line::before { content: attr(data-line); display: inline-block; width: calc(var(--cm-digits, 3) * 1ch); margin-right: 16px; color: var(--text-3); text-align: right; user-select: none; }
 .cm-line[aria-current] { background: var(--surface-selected); }
 
 /* ── file references and citations ── */

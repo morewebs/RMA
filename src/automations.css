@@ -32,6 +32,8 @@
   gap: 18px;
 }
 
+.am-head-side { display: flex; flex: none; align-items: center; gap: 8px; }
+
 .am-head h1,
 .am-modal-head h2 {
   margin: 0;

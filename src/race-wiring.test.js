@@ -43,6 +43,12 @@ test('the modal cannot be started twice, and closes through the family hook', ()
   assert.ok(modal.includes('role="status"'), 'the line under the Apps is announced')
 })
 
+test("a race beside another machine's chat runs on that machine", () => {
+  assert.match(modal, /deviceId: placeRef\.current\?\.machine \?\? null/, 'each chat is made there')
+  assert.match(modal, /capabilitiesFor\(machine\)/, 'from the Apps it has')
+  assert.match(modal, /apiFor\(placeRef\.current\?\.machine \?\? null\)\.receipt\(id\)/, 'and a late chat is asked after there')
+})
+
 test('a partial failure offers each App that did not start a retry of its own', () => {
   // A race that lost one App of three has two panes open: Start cannot race
   // the one that is left (a race of one is refused), so the dialog must not

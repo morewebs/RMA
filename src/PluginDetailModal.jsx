@@ -4,6 +4,7 @@ import { ArrowRight, ArrowSquareOut, CaretDown, Shield, Warning, X } from '@phos
 import PluginIcon from './PluginIcon.jsx'
 import { useConsole } from './state/console.jsx'
 import { blockedUpdateNote, needsNewerApp, unavailableNote } from './plugin-updates.js'
+import { useHereWords } from './here-words.js'
 import { CLAUDE_PART_LABEL, POWER_LABEL, RUNTIME_LABEL, entryState, installedAppId, marketplaceName, notSandboxed, pluginTitle } from './plugins.js'
 import { openExternal, webLink } from './platform.js'
 import { useBack } from './use-back.js'
@@ -41,6 +42,7 @@ function TechnicalDetails({ entry, technicalId }) {
 }
 
 export function PluginDetailModal({ entry, onClose, onInstall }) {
+  const here = useHereWords()
   const panelRef = useRef(null)
   const { plugins } = useConsole()
   const handleClose = () => onClose?.()
@@ -98,7 +100,7 @@ export function PluginDetailModal({ entry, onClose, onInstall }) {
                   : 'This catalog does not list this plugin’s permissions.'}</p>
               ) : entry.powers.length > 0 ? (
                 <ul className="pg-powers">
-                  {entry.powers.map((power) => <li key={power}>{POWER_LABEL[power] ?? power}</li>)}
+                  {entry.powers.map((power) => <li key={power}>{here(POWER_LABEL[power] ?? power)}</li>)}
                 </ul>
               ) : (
                 <p>No extra permissions declared.</p>

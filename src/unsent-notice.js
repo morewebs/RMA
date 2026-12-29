@@ -35,15 +35,19 @@ export function showUnsent(key, id) {
   const message = outbox.list(key).find((each) => each.id === id)
   if (!message) return
   const chatId = composerChatId(key)
+  if (chatId !== 'new') return tellUnsent(chatId, message.why)
+  push(message.why, () => {
+    ask(key)
+    requestApp('view', { id: 'new' })
+  })
+}
+
+/// A message of a chat that is not on screen was not sent.
+export const tellUnsent = (chatId, why) => push(why, () => requestApp('view', { id: chatId }))
+
+function push(why, run) {
   toastStore.push({
-    key: CARD, tone: 'attention', sticky: true, title: 'Message not sent', body: message.why,
-    actions: [{
-      label: 'Show message',
-      run: () => {
-        if (chatId !== 'new') return requestApp('view', { id: chatId })
-        ask(key)
-        requestApp('view', { id: 'new' })
-      },
-    }],
+    key: CARD, tone: 'attention', sticky: true, title: 'Message not sent', body: why,
+    actions: [{ label: 'Show message', run }],
   })
 }

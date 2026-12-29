@@ -30,7 +30,18 @@ test('a chat is created with what new chats start with, then told the words', as
   }), 'c1')
   assert.deepEqual([used.length, used[0].harness, used[0].model, used[0].effort], [1, 'claude', 'm', 'high'])
   assert.deepEqual(api.calls[0], ['create', { harness: 'claude', workspace: '/srv/a', model: 'm', effort: 'high', permissionMode: undefined, endpointId: undefined }])
-  assert.deepEqual(api.calls[1], ['prompt', 'c1', 'hi', [], []])
+  assert.deepEqual(api.calls[1], ['prompt', 'c1', 'hi', [], [], { elsewhere: false }])
+})
+
+test("a chat in another Machine's folder starts there, with that Machine's models", async () => {
+  const api = fakeApi()
+  const asked = []
+  api.models = async () => assert.fail('this Machine was asked')
+  api.device = (id) => ({ models: async () => { asked.push(id); return [{ id: 'm', reasoning_efforts: ['high'] }] } })
+  await startChat(api, { harness: 'claude', workspace: '/srv/a', machine: 'server', text: 'hi', row, newChats })
+  assert.deepEqual(asked, ['server'])
+  assert.deepEqual([api.calls[0][1].deviceId, api.calls[0][1].synced, api.calls[0][1].model], ['server', true, 'm'])
+  assert.deepEqual(api.calls[1].at(-1), { elsewhere: true })
 })
 
 test("another App takes none of that App's model", async () => {

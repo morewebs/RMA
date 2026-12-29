@@ -40,6 +40,13 @@ function sample(now) {
   }
 }
 
+/** The projects each machine holds. Two hold one of the same name. */
+export const MACHINE_PROJECTS = {
+  'hetzner-1': [{ id: 'h-shop', folders: ['/srv/shop-api'] }, { id: 'h-site', folders: ['/srv/website'] }],
+  'gpu-box': [{ id: 'g-rank', folders: ['/data/ranking'] }],
+  studio: [{ id: 's-icons', folders: ['/Users/sam/Icons'] }],
+}
+
 const HOSTS = [
   ['hetzner-2', 'deploy@49.12.8.77'], ['build-arm', 'ubuntu@10.0.4.12:2222'], ['nas', 'admin@192.168.1.20'], ['staging', 'staging'],
   ['prod-eu', 'deploy@prod-eu.example.test'], ['prod-us', 'deploy@prod-us.example.test'], ['pi', 'pi@raspberrypi.local'], ['bastion', 'ops@bastion.example.test'], ['old-router', 'root@192.168.1.1'],

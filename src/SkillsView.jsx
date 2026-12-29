@@ -43,11 +43,15 @@ const EMPTY_INSTALL = {
 export default function SkillsView({ projectPath = null, projectId = null, searchTarget = null }) {
   const consoleState = useConsole()
   const api = consoleState?.api ?? null
-  const client = useMemo(() => createSkillsClient({ api }), [api])
+  // Another machine's skills are its own: nothing this computer keeps is shown
+  // for them, and what Add and Remove change is kept here.
+  const elsewhere = Boolean(consoleState?.scopedMachine)
+  const client = useMemo(() => createSkillsClient({ api, own: !elsewhere }), [api, elsewhere])
 
-  const [skills, setSkills] = useState(loadLocalSkills)
+  const [skills, setSkills] = useState(() => (elsewhere ? [] : loadLocalSkills()))
   const [readFor, setReadFor] = useState(null)
-  const skillsPending = globalThis.window?.__OPENREMOTE_WEB__ && (readFor?.client !== client || readFor?.projectPath !== projectPath) && !skills.length
+  const [tooOld, setTooOld] = useState(false)
+  const skillsPending = (elsewhere || globalThis.window?.__OPENREMOTE_WEB__) && (readFor?.client !== client || readFor?.projectPath !== projectPath) && !skills.length
   const skillsRef = useRef(skills)
   skillsRef.current = skills
 
@@ -73,12 +77,14 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
 
   useEffect(() => {
     let cancelled = false
+    if (elsewhere) setSkills([])
     client
       .list({ projectPath })
       .then((res) => {
         if (cancelled) return
         skillsRef.current = res.skills
         setSkills(res.skills)
+        setTooOld(res.source === 'too-old')
         setReadFor({ client, projectPath })
         setError(null)
       })
@@ -91,7 +97,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
     return () => {
       cancelled = true
     }
-  }, [client, projectPath])
+  }, [client, projectPath, elsewhere])
 
   const commitLocal = useCallback((next) => {
     skillsRef.current = next
@@ -147,7 +153,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
     [skills, scope, query, projectId],
   )
   const enabledCount = useMemo(() => skills.filter((s) => s.enabled).length, [skills])
-  const addSkill = (
+  const addSkill = elsewhere ? null : (
     <button type="button" className="op-btn op-btn--primary" onClick={() => {
       setDraftError(null)
       setInstallOpen(true)
@@ -328,7 +334,13 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
           </div>
         )}
 
-        {installOpen ? null : skillsPending ? <PanelSkeleton label="Loading skills" /> : !skills.length ? (
+        {installOpen ? null : skillsPending ? <PanelSkeleton label="Loading skills" /> : elsewhere && !skills.length ? (error ? null : (
+          <section className="skill-empty">
+            <span className="skill-empty-mark" aria-hidden="true"><BookOpen size={26} weight="duotone" /></span>
+            <h2>{tooOld ? 'Skills need a newer RMA on this machine' : 'No skills on this machine'}</h2>
+            <p>{tooOld ? 'Update it in Machines.' : 'A skill added to an App on it shows here.'}</p>
+          </section>
+        )) : !skills.length ? (
           <section className="skill-empty">
             <span className="skill-empty-mark" aria-hidden="true"><BookOpen size={26} weight="duotone" /></span>
             <h2>Add your first skill</h2>
@@ -404,7 +416,7 @@ export default function SkillsView({ projectPath = null, projectId = null, searc
                       {skill.body && (
                         <pre className="op-code-preview pv">{skill.body}</pre>
                       )}
-                      {skill.custom &&
+                      {skill.custom && !elsewhere &&
                         (armed ? (
                           <button
                             type="button"

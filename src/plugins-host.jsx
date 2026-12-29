@@ -135,6 +135,12 @@ export function PluginProvider({ children }) {
   const grantsRef = useRef(composerGrants())
   const clicksRef = useRef([])
   const navRef = useRef({ openView: null, openSettings: null, openModels: null })
+  // A nested host has no pages of its own: the app's Settings show the same machine.
+  const outerSettings = outer?.openSettings
+  const openSettings = useCallback(
+    (pluginId, section) => (navRef.current.openSettings ?? outerSettings)?.(pluginId, section),
+    [outerSettings],
+  )
   const heldRef = useRef(new Map())
   // The one sheet a plugin has open, and the button each plugin was last clicked at.
   const [sheet, setSheet] = useState(null)
@@ -326,7 +332,7 @@ export function PluginProvider({ children }) {
         noteOpened(key, navRef.current.frontProject?.() ?? null)
         navRef.current.openView?.(key)
       },
-      openSettings: (pluginId) => navRef.current.openSettings?.(pluginId),
+      openSettings: (pluginId) => openSettings(pluginId),
       connectModels: async (kind) => {
         const { openModels } = navRef.current
         if (!openModels) throw new Error('Open Models in RMA to choose a voice model.')
@@ -558,7 +564,6 @@ export function PluginProvider({ children }) {
     navRef.current = nav
   }, [])
 
-  const openSettings = useCallback((pluginId, section) => navRef.current.openSettings?.(pluginId, section), [])
 
   const viewInfo = useCallback(
     (key) => {

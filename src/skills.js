@@ -226,12 +226,13 @@ function isRouteUnavailable(err) {
  * Daemon `/skills` adapter (`GET /skills`, `POST /skills/toggle`),
  * falling back cleanly to `localStorage` when routes are not mounted yet.
  */
-export function createSkillsClient({ api = null, storage = defaultStorage() } = {}) {
+/** `own` is false for another machine: what this computer keeps is not its. */
+export function createSkillsClient({ api = null, storage = defaultStorage(), own = true } = {}) {
   const canCall = () => Boolean(api?.ready && typeof api.call === 'function')
 
   return {
     async list({ projectPath = null } = {}) {
-      const local = loadLocalSkills(storage)
+      const local = own ? loadLocalSkills(storage) : []
       if (!canCall()) return { source: 'local-fallback', skills: local }
       try {
         const query = projectPath ? `?project=${encodeURIComponent(projectPath)}` : ''
@@ -240,7 +241,7 @@ export function createSkillsClient({ api = null, storage = defaultStorage() } = 
         const skills = rows.map(normalizeSkill).filter(Boolean)
         return { source: 'daemon', skills }
       } catch (err) {
-        if (isRouteUnavailable(err)) return { source: 'local-fallback', skills: local }
+        if (isRouteUnavailable(err)) return { source: own ? 'local-fallback' : 'too-old', skills: local }
         throw err
       }
     },
@@ -255,9 +256,10 @@ export function createSkillsClient({ api = null, storage = defaultStorage() } = 
           )
           return { source: 'daemon', skills: next, saved: true }
         } catch (err) {
-          if (!isRouteUnavailable(err)) throw err
+          if (!own || !isRouteUnavailable(err)) throw err
         }
       }
+      if (!own) throw consoleError('This machine is not connected.')
       const next = (currentSkills ?? []).map((item) =>
         item.id === skillId ? { ...item, enabled: Boolean(enabled) } : item,
       )

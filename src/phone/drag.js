@@ -3,8 +3,8 @@ import { createSpeedometer } from './spring.js'
 const CLAIM = 8
 const BIAS = 1.2
 
-// Things that use a sideways drag themselves.
-const KEEPS_DRAG = 'input[type="range"], [role="slider"], [role="listbox"], [role="menu"], [data-swipe-ignore]'
+// Things that use a sideways drag themselves. A list that does not says `data-swipe`.
+const KEEPS_DRAG = 'input[type="range"], [role="slider"], [role="listbox"]:not([data-swipe]), [role="menu"], [data-swipe-ignore]'
 
 /** Whether something between `target` and `root` can still scroll by `dx`. */
 export function scrollsSideways(target, root, dx) {
@@ -46,6 +46,8 @@ export function createDrag({ axis = 'x', may, start, move, end }) {
       // A finger on the app itself ends a drag a plugin's page was reporting.
       if (drag?.passed && !event.passed) finish({ pointerId: drag.id }, true)
       if (drag || !event.isPrimary || event.pointerType === 'mouse' || event.button !== 0) return
+      // Something inside this frame follows the finger already.
+      if ((event.nativeEvent ?? event).dragTaken) return
       if (event.target.closest?.(KEEPS_DRAG)) return
       const frame = event.currentTarget
       if (!frame.contains(event.target) || !may(event)) return

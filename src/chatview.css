@@ -1264,7 +1264,7 @@ html[data-reduce-motion] .cv-caret {
 .cv-notice-act:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .cv-notice-act[aria-disabled='true'] { color: var(--text-3); cursor: default; }
 .is-mobile .cv-notice { margin: -12px -12px 8px; padding: 6px 8px 6px 30px; }
-.is-mobile .cv-notice-act { height: var(--control-touch); }
+.is-mobile .cv-notice-act { min-width: var(--control-touch); height: var(--control-touch); }
 
 .cv-queue {
   margin: -4px -6px 10px;

@@ -7,8 +7,9 @@ import { ConsoleContext, useConsole } from './state/console.jsx'
 import { appIconMachinesToAsk, askForAppIcons } from './harness-icons.js'
 import {
   CHECK_EVERY_MS, availableUpdates, badgeCatalog, checkMachineUpdates, marketplacesToCheck,
-  setBadgeMachine, subscribeCatalogs, updateBadgeLabel,
+  knownCatalog, setBadgeMachine, subscribeCatalogs, updateBadgeLabel,
 } from './plugin-updates.js'
+import { usePageMachine } from './page-machine.js'
 import './update-badge.css'
 
 // `remote` is the computer a phone's Plugins page shows ({ id, online }), and
@@ -81,7 +82,9 @@ export function usePluginUpdateChecks(remote = null) {
 export function UpdateBadge() {
   // The sidebar's tiles are also drawn on their own, with no console around.
   const value = useContext(ConsoleContext)
-  const read = () => badgeCatalog(value)
+  // A page about another machine counts that machine's updates.
+  const page = usePageMachine()
+  const read = () => (page ? knownCatalog(page) : badgeCatalog(value))
   const count = availableUpdates(useSyncExternalStore(subscribeCatalogs, read, read))
   if (!count) return null
   const label = updateBadgeLabel(count)

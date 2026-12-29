@@ -10,7 +10,7 @@ import { rememberComposer } from './workspace-motion.js'
 import { usePrivacyMode } from './privacy.js'
 import { useHint, useModelSwitches, usePaletteSource, useShortcut } from './keyboard.jsx'
 import FolderPickerModal from './FolderPickerModal.jsx'
-import { defaultMachine, machinePickerItems, platformLabel, signedIn } from './cloud.js'
+import { defaultMachine, machinePickerItems, machinesKnown, platformLabel, signedIn } from './cloud.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { MarkOutline } from './Splash.jsx'
 import SignInModal from './SignInModal.jsx'
@@ -75,18 +75,20 @@ import { openPopup } from './popups.js'
 import { claimInserter, advanceComposerDraft, inserterKey } from './composer-insert.js'
 import { useShares } from './phone/shared.js'
 import { hasUnsent, moveComposer, outbox } from './outbox.js'
+import { lastProjectsOf } from './use-machine-projects.js'
 import { sendProblem } from './send-problem.js'
 import { showUnsent, takeUnsent, unsentAsked } from './unsent-notice.js'
 import { boardDrafts } from './board-draft.js'
 import { earlyChat, earlySource, useEarlyChat } from './early-start.js'
 import { composerChatId, scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft, useOutbox, useSettled } from './useComposerDraft.js'
-import { holdTyping, hostCursor, isHosted } from './composer-cursor.js'
+import { focusAtEnd, holdTyping, hostCursor, isHosted } from './composer-cursor.js'
 import { typedEffort } from './effort-picker.js'
 import { draftApp, draftChoices } from './draft-choices.js'
 import { keptPlaces } from './kept-place.js'
 import { answerRequest, chatOrigin, openRequest, openingChoices } from './new-chat-opening.js'
 import { lastProject } from './last-project.js'
+import { lastMachine, openOnLast } from './last-machine.js'
 import { startupShown } from './startup-workspace.js'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { chatMade, tellDaemon } from './browser-share.js'
@@ -187,6 +189,7 @@ function NewChatPage({
   } = useConsole()
   // Plugins of one name both on: said here too, where chats start.
   const clashing = !paired ? clashes(plugins?.installed) : []
+  const known = machinesKnown(cloud, devices, devicesAnswered)
   // What new chats start with, as it was when this page opened.
   const [newChats] = useState(() => ({ start: loadStart(), setups: loadPresets(), permissions: loadPermission() }))
   const [opening] = useState(() => {
@@ -195,11 +198,13 @@ function NewChatPage({
     const shortcut = openRequest(offeredProject, { once: true })
     const cloudHere = mode === 'cloud'
     const home = web ? defaultTarget : null
+    const last = cloudHere && !web && !lockedTarget ? openOnLast(lastMachine.read(), { answered: known, machines: devices ?? [] }) : null
     return {
+      last,
       passed: [offeredSeed, offeredProject].filter((request) => request && request !== seed && request !== shortcut)
         .map((request) => request.nonce),
       ...openingChoices({
-        cloud: cloudHere, home, seed, shortcut,
+        cloud: cloudHere, home, last: last?.id ?? null, seed, shortcut,
         draft: drafted ? draftChoices.read(composerKey) : null,
         // The chat on screen still holds the inserter while this page replaces it.
         origin: reopenedAt ?? keptPlaces.read(composerKey) ?? chatOrigin({
@@ -265,6 +270,8 @@ function NewChatPage({
   const machineOptions = lockedTarget ? unscopedMachineOptions.filter((device) => device.id === lockedTarget) : unscopedMachineOptions
   const targetItem = machineOptions.find((m) => m.id === target) ?? null
   const targetOffline = Boolean(target && targetItem && !targetItem.online)
+  // Its name from last time, until the account's machines are known.
+  const expected = target && !targetItem && !known && opening.last?.id === target ? opening.last.name || null : null
   const needsMachine = cloudMode && (phone || machinesOnly)
   const missingMachine = cloudMode && !targetItem && (needsMachine || Boolean(target))
   const machineStatus = targetOffline ? 'offline'
@@ -458,10 +465,14 @@ function NewChatPage({
   // at the phone's own filesystem instead of a machine).
   useEffect(() => {
     if (!addProjectOpen) return
-    if (missingMachine || targetOffline || connection.state !== 'connected') {
+    // A computer's own `+` names the computer, which this page is only now turning to.
+    const at = Object.hasOwn(Object(addProjectOpen), 'target') ? addProjectOpen.target : target
+    const item = machineOptions.find((m) => m.id === at) ?? null
+    const missing = cloudMode && !item && (needsMachine || Boolean(at))
+    if (missing || (at && item && !item.online) || connection.state !== 'connected') {
       setAddProjectError(
-        targetOffline && targetItem
-          ? `${targetItem.name} is offline. Choose an online machine to add a project.`
+        item && !item.online
+          ? `${item.name} is offline. Choose an online machine to add a project.`
           : 'Choose an online machine to add a project.',
       )
       onAddProjectDone?.()
@@ -492,7 +503,7 @@ function NewChatPage({
   // The one the page opened with is in its first state already.
   const seedApplied = useRef(setupSeed?.nonce ?? null)
   useEffect(() => {
-    if (setupSeed?.nonce && !reopenedAt) requestAnimationFrame(() => inputRef.current?.focus())
+    if (setupSeed?.nonce && !reopenedAt) requestAnimationFrame(() => focusAtEnd(inputRef.current))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setupSeed?.nonce])
   useEffect(() => {
@@ -581,6 +592,18 @@ function NewChatPage({
     // choice the person has since made.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode])
+
+  // The remembered machine was taken on trust before the account's machines were
+  // known. One that turns out to be away is no place to start.
+  const trusted = useRef(known ? null : opening.last)
+  useEffect(() => {
+    const last = trusted.current
+    if (!last || !known) return
+    trusted.current = null
+    if (target !== last.id || projectId || openOnLast(last, { answered: true, machines: devices ?? [] })) return
+    setTarget(phone ? firstMachine : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [known, devices])
 
   // Run after the mode's selection carry. On a home reopened with devices
   // already loaded, that carry must settle before the phone chooses a machine.
@@ -1639,7 +1662,7 @@ function NewChatPage({
   // again on focus, so the focused composer wins when panes split.
   const attach = (snippet) => {
     setText((t) => (t ? `${t}\n\n${snippet}` : snippet))
-    requestAnimationFrame(() => inputRef.current?.focus())
+    requestAnimationFrame(() => focusAtEnd(inputRef.current))
   }
   // The claim belongs to this composer: it is released when the screen goes
   // away, so the browser pane says "no chat open" instead of attaching to a
@@ -1951,6 +1974,7 @@ function NewChatPage({
     })
     const id = typeof created === 'string' ? created : created.id
     if (used) rememberLast(used)
+    if (cloudMode && !web && !lockedTarget) lastMachine.remember(target ? { id: target, name: targetItem?.name } : null)
     if (providerAccounts && chosenAccount.selected) {
       rememberAppAccount(accountKey, chosenAccount.selected.id)
     }
@@ -2449,10 +2473,12 @@ function NewChatPage({
     </>
   )
 
+  // A computer that is away cannot say its projects: the last list it gave can.
+  const seenProject = unresolvedProject && target ? lastProjectsOf(cloud?.account?.id, target)?.find(({ id }) => id === projectId) : null
   const place = chosenProject ? projectName(chosenProject)
     : !unresolvedProject ? 'Home folder'
-    : projectUnavailable ? 'a missing project'
-    : lastProject.nameOf(projectId) ?? 'your project'
+    : projectUnavailable && !targetOffline ? 'a missing project'
+    : lastProject.nameOf(projectId) ?? (seenProject ? projectName(seenProject) : 'your project')
   const placeTitle = unresolvedProject ? projectBlocked
     : chosenProject ? (privacy ? 'The project this chat runs in' : workspace) : 'Starts in the home folder'
   useEffect(() => {
@@ -2536,8 +2562,8 @@ function NewChatPage({
               title={targetOffline ? 'Offline' : missingMachine ? 'Choose a computer to run this chat' : 'Where the chat runs'}
             >
               <ComputerMark status={machineStatus} />
-              <span className={targetItem && !targetItem.here ? 'nc-context-label pv' : 'nc-context-label'}>
-                {targetItem?.name ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
+              <span className={(targetItem ? !targetItem.here : expected) ? 'nc-context-label pv' : 'nc-context-label'}>
+                {targetItem?.name ?? expected ?? (target ? 'Computer unavailable' : 'Choose a computer')}{targetOffline ? ' (offline)' : ''}
               </span>
               {!lockedTarget && <CaretDown className="nc-context-caret" size={11} aria-hidden="true" />}
             </button>

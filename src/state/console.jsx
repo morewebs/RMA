@@ -26,7 +26,9 @@ import { firstMessageDelivery } from '../first-message.js'
 import { useConnections } from '../models/use-connections.js'
 import { connectedApps } from '../features/connected-apps/apps.js'
 import { sharedChatsChanged } from '../share-chat.js'
+import { machineProjectsChanged } from '../use-machine-projects.js'
 import { useTitling } from '../use-titling.js'
+import { waitingMessages } from '../waiting-messages.js'
 
 export const ConsoleContext = createContext(null)
 
@@ -1426,6 +1428,7 @@ export function ConsoleProvider({ children }) {
   const deleteChat = useCallback(
     async (id) => {
       const forget = (ids) => {
+        waitingMessages.dropChats(ids)
         for (const one of ids) applyArchived(one, false)
         setSessions((current) => current.filter((s) => !ids.has(s.id)))
         setChats((current) => {
@@ -1851,6 +1854,7 @@ export function ConsoleProvider({ children }) {
   const addProject = useCallback(
     async (folders, { deviceId = null } = {}) => {
       const project = await api.device(deviceId).createProject({ folders })
+      if (deviceId) machineProjectsChanged(deviceId)
       await refreshProjects()
       return project
     },
@@ -1861,7 +1865,8 @@ export function ConsoleProvider({ children }) {
   const removeProject = useCallback(
     async (projectId, deviceId = null) => {
       await api.device(deviceId).removeProject(projectId)
-      if (!deviceId) await refreshProjects()
+      if (deviceId) machineProjectsChanged(deviceId)
+      else await refreshProjects()
     },
     [api, refreshProjects],
   )

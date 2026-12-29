@@ -13,7 +13,10 @@ import { useDialog } from './dialog-focus.js'
 import { usePrivacyMode } from './privacy.js'
 import { errorCopy } from './error-copy.js'
 
-export default function FolderPickerModal({ api, where, start, onChoose, onClose }) {
+/** `title`, `choice` and `hint` say what the folder is for, when no app is going to work in it. */
+export default function FolderPickerModal({
+  api, where, start, onChoose, onClose, title = 'Choose a folder', choice = 'Use this folder', hint = true, problem = errorCopy,
+}) {
   const privacy = usePrivacyMode()
   useBack(true, onClose)
   const panelRef = useRef(null)
@@ -48,7 +51,7 @@ export default function FolderPickerModal({ api, where, start, onChoose, onClose
     } catch (err) {
       // Stopped on purpose (superseded or unmounted), not a failure.
       if (controller.signal.aborted || token !== openSeq.current) return
-      setError(errorCopy(err))
+      setError(problem(err))
     } finally {
       if (token === openSeq.current) setLoading(false)
     }
@@ -70,14 +73,14 @@ export default function FolderPickerModal({ api, where, start, onChoose, onClose
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="dv-modal fb-modal" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Choose a folder">
+      <div className="dv-modal fb-modal" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}>
         <div className="dv-modal-head">
-          <h2 className="dv-modal-title">Choose a folder</h2>
+          <h2 className="dv-modal-title">{title}</h2>
           <button className="dv-modal-close" onClick={onClose} title="Close">
             <X size={14} weight="bold" />
           </button>
         </div>
-        <p className="dv-modal-hint">The folder on <span className="pv">{where}</span> the app will work in.</p>
+        {hint && <p className="dv-modal-hint">The folder on <span className="pv">{where}</span> the app will work in.</p>}
         <div className="fb-path pv" title={privacy ? undefined : listing?.path}>
           {listing?.path ?? ' '}
         </div>
@@ -117,10 +120,10 @@ export default function FolderPickerModal({ api, where, start, onChoose, onClose
           <button
             type="button"
             className="dv-act primary"
-            disabled={!listing || loading || !!error}
+            disabled={!listing?.path || loading || !!error}
             onClick={() => onChoose(listing.path)}
           >
-            Use this folder
+            {choice}
           </button>
         </div>
       </div>

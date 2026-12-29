@@ -8,6 +8,7 @@
 import { useEffect, useState } from 'react'
 import PickerMenu from './PickerMenu.jsx'
 import { useConsole } from './state/console.jsx'
+import { useHereWords } from './here-words.js'
 import { usePlugins } from './plugins-host.jsx'
 import { fieldPlaceholder, offersDefault, parseInput, pluginSlug, shownValue, typedValue } from './plugin-runtime.js'
 import { scopeLabel } from './plugins.js'
@@ -35,6 +36,7 @@ export default function PluginSettings({ onBrowse = null }) {
 
 function PluginBlock({ record, host }) {
   const { projects } = useConsole()
+  const here = useHereWords()
   const id = record.plugin.id
   const slug = pluginSlug(id)
   const [view, setView] = useState(null)
@@ -73,7 +75,7 @@ function PluginBlock({ record, host }) {
     <div className="ps-block" data-stg={`plugin-${slug}`}>
       <h3 className="ps-head">
         {record.name}
-        <span className="ps-id">{scopeLabel(record.plugin, project ? projectName(project) : null)}</span>
+        <span className="ps-id">{here(scopeLabel(record.plugin, project ? projectName(project) : null))}</span>
         {!record.plugin.enabled && <span className="ps-off">Off</span>}
       </h3>
       {loadError ? (

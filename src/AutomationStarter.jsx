@@ -8,12 +8,14 @@ import { projectName } from './projects.js'
 import { readRule } from './rule-sentence.js'
 import { messageBound } from './send-bound.js'
 import { useConsole } from './state/console.jsx'
+import { useHereWords } from './here-words.js'
 import { useBack } from './use-back.js'
 
 const PRESETS = automationPresets()
 
 export default function AutomationStarter({ onClose, onDraft, limits = false }) {
   const { automations, capabilities, machines, projects, sessions } = useConsole()
+  const here = useHereWords()
   const panelRef = useRef(null)
   const [description, setDescription] = useState('')
   const [scan, setScan] = useState(false)
@@ -102,7 +104,7 @@ export default function AutomationStarter({ onClose, onDraft, limits = false }) 
             <summary tabIndex={0}>
               <ChatCircle size={17} aria-hidden="true" /> Suggestions from local chats <CaretDown size={12} aria-hidden="true" />
             </summary>
-            <p>Checks recent chat titles on this computer. Nothing is sent or started.</p>
+            <p>{here('Checks recent chat titles on this computer.')} Nothing is sent or started.</p>
             {scan && (suggestions.length ? (
               <div className="am-template-list">
                 {suggestions.map(({ key, workspace, preset, count }) => (

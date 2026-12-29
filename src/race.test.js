@@ -13,7 +13,7 @@ import {
   racePlan,
   racePrompts,
   raceSummary,
-  raceWorkspace,
+  racePlace,
   racersFor,
   retryable,
   runRace,
@@ -368,15 +368,12 @@ test('a race where nothing started says so, and a race in progress says it can b
   assert.match(going.text, /Cancel/)
 })
 
-test('the race starts in the folder of the chat in focus, unless that chat runs elsewhere', () => {
-  assert.deepEqual(raceWorkspace(null, 'me'), { workspace: null, elsewhere: false })
-  assert.deepEqual(raceWorkspace({ workspace: '/w', executor: null }, 'me'), { workspace: '/w', elsewhere: false })
-  assert.deepEqual(raceWorkspace({ workspace: '/w', executor: 'me' }, 'me'), { workspace: '/w', elsewhere: false })
-  assert.deepEqual(
-    raceWorkspace({ workspace: '/w', executor: 'build-box' }, 'me'),
-    { workspace: null, elsewhere: true },
-    'a folder on another computer is not a folder here',
-  )
+test('the race starts in the folder of the chat in focus, on the machine that chat runs on', () => {
+  assert.deepEqual(racePlace(null, 'me'), { workspace: null, machine: null })
+  assert.deepEqual(racePlace({ workspace: '/w', executor: null }, 'me'), { workspace: '/w', machine: null })
+  assert.deepEqual(racePlace({ workspace: '/w', executor: 'me' }, 'me'), { workspace: '/w', machine: null })
+  assert.deepEqual(racePlace({ workspace: '/w', executor: 'build-box' }, 'me'), { workspace: '/w', machine: 'build-box' })
+  assert.deepEqual(racePlace({ executor: 'build-box' }, 'me'), { workspace: null, machine: 'build-box' })
 })
 
 test('a create whose answer never came back is asked after when the race is left', () => {

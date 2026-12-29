@@ -13,8 +13,12 @@ import OutsideChat from './OutsideChat.jsx'
 import { useNativeCatalog } from './state/use-native-catalog.js'
 import { isNativeChatId, nativeChatIndex } from './state/native-chats.js'
 import PluginsView from './PluginsView.jsx'
+import PluginSettings from './PluginSettings.jsx'
 import { usePluginUpdateChecks } from './PluginUpdates.jsx'
+import { useWaitingMessages } from './use-waiting-messages.js'
 import AutomationsView from './AutomationsView.jsx'
+import { jobWaiting } from './chat-to-job.js'
+import { ruleRequest } from './rule-run.js'
 import BoardView from './BoardView.jsx'
 import { boardStartSeed } from './board.js'
 import { boardDrafts } from './board-draft.js'
@@ -25,6 +29,7 @@ import MemoryView from './MemoryView.jsx'
 import ArtifactPanel from './ArtifactPanel.jsx'
 import SkillsView from './SkillsView.jsx'
 import SkillsPluginsPage from './SkillsPluginsPage.jsx'
+import { PageMachine, PageMachineContent, PageMachinePicker } from './PageMachine.jsx'
 import IssuesView from './IssuesView.jsx'
 import MachinesView from './MachinesView.jsx'
 import HarnessManagerModal, { AppsManager } from './HarnessManagerModal.jsx'
@@ -207,6 +212,7 @@ function Shell() {
     firstNameFor,
     capabilities,
     capabilitiesFor,
+    lastCapabilities,
     projects,
     thisDevice,
     refreshConnections,
@@ -240,6 +246,7 @@ function Shell() {
   const pluginMachineId = resolveScopeMachine(mobileMachines, mobilePluginTarget ?? activeMobileMachine ?? 'local', true)
   const phonePluginMachine = mobileMachines.find((m) => m.id === pluginMachineId) ?? null
   usePluginUpdateChecks(phonePluginMachine)
+  useWaitingMessages()
   const chooseMobileMachine = useCallback((id) => {
     setMobileMachinePref(id)
     try {
@@ -622,6 +629,7 @@ function Shell() {
     }
     const fromTeams = (focused?.view ?? view) === 'teams'
     keepMode(next)
+    if (next === 'local') setPageMachine(null)
     // With panes open the layout is the user's own; the primary view only
     // falls back when it belongs to the other mode (see `view` above), or
     // when it is the Teams page the switch is leaving.
@@ -667,10 +675,18 @@ function Shell() {
   const focusedChatId = paneChatId(focused?.view, isChatView(view) ? view : null)
   // Bots, at one bot or one of its chats. It is the primary pane's view, like
   // every other page, whichever pane was in front.
-  const [botMachine, setBotMachine] = useState(null)
+  // The other machine the pages about one machine (Bots, Skills, Plugins, Memory,
+  // Automations) are on: one choice for all of them, and this computer again
+  // when RMA starts.
+  const [pageMachine, setPageMachine] = useState(null)
+  const pageMachines = useMemo(() => (isMobile || mode !== 'cloud' ? [] : machinePickerItems(devices, thisDevice)), [mode, devices, thisDevice])
+  const openPlugins = () => {
+    setPageMachine(null)
+    goView('plugins')
+  }
   const chooseBotMachine = (id) => {
     if (isMobile) chooseMobileMachine(id)
-    else setBotMachine(id && id !== thisDevice ? id : null)
+    else setPageMachine(id && id !== thisDevice ? id : null)
   }
   const openBots = (target, message = null) => {
     const chatId = parseBotsView(target)?.chat
@@ -1224,8 +1240,10 @@ function Shell() {
   // Seed a new chat draft from IssuesView or a feature without losing unsaved text.
   const launchPromptInNewChat = (
     prompt,
-    { harnessId = null, model = null, project = null } = {},
+    { harnessId = null, model = null, project = null, place = null } = {},
   ) => {
+    // A folder of a machine: Files knows which, and Local mode has only this computer's.
+    if (place?.machine && !isMobile) keepMode('cloud')
     const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
     const leafId = primaryLeaf?.id ?? layout.focus
     const scope = primaryLeaf && Object.hasOwn(primaryLeaf, 'scope') ? primaryLeaf.scope : null
@@ -1242,6 +1260,9 @@ function Shell() {
       // An issue's chat runs in its project's folder, on the machine that has it.
       setSetupSeed(null)
       setPresetProject({ id: project.id, target: project.machine, nonce: Date.now(), leafId })
+    } else if (place) {
+      setPresetProject(null)
+      setSetupSeed({ nonce: Date.now(), leafId, target: place.machine, workspace: place.workspace, ...(place.projectId ? { projectId: place.projectId } : {}) })
     } else if (allowedApp || (isMobile && activeMobileMachine)) {
       setPresetProject(null)
       setSetupSeed({
@@ -1269,6 +1290,14 @@ function Shell() {
   const appRequestRef = useRef(null)
   appRequestRef.current = (kind, payload) => {
     if (kind === 'view' && payload.id) goView(payload.id)
+    else if (kind === 'files') {
+      if (isMobile) { if (payload.machine) chooseMobileMachine(payload.machine) } else {
+        const other = payload.machine && payload.machine !== thisDevice ? payload.machine : null
+        if (other) keepMode('cloud')
+        setPageMachine(other)
+      }
+      goView('files')
+    } else if (kind === 'machine') openMachine(payload.id ?? thisDevice)
     else if (kind === 'leave-chat' && payload.chatId) leaveChat(payload.chatId)
     else if (kind === 'new-chat' && payload.chatId) newChatWithSetup(payload.chatId)
     else if (kind === 'open-chat' && payload.chatId) {
@@ -1295,43 +1324,38 @@ function Shell() {
   }
   useEffect(() => onAppRequest((kind, payload) => appRequestRef.current?.(kind, payload)), [])
 
+  const openMachine = (id) => {
+    setOpenDevice({ id, nonce: Date.now() })
+    goView('machines')
+  }
   // A new chat on a machine chosen in Machines: `null` is this computer.
-  const newChatOn = (id) => {
+  const newChatOn = (id, { addProject = false } = {}) => {
+    if (addProject) setAddProjectOpen({ target: id })
     if (isMobile) chooseMobileMachine(id)
     else if (id) keepMode('cloud')
-    setPresetProject(null)
-    setSetupSeed({ nonce: Date.now(), leafId: leaves(layout.root).find(p => p.view === null).id, target: id })
-    focusPrimary()
-    navigate('new')
-    closeSidebarOverlay()
+    openSeed({ target: id })
   }
   const newChatWithSetup = (chatId) => {
     const record = chats?.[chatId] ?? (sessions ?? []).find((s) => s.id === chatId) ?? null
-    const openSeed = (setup, extra = null) => {
-      if (!canSeedChat(setup)) return
-      setSetupSeed({ nonce: Date.now(), ...setup, leafId: leaves(layout.root).find(p => p.view === null).id, ...extra })
-      focusPrimary()
-      navigate('new')
-      closeSidebarOverlay()
+    const open = (caps) => {
+      const setup = chatSetup(record, {
+        harnesses: (caps?.harnesses ?? []).filter(pickable),
+        projects: projects ?? [],
+        thisDevice,
+      })
+      // A machine that did not answer still opens, where the page says so.
+      // A chat of this computer says so, or a page already open on a server stays there.
+      if (canSeedChat(setup) || !caps) openSeed(isMobile ? setup : { target: null, ...setup })
     }
-    if (record?.executor && record.executor !== thisDevice) {
-      void capabilitiesFor(record.executor).then((caps) => {
-        if (!caps) return
-        const remoteSetup = chatSetup(record, {
-          harnesses: (caps?.harnesses ?? []).filter(pickable),
-          projects: projects ?? [],
-          thisDevice,
-        })
-        openSeed(remoteSetup, { target: record.executor })
-      }).catch(() => {})
-      return
-    }
-    const setup = chatSetup(record, {
-      harnesses: (capabilities?.harnesses ?? []).filter(pickable),
-      projects: projects ?? [],
-      thisDevice,
-    })
-    if (!canSeedChat(setup)) return
+    // The Apps are the chat's own machine's.
+    const machine = record?.executor && record.executor !== thisDevice ? record.executor : null
+    const known = machine ? lastCapabilities(machine) : capabilities
+    if (known || !machine) open(known)
+    else void capabilitiesFor(machine).then(open)
+  }
+  // A New chat that opens with what `setup` names.
+  const openSeed = (setup) => {
+    setPresetProject(null)
     setSetupSeed({ nonce: Date.now(), ...setup, leafId: leaves(layout.root).find(p => p.view === null).id })
     focusPrimary()
     navigate('new')
@@ -1349,6 +1373,7 @@ function Shell() {
       const record = focusedChatId ? (chats?.[focusedChatId] ?? (sessions ?? []).find((s) => s.id === focusedChatId)) : null
       const setup = record ? chatSetup(record, { projects: projects ?? [], thisDevice }) : null
       if (setup?.projectId) newChatIn(setup.projectId)
+      else if (setup?.workspace) openSeed(setup)
       else openInFocus('new')
     },
     activeKeys,
@@ -1356,7 +1381,10 @@ function Shell() {
   useShortcut('palette', () => openSearch(), activeKeys)
   useShortcut('cheat-sheet', () => setSheet(true), activeKeys)
   useShortcut('view-settings', () => goView('settings'), activeKeys)
-  useShortcut('view-automations', () => goView('automations'), activeKeys)
+  useShortcut('view-automations', () => {
+    if (ruleRequest.waiting() || jobWaiting()) setPageMachine(null)
+    goView('automations')
+  }, activeKeys)
   useShortcut('view-plugins', () => goView('plugins'), activeKeys)
   useShortcut('view-machines', () => goView('machines'), activeKeys)
   useShortcut('view-account', () => goView('account'), activeKeys)
@@ -1550,7 +1578,7 @@ function Shell() {
       inline
     />
   ) : null
-  const mobilePluginsControl = isMobile ? (
+  const pluginsControl = isMobile ? (
     <MobilePluginSettings
       machineId={mobilePluginTarget ?? activeMobileMachine ?? 'local'}
       onSelectMachine={setMobilePluginTarget}
@@ -1559,6 +1587,16 @@ function Shell() {
         goView('plugins')
       }}
     />
+  ) : pageMachines.length > 1 ? (
+    <PageMachine machines={pageMachines} machine={pageMachine} onMachine={setPageMachine}>
+      <PageMachinePicker start />
+      <PageMachineContent withPlugins>
+        <PluginSettings onBrowse={() => {
+          setPopup(null)
+          goView('plugins')
+        }} />
+      </PageMachineContent>
+    </PageMachine>
   ) : null
 
   const wrapMobileSettings = (node) =>
@@ -1577,7 +1615,8 @@ function Shell() {
 
   // A feature view gets the same few handles the built-in views are handed. A
   // phone runs no chats, so a view whose manifest says `mobileScoped` first
-  // picks the Machine it talks to, as Bots and Automations do.
+  // picks the Machine it talks to, as Bots and Automations do. Files names it in
+  // the line that says where the folder is.
   const featureContent = (id, inPopup = false) => {
     const node = (
       <FeatureView id={id} web={false} paired={false} popup={inPopup}
@@ -1587,9 +1626,11 @@ function Shell() {
     )
     const scope = featureById(id)?.mobileScoped
     return isMobile && scope ? (
-      <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine} allowLocal={scope === 'allow-local'}>
-        {node}
+      <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine} allowLocal={scope === 'allow-local'} hideBar={id === 'files'}>
+        {id === 'files' ? <PageMachine machines={mobileMachines} machine={activeMobileMachine} onMachine={chooseMobileMachine} scoped={false}>{node}</PageMachine> : node}
       </MobileMachineScope>
+    ) : id === 'files' ? (
+      <PageMachine machines={pageMachines} machine={pageMachine} onMachine={setPageMachine}>{node}</PageMachine>
     ) : node
   }
 
@@ -1615,7 +1656,7 @@ function Shell() {
           onSidebarSearchChange={setSidebarSearchMode}
           onSidebarToolsChange={setSidebarTools}
           machineControl={mobileMachineControl}
-          pluginsControl={mobilePluginsControl}
+          pluginsControl={pluginsControl}
         />,
       )
     ) : isPluginView(view) ? (
@@ -1640,6 +1681,7 @@ function Shell() {
         <MetricsView />
       )
     ) : view === 'plugins' || view === 'skills' ? (
+      <PageMachine machines={pageMachines} machine={pageMachine} onMachine={setPageMachine}>
       <SkillsPluginsPage view={view} onSelect={goView}>
         {view === 'plugins' ? (
           isMobile ? (
@@ -1651,13 +1693,14 @@ function Shell() {
             >
               <PluginsView />
             </MobileMachineScope>
-          ) : <PluginsView />
+          ) : <PageMachineContent withPlugins><PluginsView /></PageMachineContent>
         ) : isMobile ? (
           <MobileMachineScope machineId={activeMobileMachine} onSelectMachine={chooseMobileMachine}>
             <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />
           </MobileMachineScope>
-        ) : <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />}
+        ) : <PageMachineContent><SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} /></PageMachineContent>}
       </SkillsPluginsPage>
+      </PageMachine>
     ) : view === 'board' ? (
       <BoardView
         mode={mode}
@@ -1670,8 +1713,8 @@ function Shell() {
       />
     ) : isBotsView(view) ? (
       (() => {
-        const machine = isMobile ? activeMobileMachine : botMachine
-        const machines = isMobile ? mobileMachines : mode === 'cloud' || botMachine ? machinePickerItems(devices, thisDevice) : []
+        const machine = isMobile ? activeMobileMachine : pageMachine
+        const machines = isMobile ? mobileMachines : mode === 'cloud' || pageMachine ? machinePickerItems(devices, thisDevice) : []
         const botsView = (
           <BotsView
             key={machine ?? 'here'}
@@ -1689,7 +1732,7 @@ function Shell() {
             onOpenView={goView}
             chatProps={(record) => ({
               focused: primaryFocused,
-              onOpenPlugins: () => goView('plugins'),
+              onOpenPlugins: openPlugins,
               searchMessage: searchMessage?.chat === record.id ? searchMessage : null,
               onSearchMessageRevealed: clearSearchMessage,
             })}
@@ -1707,7 +1750,9 @@ function Shell() {
           <MemoryView />
         </MobileMachineScope>
       ) : (
-        <MemoryView />
+        <PageMachine machines={pageMachines} machine={pageMachine} onMachine={setPageMachine}>
+          <PageMachineContent frame="memory"><MemoryView /></PageMachineContent>
+        </PageMachine>
       )
     ) : view === 'artifacts' ? (
       isMobile ? (
@@ -1740,7 +1785,11 @@ function Shell() {
           <AutomationsView onOpenChat={openSession} searchTarget={searchTarget?.view === 'automations' ? searchTarget : null} />
         </MobileMachineScope>
       ) : (
-        <AutomationsView onOpenChat={openSession} searchTarget={searchTarget?.view === 'automations' ? searchTarget : null} />
+        <PageMachine machines={pageMachines} machine={pageMachine} onMachine={setPageMachine}>
+          <PageMachineContent frame="automations">
+            <AutomationsView onOpenChat={openSession} searchTarget={searchTarget?.view === 'automations' ? searchTarget : null} />
+          </PageMachineContent>
+        </PageMachine>
       )
     ) : mode === 'cloud' && needsSignIn(cloud) && view === 'new' ? (
       <CloudMode onBackToLocal={isMobile ? null : () => switchMode('local')} />
@@ -1760,7 +1809,7 @@ function Shell() {
               presetProject={presetProject}
               setupSeed={setupSeed}
               focused={primaryFocused}
-              onOpenPlugins={() => goView('plugins')}
+              onOpenPlugins={openPlugins}
             />
           ))}
         {view === 'machines' && (
@@ -1843,7 +1892,7 @@ function Shell() {
           onAddProjectDone={primary ? () => setAddProjectOpen(false) : undefined}
           presetProject={presetProject?.leafId === leaf.id ? presetProject : undefined}
           setupSeed={setupSeed?.leafId === leaf.id ? setupSeed : undefined}
-          onOpenPlugins={() => goView('plugins')}
+          onOpenPlugins={openPlugins}
         />
       )
     }
@@ -1918,6 +1967,8 @@ function Shell() {
       canSplitChat={canSplitChat}
       onAddProject={addProject}
       onNewChatIn={newChatIn}
+      onNewChatOn={newChatOn}
+      onOpenMachine={openMachine}
       onReveal={() => setSidebarOpen(true)}
       searchMode={sidebarSearchMode}
       tools={sidebarTools}
@@ -1962,11 +2013,9 @@ function Shell() {
       workspaceActions
       includeChats
       cloudChatsOnly={isMobile}
-      stopsEverywhere={isMobile}
-      onOpenMachine={(id) => {
-        setOpenDevice({ id, nonce: Date.now() })
-        goView('machines')
-      }}
+      stopsEverywhere={isMobile || mode === 'cloud'}
+      everyProject={!isMobile && mode === 'cloud'}
+      onOpenMachine={openMachine}
       destinations={[
         ...searchViewRows(
           STATIC_VIEWS,
@@ -1985,6 +2034,8 @@ function Shell() {
         if (setting) showPopup('settings', setting)
         else if (next) {
           setSearchTarget(record ? { view: next, record } : null)
+          // What search lists of these pages is this computer's own.
+          if (record && !isBotsView(next)) setPageMachine(null)
           goView(next)
         }
       }}
@@ -2246,7 +2297,7 @@ function Shell() {
                     onSidebarToolsChange={setSidebarTools}
                     machineControl={mobileMachineControl}
                     onUseModel={isMobile ? null : chatOnModel}
-                    pluginsControl={mobilePluginsControl}
+                    pluginsControl={pluginsControl}
                     onManualConnect={() => {
                       setPopup(null)
                       setManualConnect(true)

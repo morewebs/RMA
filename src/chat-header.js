@@ -23,12 +23,14 @@ export function folderName(path) {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
 }
 
-export function metaItems(chat, { app, device = null, gitPlace = null, account = null, shared = null }) {
+export function metaItems(chat, { app, device = null, gitPlace = null, account = null, shared = null, away = false }) {
   return [
     { kind: 'folder', label: folderName(chat.workspace), title: chat.workspace ?? undefined },
     ...(gitPlace ? [{ kind: 'branch', label: gitPlace.branch, title: gitPlace.title }] : []),
     { kind: 'app', label: app, device },
-    chat.status === 'stopped' && chat.freshAppStart ? null : statusLine(chat.status),
+    // What it did last says nothing about a computer nobody can ask.
+    away ? { kind: 'status', state: 'stopped', label: 'Offline' }
+      : chat.status === 'stopped' && chat.freshAppStart ? null : statusLine(chat.status),
     // Its name arrives last, so it stands last and moves nothing.
     account && { kind: 'account', label: account, title: `App account: ${account}` },
     shared && (shared.hands?.length

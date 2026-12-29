@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { accountSignInEnded, chatAccess, cloudAnswered, kindLabel, machinePickerItems, sessionsForMode, signedIn, signingInFrom } from './cloud.js'
+import { accountSignInEnded, chatAccess, cloudAnswered, kindLabel, machinePickerItems, machinesKnown, sessionsForMode, signedIn, signedOut, signingInFrom } from './cloud.js'
 
 const me = 'dev-me'
 const devices = [
@@ -218,4 +218,20 @@ test('a daemon that says whether a sign-in is pending is believed over the count
   const dropped = { ...online, state: 'offline', error: 'Could not reach RMA Cloud', sign_in_pending: true }
   assert.equal(signingInFrom(dropped, 2), true, 'a lost connection does not end it')
   assert.equal(signingInFrom({ ...online, state: 'signed_out', sign_in_pending: true }), false)
+})
+
+test('only signing out counts as leaving the account', () => {
+  assert.equal(signedOut({ state: 'signed_out' }), true)
+  for (const state of ['relink', 'revoked', 'signing_in', 'offline', 'online']) assert.equal(signedOut({ state }), false, state)
+  assert.equal(signedOut(null), false)
+})
+
+test("the account's machines are known once the link is up and has listed them", () => {
+  const devices = [{ id: 'here' }]
+  assert.equal(machinesKnown({ state: 'connecting' }, devices), false)
+  assert.equal(machinesKnown({ state: 'online' }, []), false)
+  assert.equal(machinesKnown({ state: 'online' }, devices, false), false)
+  assert.equal(machinesKnown({ state: 'online' }, devices), true)
+  assert.equal(machinesKnown({ state: 'offline' }, devices), true)
+  assert.equal(machinesKnown({ state: 'signed_out' }, []), true)
 })

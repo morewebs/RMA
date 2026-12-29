@@ -25,6 +25,7 @@ pub use access::Access;
 pub use engine::{
     Admission, Call, Computer, Description, Engine, EngineOptions, TaskView, UndoError,
 };
+pub use files::manage;
 pub use observe::{CallEnd, CallStart, FileChange, NoObserver, Observer};
 pub use shell::system::isolates_processes;
 pub use shell::user_path;

@@ -256,14 +256,12 @@ export function raceSummary(racers, { free = 0, nameOf = (harness) => harness } 
   return { busy, failures, text: `${head}${behind}${stuck}` }
 }
 
-/// The folder a race starts in: the one the chat in focus runs in, when that
-/// chat runs on this computer. A folder on another computer is not a folder
-/// here, so a chat that runs elsewhere leaves the race in the home folder, and
-/// `elsewhere` lets the dialog say why.
-export function raceWorkspace(record, thisDevice) {
-  if (!record) return { workspace: null, elsewhere: false }
-  if (record.executor && record.executor !== thisDevice) return { workspace: null, elsewhere: true }
-  return { workspace: record.workspace ?? null, elsewhere: false }
+/// Where a race starts: the folder of the chat in focus, on the machine that
+/// chat runs on. `machine` is null for this computer, and with no chat in focus
+/// it is this computer's home folder.
+export function racePlace(record, thisDevice) {
+  const machine = record?.executor && record.executor !== thisDevice ? record.executor : null
+  return { workspace: record?.workspace ?? null, machine }
 }
 
 /// The deepest split that holds every race pane, so the plan can even out the

@@ -10,6 +10,8 @@ import MotionFold from './MotionFold.jsx'
 import { renderMarkdown } from './markdown.js'
 import { copyCode } from './ReplyTools.jsx'
 import { TRAIL_WORDS, pathOf, trailOf, trailsOf } from './chat-sources.js'
+import { fileAddress } from './chat-shown.js'
+import { openChatFiles } from './features/files/open-files.js'
 import { isNativeChatId } from './state/native-chats.js'
 import { FilePreview, MediaEntries, WebPicture, useChatApi } from './chat-media.jsx'
 import LinkCard, { useLinkHover } from './link-card.jsx'
@@ -31,10 +33,17 @@ export default function RichReply({ item, chat, className }) {
     setGroups(groupSlots(body.current))
   }, [html])
 
+  // In the chat's folder, beside the messages; alone where it has no file manager.
+  const openFile = (address) => {
+    const { path, line } = fileAddress(address)
+    const alone = () => setFile(address)
+    if (!openChatFiles(chat.id, path, line, alone)) alone()
+  }
+
   const onClick = (event) => {
     const reference = event.target.closest?.('[data-file]')
     if (reference) {
-      setFile(reference.dataset.file)
+      openFile(reference.dataset.file)
       return
     }
     // A tap on a source's number says what the source is; the words go there.
@@ -49,7 +58,7 @@ export default function RichReply({ item, chat, className }) {
   const onKeyDown = (event) => {
     if ((event.key !== 'Enter' && event.key !== ' ') || !event.target.dataset?.file) return
     event.preventDefault()
-    setFile(event.target.dataset.file)
+    openFile(event.target.dataset.file)
   }
 
   return (

@@ -20,6 +20,10 @@ export function createViewRequest() {
       }
       for (const fn of listeners) fn(value)
     },
+    /** Whether something is staged that no view has collected yet. */
+    waiting(now = Date.now()) {
+      return Boolean(pending && now < pending.expires)
+    },
     /** Collect what was staged before the view mounted, once; null if none. */
     take(now = Date.now()) {
       const held = pending

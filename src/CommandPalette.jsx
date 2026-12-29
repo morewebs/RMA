@@ -69,6 +69,7 @@ import { openChanges } from './ChangesModal.jsx'
 import PresetNameModal from './PresetNameModal.jsx'
 import { presetFromChat, savePreset } from './presets.js'
 import {
+  chatPlaces,
   elsewhereAside,
   namedChats,
   namedFailures,
@@ -77,6 +78,7 @@ import {
   stopQuestion,
   stopSummary,
   stopTargets,
+  placesAside,
   stoppingLine,
   unreachableAside,
 } from './stop-everything.js'
@@ -95,7 +97,9 @@ import {
 } from './stop-harness.js'
 import { harnessName } from './harness-names.js'
 import { HarnessMark } from './brand-marks.jsx'
-import { chatAccess, isPhone, sessionsForMode, signedIn } from './cloud.js'
+import { chatAccess, deviceName, isPhone, otherMachines, sessionsForMode, signedIn } from './cloud.js'
+import { accountProjects } from './machine-projects.js'
+import { useMachineProjects } from './use-machine-projects.js'
 import { chatStatus } from './state/reducer.js'
 import { loadSeen, recordSeen, storeSeen } from './unread.js'
 import { markAllSeen, movedLine, sinceLastLook, whatHappened, whenLabel } from './since-last-look.js'
@@ -113,6 +117,12 @@ import {
   subscribeRuleRun,
 } from './rule-run.js'
 import { FEATURE_ICONS } from './features/index.jsx'
+import { filesClient } from './features/files/client.js'
+import { EntryIcon } from './features/files/icons.jsx'
+import { openChatFiles, openFiles } from './features/files/open-files.js'
+import { nameOf } from './features/files/paths.js'
+import { fileRows } from './features/files/search-rows.js'
+import { useFound } from './features/files/use-found.js'
 import './keyboard.css'
 
 const viewGlyph = {
@@ -181,6 +191,8 @@ export default function CommandPalette({
   destinations = NO_ROWS, onOpenDestination, projectCatalog = null, workspaceActions = true,
   includeChats = true, cloudChatsOnly = false, nativeSessions = NO_ROWS, fromRail = false,
   stopsEverywhere = false,
+  // Lists the projects of every machine of the account; `web` is a browser, whose own are the machine it is on.
+  everyProject = false, web = false,
   // Where messages are searched: 'here' is this computer's daemon, which has a
   // copy of every synced chat; 'machines' asks each machine, from a browser
   // with no daemon; 'open' has only what this window shows.
@@ -189,15 +201,15 @@ export default function CommandPalette({
   // One line on purpose: the stop-everything wiring test reads this call to
   // prove the palette stops teams through the console's one team stop. New
   // names sit before `stopTree`, which stays last.
-  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, api, apiFor, sessionsAnswered, lastCapabilities, stopTree } = useConsole()
+  const { sessions: consoleSessions, chats, archived, projects: consoleProjects, devices, thisDevice, capabilities, machines, automations, machinesAnswered, cloud, api, apiFor, sessionsAnswered, lastCapabilities, capabilitiesFor, machineId = null, stopTree } = useConsole()
   const sessions = useMemo(() => {
     if (!includeChats) return NO_ROWS
     return cloudChatsOnly ? sessionsForMode(consoleSessions, 'cloud', thisDevice) : consoleSessions
   }, [cloudChatsOnly, consoleSessions, includeChats, thisDevice])
   // Which running work the stop commands reach. A computer that runs chats
-  // stops its own and names the rest; a console that runs none (the web
-  // console, a phone) stops them where they run and names only the ones on a
-  // computer it cannot reach (see stop-everything.js).
+  // stops its own and names the rest; where the whole account is on screen
+  // (Cloud, the web console, a phone) they stop where they run, and only the
+  // ones on a computer it cannot reach are named (see stop-everything.js).
   const stopScope = useMemo(
     () => ({
       thisDevice,
@@ -206,7 +218,28 @@ export default function CommandPalette({
     }),
     [thisDevice, stopsEverywhere, devices, cloud],
   )
-  const projects = projectCatalog ?? consoleProjects
+  const placesOf = (chats) => chatPlaces(chats, {
+    thisDevice, nameOf: (id) => (id === null ? 'this computer' : deviceName(devices, id)),
+  })
+  const namesOf = (chats) => placesOf(chats).map(({ name }) => name)
+  const placesLine = (plan) => placesAside(placesOf(plan.stoppable), plan.stoppable.length)
+  // In Cloud the projects are the whole account's, as in the sidebar.
+  const account = everyProject && signedIn(cloud) ? cloud.account?.id ?? null : null
+  const own = web ? machineId : thisDevice
+  const projectMachines = useMemo(() => (account ? otherMachines(devices, thisDevice, own) : NO_ROWS), [account, devices, thisDevice, own])
+  const catalogs = useMachineProjects({ api, machines: projectMachines, accountId: account, enabled: Boolean(account), remember: !web })
+  const projects = useMemo(
+    () => projectCatalog ?? (account ? accountProjects(consoleProjects, catalogs) : consoleProjects),
+    [projectCatalog, account, consoleProjects, catalogs],
+  )
+  // Where a project or a chat is, once the account has more than one machine.
+  const placeOf = (machine, folder) => {
+    if (!projectMachines.length) return folder
+    const at = machine ?? own
+    const device = devices?.find(({ id }) => id === at)
+    const name = at === thisDevice || !device ? 'This computer' : device.online ? device.name : `${device.name}, offline`
+    return [folder, name].filter(Boolean).join(' on ')
+  }
   const canOpenProjects = Boolean(onOpenProject)
   const canOpenMachines = Boolean(onOpenMachine)
   const kb = useKeyboard()
@@ -369,17 +402,27 @@ export default function CommandPalette({
         setupRecord.appAccountId ?? setupRecord.app_account_id,
       ].join('|')
     : ''
+  // Its Apps are those of the machine it runs on.
+  const setupMachine = setupRecord?.executor && setupRecord.executor !== thisDevice ? setupRecord.executor : null
+  const [askedApps, setAskedApps] = useState(null)
+  useEffect(() => {
+    if (!setupMachine || lastCapabilities(setupMachine)) return
+    let left = false
+    void capabilitiesFor(setupMachine).then((caps) => { if (!left) setAskedApps(caps) })
+    return () => { left = true }
+  }, [setupMachine, capabilitiesFor, lastCapabilities])
+  const setupApps = setupMachine ? lastCapabilities(setupMachine) ?? askedApps : capabilities
   const rowSetup = useMemo(
     () =>
       setupRecord
         ? chatSetup(setupRecord, {
-            harnesses: (capabilities?.harnesses ?? []).filter(pickable),
+            harnesses: (setupApps?.harnesses ?? []).filter(pickable),
             projects: projects ?? [],
             thisDevice,
           })
         : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [setupFields, capabilities, projects, thisDevice],
+    [setupFields, setupApps, projects, thisDevice],
   )
 
   const everything = useMemo(() => {
@@ -448,7 +491,7 @@ export default function CommandPalette({
       key: `project:${p.id}`,
       section: 'Projects',
       name: projectName(p),
-      sub: devices?.find(({ id }) => id === p.projectMachine)?.name ?? p.folders?.[0],
+      sub: placeOf(p.projectMachine, p.folders?.[0]),
       terms: p.folders,
       subVeiled: true,
       icon: <FolderOpen size={15} />,
@@ -632,7 +675,8 @@ export default function CommandPalette({
               key: 'action:new-with-setup',
               section: 'Actions',
               name: 'New chat with this setup',
-              sub: chats?.[focusedChatId]?.title ?? 'This chat',
+              sub: [chats?.[focusedChatId]?.title ?? 'This chat', projectMachines.length > 0 && setupRecord
+                && placeOf(setupRecord.executor, setupRecord.workspace ? projectName({ folders: [setupRecord.workspace] }) : null)].filter(Boolean).join(' · '),
               subVeiled: true,
               icon: <Plus size={15} />,
               run: { newWithSetup: focusedChatId },
@@ -758,6 +802,28 @@ export default function CommandPalette({
     }
     return rows
   }, [found, sessions, archived, outside, nativeSessions])
+  // Files are looked for by name where the person works: the folder of the chat
+  // on screen, else of the last one opened.
+  const filesAt = useMemo(() => {
+    if (!workspaceActions) return null
+    const byId = sessionsById(consoleSessions)
+    const chat = [focusedChatId, ...recentChatIds].map((id) => byId.get(id)).find((each) => each?.workspace)
+    if (!chat) return null
+    const machine = chat.executor && chat.executor !== thisDevice ? chat.executor : null
+    const device = machine && devices?.find(({ id }) => id === machine)
+    if (machine && !device?.online) return null
+    const folder = nameOf(chat.workspace)
+    return {
+      chat: chat.id === focusedChatId ? chat.id : null, machine, path: chat.workspace,
+      title: `Files in ${folder}${machine && machine !== own ? ` on ${device.name}` : ''}`,
+    }
+  }, [workspaceActions, consoleSessions, focusedChatId, recentChatIds, thisDevice, devices, own])
+  const filesOf = useMemo(() => (filesAt ? filesClient(apiFor(filesAt.machine)) : null), [apiFor, filesAt?.machine, Boolean(filesAt)])
+  const searchesFiles = !page && Boolean(filesAt) && ['all', 'workspace'].includes(scope)
+  const foundFiles = useFound(filesOf, searchesFiles ? filesAt.path : null, query, false)
+  const files = useMemo(() => fileRows(foundFiles, query, filesAt, SECTION_CAP).map((row) => (
+    row.entry ? { ...row, icon: <EntryIcon entry={row.entry} /> } : row
+  )), [foundFiles, query, filesAt])
   const waiting = found.searching || (found.hits.length > 0 && !messages.length && !sessionsAnswered)
   const note = searchesMessages && searchNote({
     typed: query,
@@ -970,8 +1036,15 @@ export default function CommandPalette({
     }).filter((s) => s.items.length)
   }, [page, query, scope, everything, all, navigation, recentChatIds, kb, stopPhase, moved, harnessStopId, harnessPhase, savedLayouts, armedLayout, currentChat, paneCapacity, canRestoreLayout])
 
-  // Messages come last and arrive late, so nothing above them ever moves.
-  const sections = messages.length ? [...named, { label: 'Messages', items: messages }] : named
+  // Files and messages come last and arrive late, so nothing above them ever
+  // moves. Whichever came first for these words stays the upper one.
+  const upper = useRef('files')
+  if (!files.length || !messages.length) upper.current = messages.length ? 'messages' : 'files'
+  const late = [
+    ...(files.length ? [{ label: filesAt.title, items: files }] : []),
+    ...(messages.length ? [{ label: 'Messages', items: messages }] : []),
+  ]
+  const sections = [...named, ...(upper.current === 'messages' ? late.reverse() : late)]
   const flat = sections.flatMap((s) => s.items)
   const selectable = flat.flatMap((row, i) => row.run && !row.disabled ? [i] : [])
   const active = selectable.includes(cursor) ? cursor : selectable[0] ?? -1
@@ -993,7 +1066,7 @@ export default function CommandPalette({
     if (!plan) return
     setStopPhase('stopping')
     const { stopped, gone, failed, failures } = await runStop(plan, stopTree)
-    setStopResult(stopSummary({ stopped, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length, gone, failed }))
+    setStopResult(stopSummary({ stopped, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length, unreachableOn: namesOf(plan.unreachable), gone, failed }))
     setStopFailures(failures)
     setStopPhase('done')
   }
@@ -1005,7 +1078,7 @@ export default function CommandPalette({
     if (!plan || !harnessStopId) return
     setHarnessPhase('stopping')
     const counts = await runStop(plan, stopTree)
-    setHarnessResult(harnessSummary({ name, ...counts, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length }))
+    setHarnessResult(harnessSummary({ name, ...counts, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length, unreachableOn: namesOf(plan.unreachable) }))
     setHarnessFailures(counts.failures)
     setHarnessPhase('done')
   }
@@ -1161,7 +1234,7 @@ export default function CommandPalette({
       setStopFailures([])
       setStopResult(
         targets.stoppable.length === 0
-          ? stopSummary({ stopped: 0, elsewhere: targets.elsewhere.length, unreachable: targets.unreachable.length })
+          ? stopSummary({ stopped: 0, elsewhere: targets.elsewhere.length, unreachable: targets.unreachable.length, unreachableOn: namesOf(targets.unreachable) })
           : null,
       )
       setStopPhase(targets.stoppable.length === 0 ? 'done' : 'asking')
@@ -1209,7 +1282,7 @@ export default function CommandPalette({
       setHarnessFailures([])
       setHarnessResult(
         plan.stoppable.length === 0
-          ? harnessSummary({ name, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length })
+          ? harnessSummary({ name, elsewhere: plan.elsewhere.length, unreachable: plan.unreachable.length, unreachableOn: namesOf(plan.unreachable) })
           : null,
       )
       setHarnessPhase(plan.stoppable.length === 0 ? 'done' : 'asking')
@@ -1264,6 +1337,9 @@ export default function CommandPalette({
     requestAnimationFrame(() => {
       if (r.action) kb.run(r.action)
       else if (r.changes) openChanges(r.changes)
+      else if (r.file) {
+        if (!r.file.chat || !openChatFiles(r.file.chat, r.file.path)) openFiles(r.file)
+      }
       else if (r.race) onRace?.()
       else if (r.sinceChat) onOpenChat(r.sinceChat.id)
       else if (r.job) {
@@ -1458,11 +1534,12 @@ export default function CommandPalette({
                     ))}
                     {stopNames.more > 0 && <div className="kb-stop-more">and {stopNames.more} more</div>}
                   </div>
+                  {placesLine(stopPlan) && <p className="kb-stop-aside">{placesLine(stopPlan)}</p>}
                   {stopPlan.elsewhere.length > 0 && (
                     <p className="kb-stop-aside">{elsewhereAside(stopPlan.elsewhere.length)}</p>
                   )}
                   {stopPlan.unreachable.length > 0 && (
-                    <p className="kb-stop-aside">{unreachableAside(stopPlan.unreachable.length)}</p>
+                    <p className="kb-stop-aside">{unreachableAside(stopPlan.unreachable.length, namesOf(stopPlan.unreachable))}</p>
                   )}
                 </>
               )}
@@ -1492,6 +1569,7 @@ export default function CommandPalette({
                     ))}
                     {harnessNames.more > 0 && <div className="kb-stop-more">and {harnessNames.more} more</div>}
                   </div>
+                  {placesLine(harnessPlan) && <p className="kb-stop-aside">{placesLine(harnessPlan)}</p>}
                   {harnessPlan.others.length > 0 && (
                     <p className="kb-stop-aside">{harnessOthersAside(harnessPlan.others, harnessPlan.stoppable.length)}</p>
                   )}
@@ -1499,7 +1577,7 @@ export default function CommandPalette({
                     <p className="kb-stop-aside">{elsewhereAside(harnessPlan.elsewhere.length)}</p>
                   )}
                   {harnessPlan.unreachable.length > 0 && (
-                    <p className="kb-stop-aside">{unreachableAside(harnessPlan.unreachable.length)}</p>
+                    <p className="kb-stop-aside">{unreachableAside(harnessPlan.unreachable.length, namesOf(harnessPlan.unreachable))}</p>
                   )}
                 </>
               )}
@@ -1572,7 +1650,7 @@ export default function CommandPalette({
                   same sentence the pane header's menu uses (layouts.js), not
                   the generic line for a page that has nothing at all. */}
               {query.trim()
-                ? note && note.unsure
+                ? foundFiles?.busy || (note && note.unsure)
                   ? `No name or setting matches “${query.trim()}”.`
                   : `Nothing matches “${query.trim()}”.`
                 : page === 'layouts'

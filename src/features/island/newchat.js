@@ -37,18 +37,23 @@ async function choices(api, harness, row, newChats) {
   }
 }
 
-/** Answers the chat's id. A refusal after the chat exists carries it, for the retry. */
-export async function startChat(api, { harness, workspace, text, attachments = [], row, newChats, chatId = null, onCreated = null }) {
+/**
+ * Answers the chat's id. A refusal after the chat exists carries it, for the
+ * retry. `machine` is the other Machine the folder is on, or null.
+ */
+export async function startChat(api, {
+  harness, workspace, machine = null, text, attachments = [], row, newChats, chatId = null, onCreated = null,
+}) {
   let id = chatId
   if (!id) {
-    const setup = await choices(api, harness, row, newChats)
-    id = (await api.createSession({ harness, workspace, ...setup })).id
+    const setup = await choices(machine ? api.device(machine) : api, harness, row, newChats)
+    id = (await api.createSession({ harness, workspace, ...(machine && { deviceId: machine, synced: true }), ...setup })).id
     onCreated?.({
       harness, model: setup.model, source: setup.endpointId, effort: setup.effort,
     })
   }
   try {
-    await api.prompt(id, text.trim(), [], attachments)
+    await api.prompt(id, text.trim(), [], attachments, { elsewhere: Boolean(machine) })
   } catch (error) {
     error.chatId = id
     throw error

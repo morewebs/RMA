@@ -381,7 +381,7 @@ export function runTitleParts(title) {
   return at > 0 ? { head: title.slice(0, at), end: title.slice(at) } : null
 }
 
-const MARK_WORDS = { waiting: 'Needs you', failed: 'Failed', unsent: 'Message not sent', running: 'Working', unread: 'Unread' }
+const MARK_WORDS = { waiting: 'Needs you', failed: 'Failed', unsent: 'Message not sent', held: 'A message waits to be sent', running: 'Working', unread: 'Unread' }
 
 /** A mark in words, for the people who do not see it. */
 export function markLabel(mark) {

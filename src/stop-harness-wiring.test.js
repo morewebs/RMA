@@ -49,9 +49,9 @@ test('it reuses the stop rules: one team stop, their names, their aside', () => 
   assert.match(palette, /harnessOthersAside\(harnessPlan\.others, harnessPlan\.stoppable\.length\)/)
   // Their sentences, not copies of them.
   assert.match(palette, /elsewhereAside\(harnessPlan\.elsewhere\.length\)/)
-  assert.match(palette, /unreachableAside\(harnessPlan\.unreachable\.length\)/)
+  assert.match(palette, /unreachableAside\(harnessPlan\.unreachable\.length, namesOf\(harnessPlan\.unreachable\)\)/)
   assert.match(palette, /namedChats\(harnessPlan\.stoppable\)/)
-  assert.match(palette, /harnessSummary\(\{ name, \.\.\.counts, elsewhere: plan\.elsewhere\.length, unreachable: plan\.unreachable\.length \}\)/)
+  assert.match(palette, /harnessSummary\(\{ name, \.\.\.counts, elsewhere: plan\.elsewhere\.length, unreachable: plan\.unreachable\.length, unreachableOn: namesOf\(plan\.unreachable\) \}\)/)
 })
 
 test('the page is two levels deep, and the keys walk back one level', () => {

@@ -62,30 +62,33 @@ export function ProblemNotice({ text }) {
 const SLOW_MS = 400
 const FOLD_MS = 400
 
-function HeldStrip({ message, open, sendingWords, canRetry, canEdit, onRetry, onEdit, onRemove }) {
+function HeldStrip({ message, open, sendingWords, waitingWords, canRetry, canEdit, onRetry, onEdit, onRemove }) {
   // The first frame is folded, so the line opens like every other one.
   const [ready, setReady] = useState(false)
   const failed = message.state === 'failed'
+  const waits = message.state === 'waiting'
   useEffect(() => {
-    if (failed) return setReady(true)
+    if (failed || waits) return setReady(true)
     const timer = setTimeout(() => setReady(true), SLOW_MS)
     return () => clearTimeout(timer)
-  }, [failed])
+  }, [failed, waits])
+  // One that may be in the chat already would arrive twice if it were changed.
+  const fixed = message.tried === true
   const words = message.text.trim() || (message.pictures > 1 ? `${message.pictures} attachments` : 'Attachment')
   return (
     <Strip open={open && ready} kind={failed ? 'problem' : 'note'} role={failed ? 'alert' : 'status'}>
       <span className="cv-notice-text cv-held">
         <span className="cv-held-words pv" dir="auto" title={words}>{words}</span>
-        <span>{failed ? message.why : sendingWords}</span>
+        <span className={waits ? 'pv' : undefined}>{failed ? message.why : waits ? message.waitingWords ?? waitingWords : sendingWords}</span>
       </span>
-      {failed && (
+      {(failed || waits) && (
         <span className="cv-notice-actions">
-          {message.again && <button type="button" className="cv-notice-act" disabled={!canRetry} onClick={() => onRetry(message)}>Try again</button>}
-          <button type="button" className="cv-notice-act" aria-label="Edit this message" disabled={!canEdit} onClick={() => onEdit(message)}
+          {failed && message.again && <button type="button" className="cv-notice-act" disabled={!canRetry} onClick={() => onRetry(message)}>Try again</button>}
+          {!fixed && <button type="button" className="cv-notice-act" aria-label="Edit this message" disabled={!canEdit} onClick={() => onEdit(message)}
             title={canEdit ? 'Edit this message' : 'Send or clear what is in the box to edit this message'}>
             <PencilSimple size={14} aria-hidden="true" />
-          </button>
-          <button type="button" className="cv-notice-act" aria-label="Remove this message" title="Remove" onClick={() => onRemove(message)}>
+          </button>}
+          <button type="button" className="cv-notice-act" aria-label={waits ? 'Do not send this message' : 'Remove this message'} title={waits ? 'Do not send' : 'Remove'} onClick={() => onRemove(message)}>
             <X size={14} aria-hidden="true" />
           </button>
         </span>
@@ -97,12 +100,15 @@ function HeldStrip({ message, open, sendingWords, canRetry, canEdit, onRetry, on
 /// Messages that did not go through, each with its own words, apart from what
 /// is being written now. `sendingWords` also shows the ones on their way, for
 /// a box with no conversation over it to show them in.
-export function HeldMessages({ messages, sendingWords = null, ...actions }) {
-  const wanted = messages.filter((message) => message.state === 'failed' || (sendingWords && message.state === 'sending'))
+/// `waitingWords` says what a message for a machine that is away waits for. One
+/// that has `arrived` is shown by the chat: its line goes at once, not after it.
+export function HeldMessages({ messages, sendingWords = null, waitingWords = null, ...actions }) {
+  const wanted = messages.filter((message) => message.state === 'failed' || message.state === 'waiting' || (sendingWords && message.state === 'sending'))
   // One that is settled stays until its line has folded.
   const [kept, setKept] = useState(wanted)
-  const rows = [...kept.filter((old) => !wanted.some(({ id }) => id === old.id)), ...wanted]
-  const ids = wanted.map(({ id }) => id).join()
+  const settling = kept.filter((old) => !messages.some(({ id, state }) => id === old.id && (state === 'arrived' || wanted.some((each) => each.id === id))))
+  const rows = [...settling, ...wanted]
+  const ids = wanted.map(({ id, state }) => id + state).join()
   useEffect(() => {
     setKept((old) => [...old.filter((each) => !wanted.some(({ id }) => id === each.id)), ...wanted])
     const timer = setTimeout(() => setKept(wanted), FOLD_MS)
@@ -110,6 +116,6 @@ export function HeldMessages({ messages, sendingWords = null, ...actions }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids])
   return rows.map((message) => (
-    <HeldStrip key={message.id} message={message} open={wanted.includes(message)} sendingWords={sendingWords} {...actions} />
+    <HeldStrip key={message.id} message={message} open={wanted.includes(message)} sendingWords={sendingWords} waitingWords={waitingWords} {...actions} />
   ))
 }

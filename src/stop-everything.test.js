@@ -19,6 +19,8 @@ import {
   stopSummary,
   stopTargets,
   stoppingLine,
+  chatPlaces,
+  placesAside,
   unreachableAside,
 } from './stop-everything.js'
 
@@ -307,8 +309,8 @@ test('a chat on a computer that cannot be reached is named on its own, not as on
     'Nothing was stopped. Three are on computers that cannot be reached, so they were not stopped.',
   )
   assert.equal(unreachableAside(0), '')
-  assert.equal(unreachableAside(1), 'One more is on a computer that cannot be reached and will not be stopped.')
-  assert.equal(unreachableAside(2), 'Two more are on computers that cannot be reached and will not be stopped.')
+  assert.equal(unreachableAside(1), 'One more is on a computer that cannot be reached, and will not be stopped.')
+  assert.equal(unreachableAside(2), 'Two more are on computers that cannot be reached, and will not be stopped.')
 })
 
 test('the palette row says how much work it would end', () => {
@@ -356,7 +358,7 @@ test('it stops each team from its root through the console team stop, never chat
 })
 
 test('the outcome counts what the daemon said, and the chats that did not stop are named', () => {
-  assert.match(palette, /stopSummary\(\{ stopped, elsewhere: plan\.elsewhere\.length, unreachable: plan\.unreachable\.length, gone, failed \}\)/)
+  assert.match(palette, /stopSummary\(\{ stopped, elsewhere: plan\.elsewhere\.length, unreachable: plan\.unreachable\.length, unreachableOn: namesOf\(plan\.unreachable\), gone, failed \}\)/)
   assert.match(palette, /namedFailures\(/)
   assert.match(palette, /setStopFailures\(failures\)/)
   assert.match(palette, /className="kb-stop-failure-name pv"/)
@@ -368,8 +370,21 @@ test('a console that runs no chats stops them where they run, and only an unreac
   assert.match(palette, /reachable: \(session\) => REACHABLE\.has\(chatAccess\(session, devices, thisDevice, cloud\)\)/)
   const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8')
   const web = readFileSync(new URL('./web/WebShell.jsx', import.meta.url), 'utf8')
-  assert.match(app, /stopsEverywhere=\{isMobile\}/, 'a phone runs no chats')
+  assert.match(app, /stopsEverywhere=\{isMobile \|\| mode === 'cloud'\}/, 'a phone runs no chats, and Cloud shows every computer')
   assert.match(web, /<CommandPalette[\s\S]*?stopsEverywhere[\s\S]*?\/>/, 'nor does the web console')
+})
+
+test('a stop past this computer says where, and names the computers it cannot reach', () => {
+  const nameOf = (id) => ({ box: 'gpu-box', web: 'hetzner-1' })[id] ?? 'this computer'
+  const at = (...ids) => chatPlaces(ids.map((executor) => ({ executor })), { thisDevice: 'me', nameOf })
+  assert.equal(placesAside(at(null, 'me'), 2), '', 'nothing to add while it is all here')
+  assert.equal(placesAside(at('box'), 1), 'It runs on gpu-box.')
+  assert.equal(placesAside(at(null, 'box', 'web', 'box'), 4), 'They run on this computer, gpu-box, and hetzner-1.')
+  assert.equal(unreachableAside(1, ['gpu-box']), 'One more is on gpu-box, which cannot be reached, and will not be stopped.')
+  assert.equal(
+    stopSummary({ stopped: 1, unreachable: 2, unreachableOn: ['gpu-box', 'hetzner-1'] }),
+    'Stopped 1. Two are on gpu-box and hetzner-1, which cannot be reached, so they were not stopped.',
+  )
 })
 
 test('it says stopping first, then settles', () => {

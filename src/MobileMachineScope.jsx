@@ -70,7 +70,7 @@ export function scopeRemoteApi(base, targetId, apiFor) {
   return scoped
 }
 
-function RemoteMachineProvider({ targetId, withPlugins, children }) {
+export function RemoteMachineProvider({ targetId, withPlugins, children }) {
   const parent = useConsole()
   const {
     apiFor: parentApiFor,

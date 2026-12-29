@@ -12,6 +12,7 @@ import NewChat from '../NewChat.jsx'
 import ChatView from '../ChatView.jsx'
 import PluginsView from '../PluginsView.jsx'
 import { usePluginUpdateChecks } from '../PluginUpdates.jsx'
+import { useWaitingMessages } from '../use-waiting-messages.js'
 import AutomationsView from '../AutomationsView.jsx'
 import BoardView from '../BoardView.jsx'
 import { boardStartSeed } from '../board.js'
@@ -97,6 +98,7 @@ import WebMachinesView from './WebMachinesView.jsx'
 import { workspaceMachine } from './workspace-route.js'
 import DeviceScopePicker from './DeviceScopePicker.jsx'
 import { defaultMachine, machinePickerItems } from '../cloud.js'
+import { PageMachine, PageMachineContent } from '../PageMachine.jsx'
 import WebAccountView from './WebAccountView.jsx'
 import TeamsView, { useTeams } from '../TeamsView.jsx'
 import { webTeamsRequest } from './teams-api.js'
@@ -111,6 +113,7 @@ import 'katex/dist/katex.min.css'
 import { FEATURES, FeatureShortcuts, FeatureView, featureById, isFeatureView } from '../features/index.jsx'
 import './web-shell.css'
 
+const NO_MACHINES = []
 const STATIC_VIEWS = [
   'new',
   'board',
@@ -188,6 +191,8 @@ function Shell({
     archived,
     automations,
     capabilities,
+    capabilitiesFor,
+    lastCapabilities,
     projects,
     thisDevice,
     ensureChat,
@@ -212,6 +217,7 @@ function Shell({
   useBotNames({ sessions, apiFor, thisDevice, ready: !paired && sessionsAnswered })
 
   usePluginUpdateChecks()
+  useWaitingMessages()
   const scopedDevice = workspaceMachine(devices, deviceScope)
   const unavailable = devicesAnswered && deviceScope && !scopedDevice?.online
   const activeMachineName =
@@ -645,6 +651,16 @@ function Shell({
     if (id) setMachineId(id)
     go('new')
   }
+  // The same from a computer's heading in the sidebar: the page stays on the
+  // computer it is looking at.
+  const newChatOnMachine = (id, { addProject = false } = {}) => {
+    if (addProject) setAddProjectOpen({ target: id })
+    openSeed({ target: id })
+  }
+  const openMachine = (id) => {
+    setOpenDevice({ id, nonce: Date.now() })
+    goView('machines')
+  }
   const chooseMachine = (id) => {
     if (!paired) { onWorkspaceChange(id); return }
     setPresetProject(null)
@@ -887,7 +903,7 @@ function Shell({
     go('new')
   }
 
-  const launchPromptInNewChat = (prompt, { harnessId = null, model = null, project = null } = {}) => {
+  const launchPromptInNewChat = (prompt, { harnessId = null, model = null, project = null, place = null } = {}) => {
     const primaryLeaf = leaves(layout.root).find((p) => p.view === null)
     const leafId = primaryLeaf?.id ?? layout.focus
     const scope = primaryLeaf ? paneScopeOf(primaryLeaf) : composerScope
@@ -900,7 +916,9 @@ function Shell({
       : null
     setPresetProject(project ? { id: project.id, target: project.machine, nonce: Date.now(), leafId } : null)
     setSetupSeed(
-      allowedApp
+      place ? {
+        nonce: Date.now(), leafId, target: place.machine ?? machineId, workspace: place.workspace, ...(place.projectId ? { projectId: place.projectId } : {}),
+      } : allowedApp
         ? {
             nonce: Date.now(),
             leafId,
@@ -916,13 +934,25 @@ function Shell({
 
   const newChatWithSetup = (chatId) => {
     const record = chats?.[chatId] ?? (sessions ?? []).find((s) => s.id === chatId) ?? null
-    const setup = chatSetup(record, {
-      harnesses: (capabilities?.harnesses ?? []).filter(pickable),
-      projects: projects ?? [],
-      thisDevice: machineId ?? thisDevice,
-    })
-    if (!canSeedChat(setup)) return
-    setSetupSeed({ nonce: Date.now(), ...setup, target: record?.executor ?? machineId, leafId: primaryLeafId })
+    const open = (caps) => {
+      const setup = chatSetup(record, {
+        harnesses: (caps?.harnesses ?? []).filter(pickable),
+        projects: projects ?? [],
+        thisDevice: machineId ?? thisDevice,
+      })
+      // A machine that did not answer still opens, where the page says so.
+      if (canSeedChat(setup) || !caps) openSeed(setup)
+    }
+    // The Apps are the chat's own machine's.
+    const machine = record?.executor && record.executor !== machineId ? record.executor : null
+    const known = machine ? lastCapabilities(machine) : capabilities
+    if (known || !machine) open(known)
+    else void capabilitiesFor(machine).then(open)
+  }
+  // A New chat that opens with what `setup` names, on this machine unless it names another.
+  const openSeed = (setup) => {
+    setPresetProject(null)
+    setSetupSeed({ nonce: Date.now(), target: machineId, ...setup, leafId: primaryLeafId })
     if (!singlePane) focusPrimary()
     go('new')
   }
@@ -930,6 +960,10 @@ function Shell({
   const appRequestRef = useRef(null)
   appRequestRef.current = (kind, payload) => {
     if (kind === 'view' && payload.id) goView(payload.id)
+    else if (kind === 'files') {
+      if (payload.machine && payload.machine !== machineId) setMachineId(payload.machine)
+      goView('files')
+    } else if (kind === 'machine') openMachine(payload.id ?? machineId)
     else if (kind === 'leave-chat' && payload.chatId) leaveChat(payload.chatId)
     else if (kind === 'new-chat' && payload.chatId) newChatWithSetup(payload.chatId)
     else if (kind === 'open-chat' && payload.chatId) {
@@ -995,6 +1029,7 @@ function Shell({
       const record = focusedChatId ? (chats?.[focusedChatId] ?? (sessions ?? []).find((s) => s.id === focusedChatId)) : null
       const setup = record ? chatSetup(record, { projects: projects ?? [], thisDevice: machineId ?? thisDevice }) : null
       if (setup?.projectId) openProject(setup.projectId, record?.executor ?? machineId)
+      else if (setup?.workspace) openSeed(setup)
       else openInFocus('new')
     },
     full,
@@ -1072,21 +1107,34 @@ function Shell({
       onClose={inPopup ? () => setPopup(null) : null} />
   )
 
+  // The pages about one machine follow the computer this page is connected to,
+  // and choosing another there connects to it, as in Bots.
+  const aboutMachine = (page) => (
+    <PageMachine machines={paired || deviceScope ? NO_MACHINES : computers} machine={machineId} onMachine={setMachineId} scoped={false}>
+      {page}
+    </PageMachine>
+  )
+
   const primaryStaticView = () => {
     if (view === 'skills' || view === 'plugins') {
-      return (
+      return aboutMachine(
         <SkillsPluginsPage view={view} onSelect={goView}>
-          {view === 'plugins' ? <PluginsView /> :
-            <SkillsView searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />}
-        </SkillsPluginsPage>
+          <PageMachineContent>
+            {view === 'plugins' ? <PluginsView key={machineId} /> :
+              <SkillsView key={machineId} searchTarget={searchTarget?.view === 'skills' ? searchTarget : null} />}
+          </PageMachineContent>
+        </SkillsPluginsPage>,
       )
     }
     if (view === 'automations') {
-      return (
-        <AutomationsView
-          onOpenChat={openInFocus}
-          searchTarget={searchTarget?.view === 'automations' ? searchTarget : null}
-        />
+      return aboutMachine(
+        <PageMachineContent frame="automations">
+          <AutomationsView
+            key={machineId}
+            onOpenChat={openInFocus}
+            searchTarget={searchTarget?.view === 'automations' ? searchTarget : null}
+          />
+        </PageMachineContent>,
       )
     }
     if (view === 'board') {
@@ -1205,6 +1253,7 @@ function Shell({
         />
       )
     }
+    if (view === 'files') return aboutMachine(featureContent(view))
     if (isFeatureView(view)) return featureContent(view)
     return null
   }
@@ -1343,6 +1392,8 @@ function Shell({
         canSplitChat={singlePane ? null : canSplitChat}
         onAddProject={paired ? null : addProject}
         onNewChatIn={openProject}
+        onNewChatOn={paired ? null : newChatOnMachine}
+        onOpenMachine={paired ? null : openMachine}
         onReveal={() => setSidebarOpen(true)}
         searchMode={sidebarSearchMode}
         tools={sidebarTools}
@@ -1583,14 +1634,11 @@ function Shell({
               workspaceActions={!paired}
               messagesFrom={paired ? 'open' : 'machines'}
               stopsEverywhere
+              everyProject={!paired}
+              web
               onOpenProject={openProject}
               onOpenMachine={
-                paired
-                  ? null
-                  : (id) => {
-                      setOpenDevice({ id, nonce: Date.now() })
-                      goView('machines')
-                    }
+                paired ? null : openMachine
               }
               onRace={paired ? null : () => setRacing(true)}
               raceFree={freePanes(layout)}

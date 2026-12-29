@@ -179,7 +179,7 @@ export default function ChatHeader({
   const inPane = paneSlot !== undefined
   // The bar of a pane says the project and the status itself. The App has its
   // mark beside the name, so its word is only needed to say where it runs.
-  const details = metaItems(chat, { app, device, gitPlace, account, shared }).filter(({ kind }) => stacked || kind === 'account' || kind === 'shared'
+  const details = metaItems(chat, { app, device, gitPlace, account, shared, away: access === 'offline' || access === 'cut-off' }).filter(({ kind }) => stacked || kind === 'account' || kind === 'shared'
     || (kind === 'app' ? Boolean(device) : !inPane || kind === 'branch'))
   // A phone's one line has no room for the App's word beside its machine, and
   // the message box shows the App anyway. A shared chat says so before its branch.

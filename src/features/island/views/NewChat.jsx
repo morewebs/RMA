@@ -6,6 +6,7 @@ import { attachments, removeAttachment } from '../../../attachments.js'
 import { HarnessMark } from '../../../brand-marks.jsx'
 import { takesPictures } from '../../../composer-attachments.js'
 import { takeFiles } from '../../../document-input.js'
+import { machinePickerItems, machinesKnown } from '../../../cloud.js'
 import { errorCopy } from '../../../error-copy.js'
 import { pickable } from '../../../harness-manager.js'
 import { appTag, harnessLabel } from '../../../harness-names.js'
@@ -23,11 +24,17 @@ import { useAnchoredPicker } from '../../../use-anchored-picker.js'
 import { fileFrom } from '../chat-files.js'
 import { shell } from '../island-ipc.js'
 import { firstMessage, startChat, startPermission, submitChat } from '../newchat.js'
-import { folderItems, projectName, recentProjects } from '../projects.js'
+import { folderItems, placeKey, placeOf, projectName, recentPlaces } from '../projects.js'
 import { dropError } from '../upload.js'
 
 const LAST = 'openremote-island-folder'
 const CHOOSE = 'choose'
+// The other Machines as they were last seen, so the card opens with them. Null
+// until they are known.
+let seenMachines = null
+// How soon to ask again, before and after they are known.
+const ASK_MS = 1500
+const LOOK_MS = 10_000
 // The two that have a terminal of their own to run in; Windows alone for now.
 const TERMINAL_APPS = ['claude', 'codex']
 const HAS_TERMINAL = hasTauri && typeof navigator !== 'undefined' && /Win/i.test(navigator.platform)
@@ -68,8 +75,10 @@ function useDroppedFile(file, onDraft) {
  * wrong and whether it is on its way.
  */
 export default function NewChat({ api, sessions, draft, onDraft, onSettle, onStarted, onMenu, onDialog, onKeyboard, onTyping }) {
-  const [apps, setApps] = useState(null)
+  // The Apps of each Machine asked, by its id: '' is this one.
+  const [appsOf, setAppsOf] = useState({})
   const [projects, setProjects] = useState([])
+  const [machines, setMachines] = useState(seenMachines)
   const menus = useAnchoredPicker('island-new')
   const sending = useRef(false)
   const field = useRef(null)
@@ -80,11 +89,27 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
   useDroppedFile(file, onDraft)
 
   useEffect(() => {
+    if (!api) return undefined
     let gone = false
-    api?.capabilities().then((res) => { if (!gone) setApps((res?.harnesses ?? []).filter(pickable)) },
-      (err) => { if (!gone) setError(errorCopy(err)) })
-    api?.projects().then((list) => { if (!gone) setProjects(list) }, () => {})
-    return () => { gone = true }
+    let timer
+    api.projects().then((list) => { if (!gone) setProjects(list) }, () => {})
+    // The other Machines a chat can start on. Signed out, there are none.
+    const ask = async () => {
+      let known = false
+      try {
+        const [cloud, answer] = await Promise.all([api.cloud(), api.cloudDevices()])
+        known = machinesKnown(cloud, answer?.devices)
+        if (known) seenMachines = machinePickerItems(answer?.devices, cloud?.device?.id).filter(({ id }) => id)
+      } catch { /* Asked again. */ }
+      if (gone) return
+      if (known) setMachines(seenMachines)
+      timer = setTimeout(ask, known ? LOOK_MS : ASK_MS)
+    }
+    void ask()
+    return () => {
+      gone = true
+      clearTimeout(timer)
+    }
   }, [api])
 
   const menuOpen = menus.isOpen('app') || menus.isOpen('folder')
@@ -92,22 +117,38 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
   useEffect(() => () => onMenu(false), [onMenu])
 
   const newChats = { start: loadStart(), setups: loadPresets(), permissions: loadPermission() }
+  const folders = recentPlaces({
+    last: placeOf(localStorage.getItem(LAST)), sessions, recents: loadRecentWorkspaces(), projects, machines,
+  })
+  const folder = draft.folder ?? folders[0] ?? null
+  const machine = folder?.machine ?? null
+  const there = machine ? machines?.find(({ id }) => id === machine) ?? null : null
+  const machineName = there?.name ?? null
+  // Whether the folder's Machine can start a chat now.
+  const canStart = !machine || Boolean(there?.online)
+  const apps = appsOf[machine ?? ''] ?? null
+  useEffect(() => {
+    if (!canStart) return undefined
+    let gone = false
+    api?.device(machine).capabilities().then((res) => {
+      if (!gone) setAppsOf((all) => ({ ...all, [machine ?? '']: (res?.harnesses ?? []).filter(pickable) }))
+    }, (err) => { if (!gone) setError(errorCopy(err)) })
+    return () => { gone = true }
+  }, [api, machine, canStart])
+
   const row = apps?.find((h) => h.id === draft.harness)
     ?? apps?.find((h) => h.id === resolveStart({ ...newChats, apps }).harness) ?? apps?.[0]
   // The island has no permission control, so it says what the chat may do.
   const mode = row && permissionModeItems(row.permission_modes).length
     ? startPermission(row, newChats) ?? row.default_permission ?? null : null
-  const folders = recentProjects({
-    last: localStorage.getItem(LAST), sessions, recents: loadRecentWorkspaces(), projects,
-  })
-  const folder = draft.folder ?? folders[0] ?? null
 
   const choose = async () => {
     onDialog(true)
     try {
       const picked = await pickFolder(t('Choose a folder'))
-      if (picked) onDraft({ folder: picked })
-      return picked ?? null
+      const place = placeOf(picked)
+      if (place) onDraft({ folder: place })
+      return place
     } catch (err) {
       setError(errorCopy(err))
       return null
@@ -119,7 +160,7 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
   }
 
   // It can land after the card has gone, so the island keeps the answer.
-  const start = async (workspace) => {
+  const start = async (place) => {
     const held = file ? attachments(attachKey(file)) : []
     const message = firstMessage(draft.text, file, held, {
       problem: draft.fileProblem, images: takesPictures(row, row.id), app: harnessLabel(row),
@@ -128,9 +169,9 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
     onDraft({ sending: true })
     try {
       const id = await startChat(api, {
-        harness: row.id, workspace, row, newChats, chatId: draft.chatId, onCreated: rememberLast, ...message,
+        harness: row.id, workspace: place.path, machine: place.machine, row, newChats, chatId: draft.chatId, onCreated: rememberLast, ...message,
       })
-      localStorage.setItem(LAST, workspace)
+      localStorage.setItem(LAST, placeKey(place))
       for (const { id: taken } of held) removeAttachment(attachKey(file), taken)
       onStarted(row.id, id)
     } catch (err) {
@@ -142,7 +183,7 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
 
   const submit = async (event) => {
     event?.preventDefault()
-    if (sending.current || busy || !row || !api) return
+    if (sending.current || busy || !row || !api || !canStart) return
     sending.current = true
     setError(null)
     try {
@@ -158,11 +199,11 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
     sending.current = true
     setError(null)
     try {
-      const workspace = folder ?? await choose()
-      if (!workspace) return
+      const place = folder ?? await choose()
+      if (!place) return
       onDraft({ sending: true })
-      await shell.runInTerminal(row.id, workspace, draft.text)
-      localStorage.setItem(LAST, workspace)
+      await shell.runInTerminal(row.id, place.path, draft.text)
+      localStorage.setItem(LAST, placeKey(place))
       onStarted(row.id)
     } catch {
       onSettle({ error: t("Couldn't open a terminal in this folder.") })
@@ -170,10 +211,10 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
       sending.current = false
     }
   }
-  const terminal = HAS_TERMINAL && TERMINAL_APPS.includes(row?.id) && !file && !draft.chatId
+  const terminal = HAS_TERMINAL && TERMINAL_APPS.includes(row?.id) && !file && !draft.chatId && !machine
 
   const rows = [
-    ...folderItems(folders),
+    ...folderItems(folders, machines ?? []),
     ...(canPickFolder ? [{ id: CHOOSE, name: t('Choose a folder') }] : []),
   ]
 
@@ -183,12 +224,13 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
         <button type="button" className="isl-text-button" disabled={!row || Boolean(draft.chatId)}
           aria-label={t('App')} {...menus.trigger('app')}>
           {row && <HarnessMark harness={row.id} size={12} />}
-          <span>{row ? harnessLabel(row) : apps ? t('No App is ready') : t('Loading')}</span>
+          <span>{row ? harnessLabel(row) : apps ? t('No App is ready') : there && !canStart ? t('App') : t('Loading')}</span>
           <CaretDown aria-hidden="true" />
         </button>
         <button type="button" className="isl-text-button isl-folder" disabled={Boolean(draft.chatId)}
-          aria-label={t('Folder')} title={privacy ? undefined : folder ?? undefined} {...menus.trigger('folder')}>
-          <span className="pv">{folder ? projectName(folder) : t('Choose a folder')}</span>
+          aria-label={t('Folder')} title={privacy ? undefined : folder?.path} {...menus.trigger('folder')}>
+          <span className="pv">{!folder ? t('Choose a folder')
+            : machineName ? t('{folder} on {machine}', { folder: projectName(folder.path), machine: machineName }) : projectName(folder.path)}</span>
           <CaretDown aria-hidden="true" />
         </button>
         {file && (
@@ -215,15 +257,15 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
             {t('Run in my terminal')}
           </button>
         )}
-        <button type="submit" className="isl-text-button isl-primary" disabled={busy || !row || !draft.text.trim()}>
+        <button type="submit" className="isl-text-button isl-primary" disabled={busy || !row || !canStart || !draft.text.trim()}>
           {busy ? t('Starting') : t('Start')}
         </button>
       </div>
       <div className={`isl-hint${error ? ' is-error' : ''}`} role={error ? 'alert' : undefined}>
-        {error ?? (mode
-          ? <>{t('Starts the chat on this Machine. Permission:')} <span className={canonicalPermissionId(mode) === 'bypass_permissions' ? 'isl-full' : undefined}>
+        {error ?? (there && !canStart ? t('{machine} is offline. Choose another folder, or wait for it.', { machine: machineName }) : mode
+          ? <>{machine ? t('Permission:') : t('Starts the chat on this Machine. Permission:')} <span className={canonicalPermissionId(mode) === 'bypass_permissions' ? 'isl-full' : undefined}>
               {permissionModeLabel(row.permission_modes, mode)}</span></>
-          : t('Starts the chat on this Machine with your new chat settings.'))}
+          : machine ? t('Starts with your new chat settings.') : t('Starts the chat on this Machine with your new chat settings.'))}
       </div>
       {menus.isOpen('app') && (
         <PickerMenu portal compact hideSearch className="isl-menu" label={t('App')} groups={null} selectedId={row?.id}
@@ -231,13 +273,13 @@ export default function NewChat({ api, sessions, draft, onDraft, onSettle, onSta
           onChoose={(harness) => { onDraft({ harness }); menus.close() }} {...menus.menu} align="left" />
       )}
       {menus.isOpen('folder') && (
-        <PickerMenu portal compact hideSearch wide label={t('Folder')} groups={null} selectedId={folder}
+        <PickerMenu portal compact hideSearch wide label={t('Folder')} groups={null} selectedId={placeKey(folder)}
           className="isl-folder-menu isl-menu" items={rows}
           renderSubline={(item) => item.path && <span className="isl-folder-path pv">{item.path}</span>}
           onChoose={(id) => {
             menus.close()
             if (id === CHOOSE) choose()
-            else onDraft({ folder: id })
+            else onDraft({ folder: placeOf(id) })
           }} {...menus.menu} align="left" />
       )}
     </form>

@@ -30,7 +30,7 @@ const viewTerms = {
 export const SEARCH_SCOPES = [
   { id: 'all', label: 'All' },
   { id: 'chats', label: 'Chats', sections: ['Chats', 'Archived chats', 'Messages'] },
-  { id: 'workspace', label: 'Workspace', sections: ['Views', 'Projects', 'Machines', 'Board tasks', 'Bots', 'Skills', 'Automations'] },
+  { id: 'workspace', label: 'Workspace', sections: ['Views', 'Projects', 'Files', 'Machines', 'Board tasks', 'Bots', 'Skills', 'Automations'] },
   { id: 'settings', label: 'Settings', sections: ['Settings'] },
   { id: 'browser', label: 'Browser', sections: ['Browser'] },
   { id: 'commands', label: 'Commands', sections: ['Actions', 'Rules'] },

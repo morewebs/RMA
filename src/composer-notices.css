@@ -14,7 +14,8 @@
 .is-mobile .cv-notice-more { min-width: 32px; }
 
 /* A message that is held: its own words, then what became of it. */
-.cv-held { display: grid; min-width: min(100%, 12em); flex-basis: 0; }
+.cv-strip .cv-notice:has(> .cv-held) { flex-wrap: nowrap; }
+.cv-held { display: grid; }
 .cv-held-words { overflow: hidden; color: var(--text-1); text-overflow: ellipsis; white-space: nowrap; }
 
 .is-mobile .cv-strip { margin-inline: -12px; }

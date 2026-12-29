@@ -10,7 +10,7 @@ import { currentView } from './moved-views.js'
 test('secondary tools live in Work or Setup and every destination is unique', () => {
   const [work, setup] = SIDEBAR_TOOL_GROUPS
   assert.equal(work.label, 'Work')
-  assert.deepEqual(work.items.map(({ id }) => id), ['board', 'issues'])
+  assert.deepEqual(work.items.map(({ id }) => id), ['board', 'issues', 'files'])
   assert.equal(setup.label, 'Setup')
   assert.deepEqual(setup.items.map(({ id }) => id), ['automations', 'skills', 'plugins'])
   for (const { id } of [...work.items, ...setup.items]) assert.equal(isSidebarTool(id), true)

@@ -207,6 +207,12 @@ impl Fence {
         hidden
     }
 
+    /// Whether a private folder is at `real` or somewhere in it.
+    pub fn has_private(&self, real: &Path) -> bool {
+        let at = key(real);
+        self.private.iter().any(|dir| dir.starts_with(&at))
+    }
+
     /// Whether a walk from `root` could meet a private folder at all.
     pub fn matters_below(&self, root: &Path) -> bool {
         let below = key(root);
@@ -289,7 +295,7 @@ pub(super) fn explain(path: &Path, error: &io::Error) -> String {
 }
 
 /// Windows: another program holds the file.
-fn busy(error: &io::Error) -> bool {
+pub(super) fn busy(error: &io::Error) -> bool {
     cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
 }
 

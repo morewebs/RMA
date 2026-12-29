@@ -17,9 +17,9 @@
 //
 // The folder travels as the project that holds it, because New chat picks a
 // project rather than a raw path (NewChat.jsx derives its workspace from the
-// chosen project). A folder no registered project holds is not seeded at all,
-// and neither is one from a chat that ran on another computer: that folder is
-// that machine's, and this one would not find it.
+// chosen project). A folder no registered project holds is not seeded at all.
+// A chat that ran on another computer names that computer and its folder
+// instead: only that computer knows which project holds it.
 
 import { carriedPermissionWord } from './permission-modes.js'
 import { text } from './shape.js'
@@ -36,7 +36,9 @@ import { text } from './shape.js'
 /// - `permission`: the record's approval word, only when the harness still
 ///   lists it;
 /// - `projectId`: the registered project whose folder is the chat's workspace,
-///   when the chat ran on this computer.
+///   when the chat ran on this computer;
+/// - `target` and `workspace`: the computer a chat ran on when it was another
+///   one, and its folder there, which New chat finds among that one's projects.
 ///
 /// Every field is optional: an absent key means "let New chat keep its own",
 /// not "use a default". The caller passes what it knows and reads what came
@@ -66,11 +68,14 @@ export function chatSetup(record, { harnesses = [], projects = [], thisDevice = 
     if (permission) setup.permission = permission
   }
 
-  // A synced chat can have run on another device (Cloud); its folder is not
-  // this computer's to open. No executor means the chat lives here.
+  // A synced chat can have run on another device (Cloud). No executor means the
+  // chat lives here.
   const ranHere = !record.executor || !thisDevice || record.executor === thisDevice
   const workspace = text(record.workspace).trim()
-  if (ranHere && workspace) {
+  if (!ranHere) {
+    setup.target = record.executor
+    if (workspace) setup.workspace = workspace
+  } else if (workspace) {
     const project = (projects ?? []).find(
       (p) => Array.isArray(p?.folders) && p.folders.includes(workspace),
     )

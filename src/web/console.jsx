@@ -35,6 +35,8 @@ import { firstMessageDelivery } from '../first-message.js'
 import { useConnections } from '../models/use-connections.js'
 import { relayAppSignIn } from '../app-signin.js'
 import { useTitling } from '../use-titling.js'
+import { machineProjectsChanged } from '../use-machine-projects.js'
+import { waitingMessages } from '../waiting-messages.js'
 import { workspaceMachine, workspaceSummaries } from './workspace-route.js'
 
 const NO_PLUGINS = { builtin: [], installed: [], found: [], global_pending: [] }
@@ -94,6 +96,8 @@ export function WebConsoleProvider({
   const [machinesAnswered, setMachinesAnswered] = useState(Boolean(pairedMachine))
   const [projects, setProjects] = useState([])
   const [projectsAnswered, setProjectsAnswered] = useState(false)
+  // Whose list `projects` is: another computer's stays until the new one answers.
+  const [projectsMachine, setProjectsMachine] = useState(null)
   const [plugins, setPlugins] = useState(NO_PLUGINS)
   const [marketplaces, setMarketplaces] = useState([])
   const [catalog, setCatalog] = useState(EMPTY_CATALOG)
@@ -652,6 +656,7 @@ export function WebConsoleProvider({
       const list = await apiFor(targetMachine).projects()
       if (!alive.current || machineRef.current !== targetMachine) return
       setProjects(Array.isArray(list) ? list : [])
+      setProjectsMachine(targetMachine)
       setProjectsAnswered(true)
     } catch {
       if (alive.current && machineRef.current === targetMachine) setProjectsAnswered(true)
@@ -1134,6 +1139,7 @@ export function WebConsoleProvider({
     async (id) => {
       if (pairedMachine) return UNAVAILABLE()
       const forget = (ids) => {
+        waitingMessages.dropChats(ids)
         for (const one of ids) {
           chatPolls.current.get(one)?.stop()
           chatPolls.current.delete(one)
@@ -1293,6 +1299,7 @@ export function WebConsoleProvider({
     async (folders, { deviceId = null } = {}) => {
       const targetDevice = deviceId ?? machineRef.current
       const project = await apiFor(targetDevice).createProject({ folders })
+      machineProjectsChanged(targetDevice)
       if (targetDevice === machineRef.current) await refreshProjects()
       return project
     },
@@ -1303,6 +1310,7 @@ export function WebConsoleProvider({
     async (projectId, deviceId = null) => {
       const targetDevice = deviceId ?? machineRef.current
       await apiFor(targetDevice).removeProject(projectId)
+      machineProjectsChanged(targetDevice)
       if (targetDevice === machineRef.current) await refreshProjects()
     },
     [apiFor, refreshProjects],
@@ -1608,6 +1616,7 @@ export function WebConsoleProvider({
       automationsAnswered,
       automationsError,
       projectsAnswered,
+      projectsMachine,
       devicesAnswered,
       machineLoading,
       machineError,
@@ -1735,6 +1744,7 @@ export function WebConsoleProvider({
       automationsAnswered,
       automationsError,
       projectsAnswered,
+      projectsMachine,
       devicesAnswered,
       machineLoading,
       machineError,

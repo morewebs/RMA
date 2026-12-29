@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-298 rows: 5 Sync, 240 Machine, 49 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+319 rows: 5 Sync, 261 Machine, 49 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier
@@ -85,6 +85,27 @@ sessions.
 | `POST /machine/restart` | Machine | start RMA here again, which stops the chats that work here | restart the computer or another program. 409 where nothing would start RMA again |
 | `GET /machine/log` | Machine | read the last 64 KB of what RMA wrote to its own log here, with known secrets taken out | read any other file. Private chats' ids are taken out, as in the other logs |
 | `PUT /machine/name` | Machine | change this computer's name in the account, 1 to 64 characters | change its system's host name, or another device |
+| `GET /machine/files/places` | Machine | name this computer's home folder, its Desktop, Documents and Downloads, and its disks | read what is in them |
+| `GET /machine/files/list` | Machine | list a folder: names, sizes, times and which are links, up to 10,000 entries | list RMA's own data folder, which holds its keys, or read a file. That folder is refused on every row below too, whatever link leads to it, and is not shown in its parent |
+| `GET /machine/files/about` | Machine | read one file's or folder's size, time and whether it can be written | read what is in it |
+| `GET /machine/files/read` | Machine | read up to 1 MB of a file, from any place in it, with the rights of the account RMA runs in | read what that account may not. A file that changed since the reader began is refused, so the parts are never those of two files |
+| `GET /machine/files/text` | Machine | read a text file of up to 2 MB | read a file that is not text |
+| `PUT /machine/files/text` | Machine | save a text file, over what the console last read of it | overwrite a file that something else changed meanwhile, unless the person chose to (409). Written to the audit log |
+| `GET /machine/files/find` | Machine | search names, or lines of text, under a folder for up to 12 seconds, 200 results at most | search RMA's own data folder |
+| `GET /machine/files/changes` | Machine | read which entries of a folder git calls changed | run a hook or a program the repository names: git is started with both off |
+| `POST /machine/files/create` | Machine | make an empty file or a folder | replace anything. Written to the audit log |
+| `POST /machine/files/rename` | Machine | rename a file or a folder | replace anything, or rename the home folder or one that holds RMA's data. Written to the audit log |
+| `POST /machine/files/copy` | Machine | copy files and folders on this computer | replace anything: a taken name gets a number. Written to the audit log |
+| `POST /machine/files/move` | Machine | move files and folders on this computer | replace anything, or move the home folder or one that holds RMA's data. Written to the audit log |
+| `POST /machine/files/delete` | Machine | move files and folders to RMA's bin, where they stay for 30 days, or delete them at once when asked to, which a disk without room for a bin needs | delete the home folder, a disk, or a folder that holds RMA's data. Written to the audit log |
+| `GET /machine/files/work/{id}` | Machine | read how far a copy, a move, a delete or a restore is | see anything else this computer does |
+| `DELETE /machine/files/work/{id}` | Machine | stop one | undo what it did: a half-made copy is taken away, and what was moved stays moved |
+| `GET /machine/files/bin` | Machine | list what is in the bin: names, where they were and when they were deleted | read them |
+| `DELETE /machine/files/bin` | Machine | delete what is in the bin for good | delete anything else. Written to the audit log |
+| `POST /machine/files/bin/{id}/restore` | Machine | put back what one press deleted | replace anything: a taken name gets a number. Written to the audit log |
+| `GET /machine/files/upload` | Machine | read how much of an upload arrived, to go on from there | read what arrived |
+| `PUT /machine/files/upload` | Machine | send one part of a file, up to 1 MB. The file gets its name when the last part is in | replace a file, unless the person chose to (409). Written to the audit log when it is whole |
+| `DELETE /machine/files/upload` | Machine | give up an upload, which deletes what arrived | delete anything else |
 | `GET /harnesses/{id}/models` | Machine | make this machine probe a harness for its model list (the probe starts the harness CLI briefly) | choose a model, or talk to a harness that is not installed |
 | `POST /harnesses/{id}/catalog/refresh` | Machine | refresh a plugin harness's model catalog on this machine | refresh a harness that is not installed |
 | `GET /harnesses/{id}/settings` | Machine | read an App's native configuration (providers, models, compaction, permissions) and sanitized auth metadata | read API keys, OAuth tokens, or sensitive headers (returned as redacted placeholders) |

@@ -16,8 +16,17 @@
   border-bottom: 1px solid var(--line);
 }
 
+.skills-plugins-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 32px;
+  margin-bottom: 8px;
+}
+
 .skills-plugins-head h1 {
-  margin: 0 0 10px;
+  margin: 0;
   font: 600 24px/30px var(--font-sans);
   letter-spacing: -.02em;
 }
@@ -27,7 +36,7 @@
   gap: 22px;
 }
 
-.skills-plugins-head button {
+.skills-plugins-head nav button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -41,11 +50,11 @@
   color: var(--text-2);
 }
 
-.skills-plugins-head button:hover {
+.skills-plugins-head nav button:hover {
   color: var(--text-1);
 }
 
-.skills-plugins-head button[aria-current] {
+.skills-plugins-head nav button[aria-current] {
   border-color: var(--text-accent);
   color: var(--text-accent);
 }
@@ -229,7 +238,7 @@
 }
 
 @media (pointer: coarse) {
-  .skills-plugins-head button {
+  .skills-plugins-head nav button {
     height: 44px;
   }
 }

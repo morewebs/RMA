@@ -6,7 +6,7 @@
 // Saving happens through `workspaceRef`, outside React state updaters.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CaretDown, CaretLeft, Desktop } from '@phosphor-icons/react'
+import { CaretLeft } from '@phosphor-icons/react'
 import BotConversation from './BotConversation.jsx'
 import BotCreate from './BotCreate.jsx'
 import BotDetails, { GroupDetails } from './BotDetails.jsx'
@@ -16,7 +16,7 @@ import BotImport from './BotImport.jsx'
 import BotList, { GroupFace } from './BotList.jsx'
 import BotQuestions, { FolderLimitNotice } from './BotQuestions.jsx'
 import BotTemplateGallery from './BotTemplateGallery.jsx'
-import PickerMenu from './PickerMenu.jsx'
+import MachinePicker from './MachinePicker.jsx'
 import {
   OWN_MACHINE, botScreen, botStatus, botsView, conversationKey, conversationsOf, currentConversation, groupIdOf, groupKey, isBackgroundRun,
   isGroupKey, landingBot, movedOrder, neighbourBot, onMachine, orderBots, parseBotsView, placesOf, runTitle, runWord, screenView, sessionsById,
@@ -30,7 +30,8 @@ import {
   promoteSuggestionToAutomation, replyToBotThread, saveLocalBotsState, slugifyBotId, toggleBotAutomation,
 } from './bots.js'
 import { openChanges } from './ChangesModal.jsx'
-import { errorCopy } from './error-copy.js'
+import { consoleError, errorCopy } from './error-copy.js'
+import { MachineAway } from './PageMachine.jsx'
 import { pickable } from './harness-manager.js'
 import { harnessLabel } from './harness-names.js'
 import { useShortcut } from './keyboard.jsx'
@@ -49,26 +50,7 @@ const NO_ROWS = []
 // A machine's bots as last read, so coming back shows them at once.
 const lastRead = new Map()
 const REREAD_AFTER = 500
-
-function MachinePicker({ machines, machine, onMachine: choose }) {
-  const [opener, setOpener] = useState(null)
-  const current = machines.find((each) => each.id === machine) ?? machines[0]
-  return (
-    <div className="bp-machine">
-      <button type="button" data-picker="bots-machine" aria-haspopup="listbox" aria-expanded={Boolean(opener)} title="Machine"
-        onClick={(event) => setOpener(opener ? null : event.currentTarget)}>
-        <Desktop size={14} aria-hidden="true" /><span className="pv">{current?.name}</span>
-        {current && !current.online && <small>Offline</small>}
-        <CaretDown size={11} aria-hidden="true" />
-      </button>
-      {opener && (
-        <PickerMenu label="Machine" portal opener={opener} hideSearch={machines.length < 8} selectedId={current?.id ?? ''}
-          items={machines.map(({ id, name, online }) => ({ id: id ?? '', name: online ? name : `${name} (offline)` }))}
-          onChoose={(id) => { setOpener(null); choose(id || null) }} onClose={() => setOpener(null)} />
-      )}
-    </div>
-  )
-}
+const TOO_OLD = 'this machine may need a newer RMA. Update it in Machines.'
 
 /// How long an address may name a chat no list carries before the bot's own
 /// conversation takes its place.
@@ -89,9 +71,10 @@ export default function BotsView({
 
   // ---- the bots ----
 
-  const client = useMemo(() => createBotsClient({ api }), [api])
+  // What this computer keeps for itself says nothing about another one's bots.
+  const client = useMemo(() => createBotsClient(machine ? { api, storage: null } : { api }), [api, machine])
   const vault = useMemo(() => ({ list: client.listSecretRefs, set: client.setSecret, remove: client.deleteSecret }), [client])
-  const [workspace, setWorkspace] = useState(() => lastRead.get(place) ?? loadLocalBotsState())
+  const [workspace, setWorkspace] = useState(() => lastRead.get(place) ?? (machine ? loadLocalBotsState(null) : loadLocalBotsState()))
   const [known, setKnown] = useState(() => lastRead.has(place))
   const workspaceRef = useRef(workspace)
   workspaceRef.current = workspace
@@ -113,6 +96,7 @@ export default function BotsView({
       const res = await client.list()
       // Something was saved meanwhile: this answer is from before it.
       if (saves.current !== before) return
+      if (machine && res.source === 'local-fallback') throw consoleError(TOO_OLD)
       commitWorkspace(res.workspace)
       setLoadError(null)
     } catch (err) {
@@ -120,7 +104,7 @@ export default function BotsView({
     } finally {
       setKnown(true)
     }
-  }, [client, commitWorkspace])
+  }, [client, commitWorkspace, machine])
   useEffect(() => { void read() }, [read])
 
   /// One saved change: its result becomes the workspace, its failure the one
@@ -129,6 +113,7 @@ export default function BotsView({
     saves.current += 1
     try {
       const res = await save(workspaceRef.current)
+      if (machine && res.source === 'local-fallback') throw consoleError(TOO_OLD)
       commitWorkspace(res.workspace, { saved: res.saved })
       setLoadError(null)
       return res
@@ -137,7 +122,7 @@ export default function BotsView({
       setLoadError(errorCopy(err))
       return null
     }
-  }, [commitWorkspace])
+  }, [commitWorkspace, machine])
 
   const saveBundle = useCallback(async (bundle) => {
     const id = bundle.config.id
@@ -412,7 +397,13 @@ export default function BotsView({
   const name = bot?.config.name ?? crew?.group.name ?? lost?.name ?? key ?? ''
   const face = crew ? <GroupFace bots={crew.members} /> : <BotFace botId={key ?? ''} avatar={bot?.config.avatar ?? lost?.avatar} dim={deleted || bot?.config.paused} />
   const status = exists ? statusOf(key, bot ? { questions: countNeedsYou(bot), paused: bot.config.paused || !bot.config.enabled } : {}) : null
-  const online = machines.find((each) => each.id === machine)?.online !== false
+  const atMachine = machine ? machines.find((each) => each.id === machine) : null
+  const online = !atMachine || atMachine.online !== false
+  // One that drops out while its page is open keeps the page: a form may be
+  // half filled in.
+  const [met, setMet] = useState(online)
+  if (online && !met) setMet(true)
+  const away = !met && !exists && !deleted
   // In a group, one limited bot limits all of it.
   const limits = (bot ? [bot] : crew?.members ?? NO_ROWS).map(({ config }) => {
     const notice = limitNotice(config, allHarnesses.find((app) => app.id === config.harness_id), harnessLabel(config.harness_id, allHarnesses) || config.harness_id, Boolean(config.backend && config.backend.kind !== 'local_app'), Boolean(crew))
@@ -484,13 +475,13 @@ export default function BotsView({
       onCheckWhatIf={client.checkWhatIf} onExportAuditCsv={client.exportAuditCsv} />
   ))
 
-  const banner = loadError ?? (storageWarning ? 'Could not write bots workspace to local storage. Changes stay only for this session.' : null)
+  const banner = away ? null : loadError ?? (storageWarning ? 'Could not write bots workspace to local storage. Changes stay only for this session.' : null)
   const list = (
     <BotList target={phone ? null : sidebarTarget} bots={botRows} groups={groupRows} active={key} screen={creating ? 'new' : screen}
       pending={!known && !botRows.length} hiddenCount={hiddenCount} showHidden={showHidden} onShowHidden={setShowHidden}
       onOpen={open} onScreen={(next) => onNavigate(screenView(next))} onImport={openImport} onBack={onLeave}
-      onReorder={reorder} onPin={togglePin} onPause={togglePause} onHide={toggleHide}
-      machinePicker={machines.length > 1 && chooseMachine ? <MachinePicker machines={machines} machine={machine} onMachine={chooseMachine} /> : null} />
+      onReorder={reorder} onPin={togglePin} onPause={togglePause} onHide={toggleHide} away={online ? null : `${atMachine.name} is offline`}
+      machinePicker={machines.length > 1 && chooseMachine ? <MachinePicker className="bp-machine" picker="bots-machine" machines={machines} machine={machine} onMachine={chooseMachine} /> : null} />
   )
   const page = (title, body) => (
     <div className="bp-page">
@@ -510,7 +501,8 @@ export default function BotsView({
   return (
     <div className="bots-view bp-view" data-own-head="">
       {(!phone || !inTalk) && (phone || sidebarTarget) && list}
-      {creating ? page('New bot', (
+      {away ? (!phone || inTalk) && page('Bots', <div className="bp-screen"><MachineAway name={atMachine.name} /></div>)
+        : creating ? page('New bot', (
         <BotCreate key={`${place}:${template?.id ?? ''}`} existingIds={existingIds} apps={allHarnesses} machine={machine} template={template} phone={phone}
           onCreate={saveBundle} onTemplates={() => onNavigate(screenView('templates'))} onImport={openImport} />
       )) : screen === 'templates' ? page('Templates', (

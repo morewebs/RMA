@@ -90,4 +90,10 @@ test('filterSkills, toggle, remove, and local fallback client behave cleanly', a
   const updated = await client.toggle('global-tdd', false, listed.skills)
   assert.equal(updated.source, 'local-fallback')
   assert.equal(updated.skills.find((s) => s.id === 'global-tdd').enabled, false)
+
+  // Another machine's page never shows or changes what this computer keeps.
+  const theirs = createSkillsClient({ api: missingApi, storage, own: false })
+  assert.deepEqual(await theirs.list(), { source: 'too-old', skills: [] })
+  await assert.rejects(theirs.toggle('global-tdd', true, listed.skills))
+  assert.deepEqual((await createSkillsClient({ storage, own: false }).list()).skills, [])
 })
