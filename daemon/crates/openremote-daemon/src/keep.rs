@@ -354,7 +354,12 @@ pub fn run(args: &[String], data_dir: &Path) -> ExitCode {
             Ended::Left(_) if run.trial.is_some() && place.record().trying.is_some() => {
                 place.go_back(data_dir);
             }
-            Ended::Left(Some(NOT_ENROLLED)) => break ExitCode::from(NOT_ENROLLED as u8),
+            // Only systemd can be told a code to stop at. The others start what
+            // failed again, and leave what ended well.
+            Ended::Left(Some(NOT_ENROLLED)) if cfg!(target_os = "linux") => {
+                break ExitCode::from(NOT_ENROLLED as u8);
+            }
+            Ended::Left(Some(NOT_ENROLLED)) => break ExitCode::SUCCESS,
             Ended::Left(_) => {
                 if started.elapsed() > RAN_WELL {
                     pause = FIRST_PAUSE;

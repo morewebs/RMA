@@ -415,7 +415,11 @@ fn status() -> ExitCode {
     let view = cloud.view();
     let (line, code) = status_line(cloud.enrolled(), view["account"]["email"].as_str());
     println!("{line}");
-    // A second line for the fact a person on a server cannot otherwise see.
+    // The installers read this one.
+    if let Some(device) = cloud.device_id().filter(|_| cloud.enrolled()) {
+        println!("Device: {device}");
+    }
+    // Another line for the fact a person on a server cannot otherwise see.
     // Enrolment is not reachability: a proxy that lets the registry through
     // but blocks the relay enrols fine and is never reachable, and the laptop
     // is the only place that would notice. The exit code stays about enrolment
