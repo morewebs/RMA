@@ -138,6 +138,8 @@ unix_hosts() {
     sudo tee -a /root/.ssh/authorized_keys < "$work/id.pub" > /dev/null
     sudo chmod 700 /root/.ssh
     sudo chmod 600 /root/.ssh/authorized_keys
+    # The runner's own folders are set for every user there. No server does that.
+    sudo sed -i '/^XDG_/d' /etc/environment
     sudo useradd --create-home --shell /bin/bash plain
     # A user without a password is locked, and sshd lets nobody locked in.
     sudo usermod -p '*' plain
