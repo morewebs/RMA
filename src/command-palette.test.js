@@ -127,7 +127,7 @@ test('global matches use the shared ranker, then groups follow their best match'
 
 test('messages come under everything else, with their words hidden in privacy mode', () => {
   const palette = source('CommandPalette.jsx')
-  assert.match(palette, /\[\.\.\.named, \{ label: 'Messages', items: messages \}\]/)
+  assert.match(palette, /const sections = \[\.\.\.named, \.\.\.\(upper\.current === 'messages' \? late\.reverse\(\) : late\)\]/)
   assert.match(palette, /className="kb-excerpt pv" dir="auto"/)
   assert.match(palette, /className=\{part\.named \? 'pv' : undefined\}/)
   // A browser has no daemon of its own: it asks each machine, and a paired one

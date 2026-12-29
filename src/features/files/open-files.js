@@ -5,10 +5,13 @@ import { requestApp } from '../../app-requests.js'
 
 const listeners = new Set()
 
-/** Opens the files of a chat, at `path` when there is one, with `line` in sight. */
-export function openChatFiles(chatId, path = null, line = null) {
+/**
+ * Opens the files of a chat, at `path` when there is one, with `line` in sight.
+ * `instead` runs when its machine turns out to be too old to have them.
+ */
+export function openChatFiles(chatId, path = null, line = null, instead = null) {
   let taken = false
-  for (const listener of listeners) taken = listener(chatId, path, line) || taken
+  for (const listener of listeners) taken = listener(chatId, path, line, instead) || taken
   return taken
 }
 

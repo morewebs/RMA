@@ -36,7 +36,8 @@ export default function RichReply({ item, chat, className }) {
   // In the chat's folder, beside the messages; alone where it has no file manager.
   const openFile = (address) => {
     const { path, line } = fileAddress(address)
-    if (!openChatFiles(chat.id, path, line)) setFile(address)
+    const alone = () => setFile(address)
+    if (!openChatFiles(chat.id, path, line, alone)) alone()
   }
 
   const onClick = (event) => {

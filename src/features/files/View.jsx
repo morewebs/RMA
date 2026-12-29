@@ -15,7 +15,7 @@ import { closest, samePath } from './paths.js'
 import { useProjectFolders } from './use-projects.js'
 
 export default function FilesView({ web = false, onStartChat }) {
-  const { api: own, apiFor, cloud, devices, thisDevice, scopedMachine, machineId } = useConsole()
+  const { api: own, apiFor, cloud, devices, thisDevice, scopedMachine, machineId, addProject } = useConsole()
   const page = useContext(PageMachineContext)
   const phone = usePhoneLayout()
   // Null is the computer this console is connected to.
@@ -34,15 +34,20 @@ export default function FilesView({ web = false, onStartChat }) {
   const projects = useProjectFolders(api, machine.key, online)
   const wanted = useSyncExternalStore(onWanted, wantedFolder)
   const request = wanted?.path && (wanted.machine ?? mine ?? 'here') === machine.key ? wanted : null
-  const newChat = (folder) => {
-    const project = projects.find((each) => samePath(each.path, folder))
-    return { place: { machine: machine.id, ...(project ? { projectId: project.id } : {}), workspace: folder } }
+  // A chat works in a project's folder, so another folder becomes one. A chat
+  // of no project is in the home folder already.
+  const startIn = async (text, folder, home) => {
+    let project = projects.find((each) => samePath(each.path, folder))
+    if (!project && home && samePath(home, folder)) return onStartChat(text, { place: { machine: machine.id } })
+    project ??= (await api.projects()).find(({ folders }) => folders.some((held) => samePath(held, folder)))
+    project ??= await addProject([folder], { deviceId: machine.id })
+    onStartChat(text, { place: { machine: machine.id, projectId: project.id, workspace: folder } })
   }
   // Inside a project the chat gets the whole project.
   const chatFolder = (folder) => closest(projects, folder)?.path ?? folder
   return (
     <FileManager key={machine.key} api={api} apiFor={apiFor} machine={machine} machines={machines} projects={projects} account={cloud?.account?.id ?? null}
       phone={phone} request={request} picker={page && (phone ? <MachinePicker className="pm-pick" picker="files-machine" machines={page.machines} machine={id} onMachine={page.onMachine} /> : <PageMachinePicker />)} here={here} hereApi={hasTauri && !isMobile ? own : null}
-      workspaceOf={chatFolder} onAsk={(text, { folder }) => onStartChat(text, newChat(chatFolder(folder)))} onNewChat={(folder) => onStartChat(null, newChat(folder))} />
+      workspaceOf={chatFolder} onAsk={(text, { folder, home }) => startIn(text, chatFolder(folder), home)} onNewChat={(folder, home) => startIn(null, folder, home)} />
   )
 }

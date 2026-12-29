@@ -42,14 +42,24 @@ export default function ChatFiles({ chat, open, onOpen, dock = false, phone = fa
     () => machinePickerItems(devices, thisDevice, { phone: web || isMobile }).map((each) => ({ ...each, key: each.id ?? thisDevice ?? 'here' })),
     [devices, thisDevice, web],
   )
+  const machineKey = machine.key
+  const tooOld = useRef(null)
   const [request, setRequest] = useState(null)
   const seq = useRef(0)
-  useEffect(() => onChatFiles((chatId, path, line) => {
-    if (chatId !== chat.id || !chat.workspace) return false
-    if (path) setRequest({ seq: ++seq.current, path, line })
+  useEffect(() => onChatFiles((chatId, path, line, instead) => {
+    if (chatId !== chat.id || !chat.workspace || (instead && tooOld.current === machineKey)) return false
+    if (path) setRequest({ seq: ++seq.current, path, line, instead })
     onOpen(true)
     return true
-  }), [chat.id, chat.workspace, onOpen])
+  }), [chat.id, chat.workspace, machineKey, onOpen])
+  // Asked for one file there, the message shows it by itself.
+  const old = () => {
+    tooOld.current = machineKey
+    if (!request?.instead) return
+    setRequest(null)
+    close()
+    request.instead()
+  }
 
   const close = () => onOpen(false)
   useBack(open, close)
@@ -74,7 +84,7 @@ export default function ChatFiles({ chat, open, onOpen, dock = false, phone = fa
   const files = (
     <Suspense fallback={null}>
       <FileManager key={`${machine.key}\n${chat.workspace}`} dense phone={phone} api={api} apiFor={apiFor} machine={machine} machines={machines} start={chat.workspace} bases={bases} workspaceOf={() => chat.workspace}
-        account={cloud?.account?.id ?? null} request={request} beat={calm} here={here} hereApi={hereApi} onAsk={ask} onClose={close} />
+        account={cloud?.account?.id ?? null} request={request} beat={calm} here={here} hereApi={hereApi} onAsk={ask} onOld={old} onClose={close} />
     </Suspense>
   )
   if (dock) {

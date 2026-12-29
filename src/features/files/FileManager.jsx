@@ -68,7 +68,7 @@ function Step({ onBack }) {
  */
 export default function FileManager({
   api, apiFor, machine, machines = NONE, start = null, bases: given = NONE, projects = NONE, account = null, workspaceOf = () => null,
-  dense = false, phone = false, request = null, onAsk = null, onNewChat = null, beat = 0, picker = null, onClose = null,
+  dense = false, phone = false, request = null, onAsk = null, onNewChat = null, beat = 0, picker = null, onOld = null, onClose = null,
   hereApi = null, here = false,
 }) {
   const root = useRef(null)
@@ -237,8 +237,12 @@ export default function FileManager({
   const endSearch = () => { setWords(''); setSearching(false); list.current?.focus() }
 
   // ---- words for a chat
-  const askAbout = onAsk && ((these) => onAsk(aboutFiles(path, these, workspaceOf(path)), { folder: path }))
-  const askLines = onAsk && ((lines) => onAsk(aboutLines(lines, workspaceOf(open.folder)), { folder: open.folder }))
+  const said = async (work) => {
+    try { await work() } catch (err) { setNotice(fileProblem(err)) }
+  }
+  const askAbout = onAsk && ((these) => said(() => onAsk(aboutFiles(path, these, workspaceOf(path)), { folder: path, home })))
+  const askLines = onAsk && ((lines) => said(() => onAsk(aboutLines(lines, workspaceOf(open.folder)), { folder: open.folder, home })))
+  const chatIn = (folder) => said(() => onNewChat(folder, home))
 
   // ---- dropping
   useEffect(() => {
@@ -310,7 +314,7 @@ export default function FileManager({
     return [
       ...(one && !(open && open.row.name === row.name && samePath(open.folder, folder)) ? [{ label: 'Open', icon: icon(FolderOpen), hint: 'Enter', onSelect: () => (mine ? openRowOf(row) : show(folder, row)) }] : []),
       ...(askAbout && mine ? [{ label: one ? 'Ask about this' : 'Ask about these', icon: icon(ChatCircleDots), onSelect: () => askAbout(these) }] : []),
-      ...(one && row.folder && onNewChat ? [{ label: 'New chat here', icon: icon(NotePencil), onSelect: () => onNewChat(at) }] : []),
+      ...(one && row.folder && onNewChat ? [{ label: 'New chat here', icon: icon(NotePencil), onSelect: () => chatIn(at) }] : []),
       ...(one && row.folder ? [favour(at)] : []),
       { divider: true },
       ...(mine ? [
@@ -347,7 +351,7 @@ export default function FileManager({
   const moreItems = () => [
     ...(path ? [favour(path)] : []),
     ...(askAbout && path ? [{ label: 'Ask about this folder', icon: icon(ChatCircleDots), onSelect: () => askAbout([]) }] : []),
-    ...(onNewChat && path ? [{ label: 'New chat here', icon: icon(NotePencil), onSelect: () => onNewChat(path) }] : []),
+    ...(onNewChat && path ? [{ label: 'New chat here', icon: icon(NotePencil), onSelect: () => chatIn(path) }] : []),
     { label: 'Copy path', icon: icon(ClipboardText), onSelect: () => copyPaths([path]) },
     { label: 'Refresh', icon: icon(ArrowClockwise), hint: 'F5', onSelect: refresh },
     { header: 'Order' },
@@ -400,6 +404,9 @@ export default function FileManager({
   // ---- drawn
   const header = usePhoneHeader()
   const old = tooOld(placesError) || tooOld(error)
+  const tellOld = useRef(onOld)
+  tellOld.current = onOld
+  useEffect(() => { if (old) tellOld.current?.() }, [old, request])
   const offline = !machine.online || (error && isAway(error)) || (!listing && placesError && isAway(placesError))
   const title = inBin ? BIN.name : path ? (bases.find((each) => samePath(each.path, path))?.name ?? nameOf(path)) : 'Files'
   const buttonSize = phone ? 20 : 16
