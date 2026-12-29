@@ -80,6 +80,10 @@ Bundled by Vite into every artifact:
 - The text editor in Files: the @codemirror and @lezer packages,
   @marijn/find-cluster-break, style-mod, w3c-keyname and crelt - MIT.
   Copyright (c) 2016-2024 Marijn Haverbeke and others.
+- The terminal's screen: @xterm/xterm 6.0.0, @xterm/addon-webgl 0.19.0,
+  @xterm/addon-unicode11 0.9.0, @xterm/addon-web-links 0.12.0 - MIT.
+  Copyright (c) 2017-2019, The xterm.js authors; (c) 2014-2016,
+  SourceLair Private Company; (c) 2012-2013, Christopher Jeffrey.
 
 ## The fonts
 
@@ -254,6 +258,23 @@ Compiled into the daemon, which ships as the Windows sidecar, the Android librar
 - zip 2.4.2 - MIT
 - zmij 1.0.23 - MIT
 - zopfli 0.8.3 - Apache-2.0
+
+## The Rust crates: the daemon on Windows, macOS and Linux
+
+What a terminal's shell runs in. The phones' daemon opens none:
+
+- anyhow 1.0.105 - MIT OR Apache-2.0
+- bitflags 1.3.2 - MIT/Apache-2.0
+- cfg_aliases 0.1.1 - MIT. Copyright (c) 2020 Katharos Technology
+- downcast-rs 1.2.1 - MIT/Apache-2.0
+- filedescriptor 0.8.3 - MIT. Copyright (c) 2018 Wez Furlong
+- lazy_static 1.5.1 - MIT OR Apache-2.0
+- nix 0.28.0 - MIT. Copyright (c) 2015 Carl Lerche + nix-rust Authors
+- portable-pty 0.9.0 - MIT. Copyright (c) 2018 Wez Furlong
+- serial2 0.2.41 - BSD-2-Clause OR Apache-2.0
+- shared_library 0.1.9 - Apache-2.0/MIT
+- shell-words 1.1.1 - MIT/Apache-2.0
+- winreg 0.10.1 - MIT. Copyright (c) 2015 Igor Shaula
 
 ## The Rust crates: the shell, Windows and Android
 

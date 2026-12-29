@@ -52,6 +52,12 @@ pub(super) fn paths() -> Value {
             } } }
         })
     };
+    let sized = json!({
+        "description": "The size holds from this `about` on",
+        "content": { "application/json": { "schema": {
+            "type": "object", "properties": { "about": { "type": "integer" } }
+        } } }
+    });
     let screen = || {
         json!({
             "description": "One line of JSON (TerminalOutput), a line feed, then the output's bytes",
@@ -150,7 +156,7 @@ pub(super) fn paths() -> Value {
         "/machine/terminals/{id}/size": {
             "parameters": [id],
             "put": with_body(
-                operation("resizeTerminal", "Set a terminal's size", json!([]), ok()),
+                operation("resizeTerminal", "Set a terminal's size", json!([]), sized),
                 &["cols", "rows"],
                 size()
             )

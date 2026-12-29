@@ -238,20 +238,23 @@ impl Terminal {
         lock(&self.state).order.next(writer)
     }
 
-    pub fn resize(&self, size: Size) {
+    /// Answers with the `about` from which the size holds.
+    pub fn resize(&self, size: Size) -> u64 {
         let size = Size::sane(size.cols, size.rows);
-        {
+        let about = {
             let mut state = lock(&self.state);
             if state.size == size || state.ended.is_some() {
-                return;
+                return state.about;
             }
             state.size = size;
             state.about += 1;
             self.tell(&state);
-        }
+            state.about
+        };
         if let Some(hold) = lock(&self.hold).as_ref() {
             hold.resize(size);
         }
+        about
     }
 
     fn tell(&self, state: &State) {

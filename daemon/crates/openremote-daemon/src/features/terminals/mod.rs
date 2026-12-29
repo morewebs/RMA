@@ -71,15 +71,11 @@ fn refusal(error: &TerminalError) -> Response {
 async fn ask<T: Send + 'static>(
     app: &App,
     act: impl FnOnce(&Terminals) -> Result<T, TerminalError> + Send + 'static,
-) -> Result<T, Response> {
+) -> Result<T, TerminalError> {
     let terminals = app.terminals.clone();
-    match tokio::task::spawn_blocking(move || act(&terminals)).await {
-        Ok(done) => done.map_err(|e| refusal(&e)),
-        Err(_) => Err(crate::http::error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "This went wrong in RMA.",
-        )),
-    }
+    tokio::task::spawn_blocking(move || act(&terminals))
+        .await
+        .unwrap_or_else(|_| Err(TerminalError::Failed("this went wrong in RMA.".into())))
 }
 
 async fn list(State(app): State<Arc<App>>) -> Response {
@@ -88,7 +84,7 @@ async fn list(State(app): State<Arc<App>>) -> Response {
     });
     match asked.await {
         Ok(list) => Json(list).into_response(),
-        Err(refused) => refused,
+        Err(e) => refusal(&e),
     }
 }
 
@@ -123,7 +119,7 @@ async fn open(State(app): State<Arc<App>>, origin: Origin, Json(body): Json<Open
     );
     match opened {
         Ok(view) => Json(view).into_response(),
-        Err(refused) => refused,
+        Err(e) => refusal(&e),
     }
 }
 
@@ -142,7 +138,7 @@ async fn close(State(app): State<Arc<App>>, origin: Origin, Path(id): Path<Strin
             );
             Json(json!({"ok": true})).into_response()
         }
-        Err(refused) => refused,
+        Err(e) => refusal(&e),
     }
 }
 
@@ -243,12 +239,11 @@ async fn resize(
 ) -> Response {
     let resized = ask(&app, move |terminals| {
         let terminal = terminals.get(&id)?;
-        terminal.resize(Size::sane(size.cols, size.rows));
-        Ok(())
+        Ok(terminal.resize(Size::sane(size.cols, size.rows)))
     });
     match resized.await {
-        Ok(()) => Json(json!({"ok": true})).into_response(),
-        Err(refused) => refused,
+        Ok(about) => Json(json!({"about": about})).into_response(),
+        Err(e) => refusal(&e),
     }
 }
 
