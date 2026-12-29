@@ -46,6 +46,30 @@ export function BoxNotice({ open, kind = 'attention', actions = null, children }
   )
 }
 
+const PASSING_MS = 4000
+
+/// A line that slides up from behind the message box, stays a moment and goes
+/// back. It shows each time `when` becomes a new value, and not while it is null.
+export function PassingNote({ when, children }) {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!when) return
+    setOpen(true)
+    const timer = setTimeout(() => setOpen(false), PASSING_MS)
+    return () => {
+      clearTimeout(timer)
+      setOpen(false)
+    }
+  }, [when])
+  return (
+    <div className="cv-passing">
+      <MotionFold open={open}>
+        <p role="status">{children}</p>
+      </MotionFold>
+    </div>
+  )
+}
+
 /// Why something cannot go, or did not go through.
 export function ProblemNotice({ text }) {
   // The words stay while the line folds away.

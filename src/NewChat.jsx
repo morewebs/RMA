@@ -29,7 +29,7 @@ import { useConsole } from './state/console.jsx'
 import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
-import { BoxNotice, HeldMessages, ProblemNotice } from './ComposerNotices.jsx'
+import { BoxNotice, HeldMessages, PassingNote, ProblemNotice } from './ComposerNotices.jsx'
 import { relativeTime } from './relative-time.js'
 import { modelMaker } from './model-maker.js'
 import { ModelMark } from './model-marks.jsx'
@@ -2632,6 +2632,7 @@ function NewChatPage({
             <ContextMenu anchor={moreRef.current} anchorSide="above" label="More choices for this chat" items={moreItems} onClose={() => setMoreOpen(false)} />
           )}
         </div>
+        <PassingNote when={planSelected ? managedAccountId : null}>Using your ChatGPT plan</PassingNote>
         <div className="cv-box nc-box" ref={boxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
           {menus.element}
           {notices}
