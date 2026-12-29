@@ -204,3 +204,13 @@ test('loadAnnotations and saveAnnotations tolerate malformed or missing storage'
   assert.equal(saveAnnotations('c1', [], storage), true)
   assert.equal(storage.getItem('openremote-diff-annotations:c1'), null)
 })
+
+test('deliverAnnotationsToChat leaves room for the words that follow', () => {
+  const drafts = createDraftStore(memoryStorage())
+  const inserted = []
+  const live = { inserterKey: () => 'chat-1', insertToComposer: (text) => { inserted.push(text); return true }, drafts, after: ' ' }
+  assert.equal(deliverAnnotationsToChat('chat-1', '`tax.ts`', live), true)
+  assert.deepEqual(inserted, ['`tax.ts` '])
+  deliverAnnotationsToChat('chat-2', '`tax.ts`', { inserterKey: () => null, insertToComposer: () => false, drafts, after: ' ' })
+  assert.equal(drafts.read('chat-2'), '`tax.ts` ')
+})

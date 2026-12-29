@@ -81,7 +81,7 @@ import { boardDrafts } from './board-draft.js'
 import { earlyChat, earlySource, useEarlyChat } from './early-start.js'
 import { composerChatId, scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft, useOutbox, useSettled } from './useComposerDraft.js'
-import { holdTyping, hostCursor, isHosted } from './composer-cursor.js'
+import { focusAtEnd, holdTyping, hostCursor, isHosted } from './composer-cursor.js'
 import { typedEffort } from './effort-picker.js'
 import { draftApp, draftChoices } from './draft-choices.js'
 import { keptPlaces } from './kept-place.js'
@@ -502,7 +502,7 @@ function NewChatPage({
   // The one the page opened with is in its first state already.
   const seedApplied = useRef(setupSeed?.nonce ?? null)
   useEffect(() => {
-    if (setupSeed?.nonce && !reopenedAt) requestAnimationFrame(() => inputRef.current?.focus())
+    if (setupSeed?.nonce && !reopenedAt) requestAnimationFrame(() => focusAtEnd(inputRef.current))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setupSeed?.nonce])
   useEffect(() => {
@@ -1660,7 +1660,7 @@ function NewChatPage({
   // again on focus, so the focused composer wins when panes split.
   const attach = (snippet) => {
     setText((t) => (t ? `${t}\n\n${snippet}` : snippet))
-    requestAnimationFrame(() => inputRef.current?.focus())
+    requestAnimationFrame(() => focusAtEnd(inputRef.current))
   }
   // The claim belongs to this composer: it is released when the screen goes
   // away, so the browser pane says "no chat open" instead of attaching to a

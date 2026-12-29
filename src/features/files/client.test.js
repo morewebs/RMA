@@ -22,6 +22,8 @@ test('only a machine that did not answer is asked again', () => {
 test("the machine's own sentence about a file is shown as it is", () => {
   assert.equal(fileProblem(answer(409, 'exists', '“a.txt” is already there.')), '“a.txt” is already there.')
   assert.notEqual(fileProblem(new TypeError('Failed to fetch')), 'Failed to fetch')
+  assert.equal(fileProblem(new TypeError('Failed to fetch'), 'gpu-box'), 'gpu-box does not answer.')
+  assert.equal(fileProblem(new TypeError('Failed to fetch'), 'this computer'), 'This computer does not answer.')
 })
 
 test('long work is followed to its end', async () => {

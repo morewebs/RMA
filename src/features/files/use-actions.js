@@ -1,7 +1,7 @@
 // What can be done with files: every change, its question when one is needed,
 // and the way back.
 
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toastStore } from '../../toasts.js'
 import { fileProblem } from './client.js'
 import { drafts } from './drafts.js'
@@ -19,28 +19,41 @@ export const clipboard = createSlot(null)
 export const dragged = createSlot(null)
 
 const SLOW_MS = 400
-const say = (title, more) => toastStore.push({ title, ...more })
 /** Runs `then` for a transfer that ended well. One that failed says so where it can be seen. */
-const arrived = (job, then) => {
+const arrived = (job, say, then) => {
   if (job?.state === 'done') then()
   else if (job?.state === 'failed' && !seesTransfers()) {
     say(`${job.title} did not all arrive`, { body: job.problems[0]?.message, tone: 'red', sticky: true, actions: [{ label: 'Try again', run: () => { void transfers.retry(job.id) } }] })
   }
 }
 
-export function useFileActions({ client, machine, path, refresh, local, onSelect, onOpened, onRenamed }) {
+export function useFileActions({ client, machine, path, refresh, local, phone, onSelect, onOpened, onRenamed }) {
   const [naming, setNaming] = useState(null)
   const [question, setQuestion] = useState(null)
   const [works, setWorks] = useState([])
   const [gone, setGone] = useState(() => new Set())
+  // On a phone a notice would lie over the files, so it is a line under them.
+  const [said, setSaid] = useState(null)
+  const here = useRef(false)
+  useEffect(() => { here.current = true; return () => { here.current = false } }, [])
   const latest = useRef(null)
-  latest.current = { client, machine, path, refresh, local, onSelect, onOpened, onRenamed, naming }
+  latest.current = { client, machine, path, refresh, local, phone, onSelect, onOpened, onRenamed, naming }
 
   const act = useMemo(() => {
     const at = () => latest.current
+    const say = (title, more) => {
+      if (at().phone && here.current) setSaid({ title, ...more })
+      else toastStore.push({ title, ...more })
+    }
+    const unsay = (key) => {
+      toastStore.dismissKey(key)
+      setSaid((now) => (now?.key === key ? null : now))
+    }
     const ask = (about) => new Promise((resolve) => { setQuestion({ ...about, answer: (value) => { setQuestion(null); resolve(value) } }) })
-    const failed = (err, doing) => { if (err?.name !== 'AbortError') say(doing, { body: fileProblem(err), tone: 'red' }) }
+    const failed = (err, doing) => { if (err?.name !== 'AbortError') say(doing, { body: fileProblem(err, at().machine.name), tone: 'red' }) }
     let seq = 0
+    // What can still be undone, and on which machine.
+    const undoable = new Map()
 
     // Goes on over there; it shows itself only when it takes a moment.
     async function long(title, run) {
@@ -84,7 +97,9 @@ export function useFileActions({ client, machine, path, refresh, local, onSelect
         const { binned } = await long(`Deleting ${choiceWord(rows)}`, (options) => there.remove(names.map((name) => joinPath(folder, name)), forGood, options))
         await at().refresh()
         if (binned) {
+          undoable.set(binned.id, there)
           say(`Deleted ${choiceWord(binned.items.length ? binned.items : rows)}`, {
+            key: `files-bin:${binned.id}`,
             body: binned.problem ?? undefined,
             actions: [{ label: 'Undo', run: () => restore(binned.id, there) }],
           })
@@ -104,8 +119,10 @@ export function useFileActions({ client, machine, path, refresh, local, onSelect
     async function restore(id, there = at().client) {
       try {
         const { paths } = await long('Putting it back', (options) => there.restore(id, options))
+        undoable.delete(id)
+        unsay(`files-bin:${id}`)
         await at().refresh()
-        if (there === at().client && paths.length && samePath(joinPath(at().path, nameOf(paths[0])), paths[0])) at().onSelect(paths.map(nameOf))
+        if (there === at().client && paths.length && samePath(joinPath(at().path, nameOf(paths[0])), paths[0])) at().onSelect(paths.map(nameOf), true)
         return paths
       } catch (err) {
         failed(err, 'It could not be put back')
@@ -113,13 +130,19 @@ export function useFileActions({ client, machine, path, refresh, local, onSelect
       }
     }
 
+    async function emptyBin() {
+      const { client: there } = at()
+      await there.emptyBin()
+      for (const [id, whose] of undoable) if (whose === there) { undoable.delete(id); unsay(`files-bin:${id}`) }
+    }
+
     // On one machine, a copy or a move is its own work, not a transfer.
     async function within({ client: there, folder: from, rows, cut }, folder) {
-      if (cut && samePath(from, folder)) return
+      if (cut && samePath(from, folder)) return false
       const word = choiceWord(rows)
       try {
         const settled = samePath(from, folder) ? { rows, choices: {}, over: [] } : await settle(there, folder, rows, cut ? 'move' : 'copy')
-        if (!settled?.rows.length) return
+        if (!settled?.rows.length) return false
         const { over, choices } = settled
         if (over.length) await there.remove(over)
         let paths = settled.rows.map((row) => joinPath(from, row.name))
@@ -132,11 +155,12 @@ export function useFileActions({ client, machine, path, refresh, local, onSelect
           }
         }
         await at().refresh()
-        if (samePath(at().path, folder)) at().onSelect(paths.map(nameOf))
+        if (samePath(at().path, folder)) at().onSelect(paths.map(nameOf), true)
       } catch (err) {
         await at().refresh()
         failed(err, `${word} could not be ${cut ? 'moved' : 'copied'}`)
       }
+      return true
     }
 
     // From one machine to another, through this console.
@@ -148,13 +172,13 @@ export function useFileActions({ client, machine, path, refresh, local, onSelect
           const names = new Set((await to.client.list(folder)).entries.map((entry) => entry.name))
           settled = { rows, choices: Object.fromEntries(rows.map((row) => [row.name, { name: freeName(row.name, names, row.folder) }])) }
         } else settled = await settle(to.client, folder, rows, 'copy')
-        if (!settled?.rows.length) return
+        if (!settled?.rows.length) return false
         transfers.start({ title: `${word} to ${to.name}`, from: machineName, into: to.name }, {
           from: fromMachine(from, source, settled.rows),
           to: intoMachine(to.client, to.key, folder, settled.choices),
           onEnd: (job) => {
             void at().refresh()
-            arrived(job, () => {
+            arrived(job, say, () => {
               if (cut) from.remove(settled.rows.map((row) => joinPath(source, row.name))).then(() => at().refresh(), (err) => failed(err, `${word} arrived, but could not be deleted on ${machineName}`))
               const first = joinPath(folder, settled.choices[settled.rows[0].name]?.name ?? settled.rows[0].name)
               say(`${word} ${settled.rows.length === 1 ? 'is' : 'are'} ${show ? 'in Downloads' : `on ${to.name}`}`, {
@@ -166,11 +190,13 @@ export function useFileActions({ client, machine, path, refresh, local, onSelect
       } catch (err) {
         failed(err, `${word} could not be copied`)
       }
+      return true
     }
 
     return {
       ask,
       restore,
+      emptyBin,
       remove,
       newOne: (folder) => setNaming({ kind: 'new', folder }),
       rename: (row) => setNaming({ kind: 'rename', name: row.name }),
@@ -201,9 +227,13 @@ export function useFileActions({ client, machine, path, refresh, local, onSelect
       async put(held, folder = at().path) {
         if (!held) return
         const { client: there, machine: on } = at()
-        if (held.cut && clipboard.get() === held) clipboard.set(null)
-        if (held.machine === on.key) await within({ ...held, client: there }, folder)
-        else await between(held, { client: there, id: on.id, key: on.key, name: on.name }, folder)
+        // What was cut can go once. What was copied can be pasted again, but is not offered any more.
+        const kept = clipboard.get() === held
+        const next = held.cut ? null : { ...held, used: true }
+        if (kept) clipboard.set(next)
+        const went = held.machine === on.key ? await within({ ...held, client: there }, folder)
+          : await between(held, { client: there, id: on.id, key: on.key, name: on.name }, folder)
+        if (kept && !went && clipboard.get() === next) clipboard.set(held)
       },
       copyTo: (rows, to, folder) => between({ client: at().client, folder: at().path, rows, machineName: at().machine.name }, to, folder),
       async upload(entries, folder = at().path) {
@@ -220,7 +250,7 @@ export function useFileActions({ client, machine, path, refresh, local, onSelect
             to: intoMachine(there, on.key, folder, settled.choices),
             onEnd: async (job) => {
               await at().refresh()
-              arrived(job, () => {
+              arrived(job, say, () => {
                 if (at().client === there && samePath(at().path, folder)) at().onSelect(settled.rows.map((row) => settled.choices[row.name]?.name ?? row.name))
                 else say(`${word} ${settled.rows.length === 1 ? 'is' : 'are'} on ${on.name}`, { actions: [{ label: 'Show', run: () => openFiles({ machine: on.id, path: joinPath(folder, settled.rows[0].name) }) }] })
               })
@@ -247,7 +277,7 @@ export function useFileActions({ client, machine, path, refresh, local, onSelect
         transfers.start({ title: `${choiceWord(rows)} from ${on.name}`, from: on.name }, {
           from: fromMachine(there, folder, rows),
           to: intoHands(saveHere, { limit: HANDS_HOLD, tooLarge: TOO_LARGE }),
-          onEnd: (job) => arrived(job, () => {
+          onEnd: (job) => arrived(job, say, () => {
             if (canShow) say(`${choiceWord(rows)} ${rows.length === 1 ? 'is' : 'are'} in Downloads`, { actions: job.result ? [{ label: showWord, run: () => showHere(job.result).catch(() => {}) }] : undefined })
           }),
         })
@@ -255,5 +285,6 @@ export function useFileActions({ client, machine, path, refresh, local, onSelect
     }
   }, [])
 
-  return { act, naming, question, works, gone }
+  const unsaid = useCallback(() => setSaid(null), [])
+  return { act, naming, question, works, gone, said, unsaid }
 }

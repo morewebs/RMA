@@ -9,7 +9,7 @@ import { EntryIcon } from './icons.jsx'
 import NameField from './NameField.jsx'
 import { joinPath } from './paths.js'
 import Tile from './Tile.jsx'
-import { changeWord, kindOf, sizeWord, timeWord } from './rows.js'
+import { changeWord, kindOf, sizeWord, splitName, timeWord } from './rows.js'
 import { all, extend, moveTo, only, rowForKey, toggle } from './selection.js'
 
 const SPARE = 8
@@ -39,9 +39,14 @@ function useWindow(scroller, count, height, across) {
   return range
 }
 
+function Name({ row, whole }) {
+  const [start, end] = whole ? [row.name, ''] : splitName(row.name, row.folder)
+  return <span className="fm-name pv" title={row.name}><span>{start}</span>{end && <span className="fm-name-end">{end}</span>}{row.link && <small>link</small>}</span>
+}
+
 export default function FileList({
   handle, rows, changes = {}, unsaved, cutNames, tiles, phone, selection, onSelection, naming, onNamed, onNameCancel, folder, opened,
-  onOpen, onMenu, onKey, load, dragRows, dropOn, dropping, label, foot = null,
+  onOpen, onMenu, onKey, onEdge, selecting = false, load, dragRows, dropOn, dropping, label, foot = null,
 }) {
   const scroller = useRef(null)
   const [width, setWidth] = useState(0)
@@ -49,7 +54,7 @@ export default function FileList({
   const across = tiles ? Math.max(2, Math.floor((width + GAP) / (TILE[phone ? 'phone' : 'desk'] + GAP))) : 1
   const height = tiles ? (width ? (width + GAP) / across : 150) : phone ? 48 : 30
   const range = useWindow(scroller, rows.length, height, across)
-  const picking = selection.names.length > 0
+  const picking = selecting || selection.names.length > 0
   const chosen = useMemo(() => new Set(selection.names), [selection.names])
   const typed = useRef({ text: '', at: 0 })
 
@@ -102,7 +107,8 @@ export default function FileList({
     const next = altKey || (mod && key !== 'Home' && key !== 'End') ? null
       : rowForKey(key, order, selection.at, Math.max(1, Math.floor((scroller.current.clientHeight / height) - 1)) * across, across)
     const row = rows.find((each) => each.name === selection.at)
-    if (next !== null) onSelection(shiftKey ? extend(selection, order, next) : { names: [], at: next, from: next })
+    if (next !== null && next === selection.at && !shiftKey && /^Arrow(Up|Down)$/.test(key) && onEdge?.(key === 'ArrowDown' ? 1 : -1)) { /* went on there */ }
+    else if (next !== null) onSelection(shiftKey ? extend(selection, order, next) : { names: [], at: next, from: next })
     else if (key === 'Enter' && row && !mod && !altKey) onOpen(row)
     else if (key === ' ' && row) onSelection(toggle(selection, row.name))
     else if (mod && key.toLowerCase() === 'a') onSelection(all(order, selection))
@@ -134,7 +140,7 @@ export default function FileList({
 
   return (
     <div className="fm-list" data-phone={phone || undefined} data-picking={picking || undefined} data-drop={dropping === folder || undefined}
-      ref={scroller} role="listbox" tabIndex={0} aria-multiselectable="true" aria-label={label}
+      ref={scroller} role="listbox" data-swipe="" tabIndex={0} aria-multiselectable="true" aria-label={label}
       aria-activedescendant={selection.at ? `fm-${order.indexOf(selection.at)}` : undefined}
       onKeyDownCapture={(event) => { event.currentTarget.dataset.keys = '' }} onPointerDownCapture={(event) => { delete event.currentTarget.dataset.keys }}
       onKeyDown={keys} onContextMenu={(event) => menu(event, null)} {...dropOn(folder)}
@@ -171,7 +177,7 @@ export default function FileList({
                 <NameField folder={folder} isFolder={row.folder} value={row.name} busy={naming.busy} error={naming.error} onDone={onNamed} onCancel={onNameCancel} label={`New name for ${row.name}`} />
               ) : (
                 <>
-                  <span className="fm-name pv" title={row.name}><span>{row.name}</span>{row.link && <small>link</small>}</span>
+                  <Name row={row} whole={tiles} />
                   <span className="fm-change" data-change={said ?? undefined}>{said}</span>
                   <span className="fm-time">{timeWord(row.modified_ms)}</span>
                   <span className="fm-size">{row.folder ? '' : sizeWord(row.size)}</span>

@@ -3,9 +3,10 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { aboutFiles, aboutLines, pathFor } from './ask-words.js'
+import { aboutFiles, aboutLines, pathFor, roomAfter } from './ask-words.js'
 import { createDrafts } from './drafts.js'
-import { createFilesMemory } from './memory.js'
+import { createFilesMemory, forgetLeft, leftAt } from './memory.js'
+import { folderPicker } from './pick-folder.js'
 
 const storage = (start = {}) => {
   const kept = { ...start }
@@ -60,4 +61,32 @@ test('a file is named from the chat’s own folder when it is in there', () => {
 test('marked lines keep their own backticks', () => {
   const said = aboutLines({ path: '/srv/shop/a.md', from: 2, to: 4, text: '```js\nx\n```\n' }, '/srv/shop')
   assert.match(said, /^`a\.md[^`]*`\n````\n```js\nx\n```\n````$/)
+})
+
+test("a person's own words begin after a space, or below what has lines", () => {
+  assert.equal(roomAfter('`src/tax.ts`'), ' ')
+  assert.equal(roomAfter('- `a`\n- `b`'), '\n\n')
+})
+
+test('a chat finds its files where they were left, until sign-out', () => {
+  leftAt('one').path = '/srv/shop'
+  assert.equal(leftAt('one').path, '/srv/shop')
+  assert.equal(leftAt('two').path, null)
+  forgetLeft()
+  assert.equal(leftAt('one').path, null)
+})
+
+test('the folder picker begins at home and leads up to the disks', async () => {
+  const entry = (name, more) => ({ name, folder: true, hidden: false, size: 0, modified_ms: 1, ...more })
+  const picker = folderPicker({
+    places: async () => [{ kind: 'home', path: 'C:\\Users\\ada' }, { kind: 'disk', path: 'C:\\' }, { kind: 'disk', path: 'D:\\', name: 'Work' }],
+    list: async (path) => ({ path, entries: [entry('src'), entry('.git', { hidden: true }), entry('notes.md', { folder: false })] }),
+  })
+  const home = await picker.fsDirs(null)
+  assert.equal(home.path, 'C:\\Users\\ada')
+  assert.deepEqual(home.dirs, [{ name: 'src', path: 'C:\\Users\\ada\\src' }])
+  const disk = await picker.fsDirs('D:\\')
+  const disks = await picker.fsDirs(disk.parent)
+  assert.deepEqual(disks.dirs.map((each) => each.path), ['C:\\', 'D:\\'])
+  assert.equal(disks.parent, null)
 })

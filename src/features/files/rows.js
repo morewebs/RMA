@@ -116,6 +116,18 @@ export function mostlyPictures(entries) {
   return pictures >= 4 && pictures / files.length >= 0.7
 }
 
+/**
+ * A long name in two parts, so that what is cut away is its middle: the ending
+ * stays in sight. Words written from right to left stay whole.
+ */
+export function splitName(name, folder = false) {
+  const letters = Array.from(name)
+  if (letters.length < 20 || /[\u0590-\u08ff]/.test(name)) return [name, '']
+  const ending = folder ? '' : endingOf(name)
+  const tail = (ending && ending.length <= 8 ? ending.length + 1 : 0) + 4
+  return [letters.slice(0, -tail).join(''), letters.slice(-tail).join('')]
+}
+
 const many = (n, one, more) => `${n.toLocaleString()} ${n === 1 ? one : more}`
 export const itemsWord = (n) => many(n, 'item', 'items')
 

@@ -16,7 +16,10 @@ let running = 0
 const pump = () => {
   while (running < AT_ONCE && queue.length) {
     running += 1
-    queue.pop()().finally(() => { running -= 1; pump() })
+    // What is in sight goes first, from the top.
+    const ranks = queue.map((wait) => wait.rank())
+    const [next] = queue.splice(ranks.indexOf(Math.min(...ranks)), 1)
+    next.get().finally(() => { running -= 1; pump() })
   }
 }
 
@@ -24,6 +27,7 @@ export default function Tile({ row, load, chosen, onTick, ...props }) {
   const key = `${load.key}\n${row.name}\n${row.modified_ms}`
   const [url, setUrl] = useState(() => urls.get(key) ?? null)
   const [none, setNone] = useState(row.size > LARGEST)
+  const box = useRef(null)
   const ask = useRef(load)
   ask.current = load
   useEffect(() => {
@@ -49,12 +53,15 @@ export default function Tile({ row, load, chosen, onTick, ...props }) {
         else setNone(true)
       }
     }
-    const lineUp = () => { queue.push(get); pump() }
+    const rank = () => { const { top, bottom } = box.current?.getBoundingClientRect() ?? { top: 0, bottom: 0 }; return bottom > 0 ? top : 1e6 - top }
+    const wait = { get, rank }
+    // Its neighbours come in the same moment, so the first in line is known a step later.
+    const lineUp = () => { queue.push(wait); queueMicrotask(pump) }
     lineUp()
-    return () => { stop.abort(); clearTimeout(later); const at = queue.indexOf(get); if (at >= 0) queue.splice(at, 1) }
+    return () => { stop.abort(); clearTimeout(later); const at = queue.indexOf(wait); if (at >= 0) queue.splice(at, 1) }
   }, [key, row])
   return (
-    <div className="fm-tile" {...props} title={row.name} aria-label={row.name}>
+    <div className="fm-tile" ref={box} {...props} title={row.name} aria-label={row.name}>
       {url && !none ? <img className="pv" src={url} alt="" draggable={false} onError={() => setNone(true)} />
         : none ? <span className="fm-tile-none"><ImageSquare size={20} aria-hidden="true" /><span className="pv">{row.name}</span></span> : null}
       <span className="fm-mark" aria-hidden="true" onClick={(event) => { event.stopPropagation(); onTick() }}><span className="fm-tick" data-on={chosen || undefined}><Check size={11} weight="bold" /></span></span>
