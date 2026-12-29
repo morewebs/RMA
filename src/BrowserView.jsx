@@ -43,6 +43,7 @@ import { inserterKey, composerTarget } from './composer-insert.js'
 import { sharedWith, tellDaemon } from './browser-share.js'
 import { SEARCH_ENGINES, inlineFor, omnibox, security, shownAddress, suggest } from './browser-omnibox.js'
 import { browserSetting, setSitePermission, useBrowserPrefs } from './browser-prefs.js'
+import { siteReady } from './visit-site.js'
 import { closeOthers, closeTab, closeToRight, cycle, canUse, extrasMissing, matchesText, isDormant, newTab, openBelongs, rememberClosed, stripPlan, takeClosed, tabTitle } from './browser-tabs.js'
 import { adopt, answerPrompt, browserCall, call, closePage, recordTab, recording, stopRecording, subscribeRecording, dropPromptsFor, focusTab, onFullscreen, startSession, clearHistory, getState, onKey, patchTab, recordVisit, registerReopen, removeBookmark, saveBookmark, setState, subscribe, updateBookmark } from './browser-store.js'
 import { FLOATING, covered } from './browser-occlusion.js'
@@ -535,6 +536,7 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
     const bounds = rect()
     if (!bounds) return
     patchTab(tab.key, { url, loading: true, failed: false })
+    await siteReady(url)
     // The page is built hidden: the layout effect places and shows it once
     // the tab has it, so the console is the only thing that decides a page
     // is visible. A private tab's page is built in the shell's throwaway
@@ -762,6 +764,12 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
     const native = activeTab()?.native
     if (native) return call(command, { tab: native, ...extra })
     return Promise.resolve(null)
+  }
+
+  // A site of another machine may have been let go since the page was loaded.
+  const reload = async () => {
+    await siteReady(activeTab()?.url)
+    return onNative('browser_reload')
   }
 
   const zoom = (dir) => {
@@ -1091,8 +1099,8 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
     'browser-close-tab': () => close(getState().active),
     'browser-address': focusAddress,
     'browser-bookmark': star,
-    'browser-reload': () => onNative('browser_reload'),
-    'browser-reload-key': () => onNative('browser_reload'),
+    'browser-reload': reload,
+    'browser-reload-key': reload,
     'browser-find': openFind,
     'browser-history': () => setHistoryOpen(true),
     'browser-downloads': () => setMenu({ kind: 'downloads', ...anchorFor('downloads') }),
@@ -1463,7 +1471,7 @@ export default function BrowserView({ onClosePane = null, askToShow = null }) {
             <X size={16} />
           </button>
         ) : (
-          <button type="button" className="bw-btn" title="Reload (Ctrl+R)" disabled={!live} onClick={() => onNative('browser_reload')}>
+          <button type="button" className="bw-btn" title="Reload (Ctrl+R)" disabled={!live} onClick={reload}>
             <ArrowClockwise size={16} />
           </button>
         )}

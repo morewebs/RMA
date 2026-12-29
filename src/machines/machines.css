@@ -219,7 +219,7 @@
   color: var(--text-1);
   font: 600 var(--type-section) var(--font-sans);
 }
-.machines-others > .mc-do { margin-block-start: 4px; }
+:is(.machines-others > .mc-do, .mc-others) { margin-block-start: 4px; }
 
 /* ---- lines of one kind: Apps, chats, hosts, runs ---- */
 

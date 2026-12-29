@@ -6,7 +6,6 @@ import { createPortal } from 'react-dom'
 import {
   ArrowUpRight,
   ArrowsLeftRight,
-  Globe,
   ChatDots,
   CaretDown,
   CaretRight,
@@ -22,6 +21,7 @@ import {
   DotsThree,
   LinkSimple,
   Trash,
+  Globe,
 } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { chatAccess, deviceName, signedIn } from './cloud.js'
@@ -90,6 +90,8 @@ import { KEYBOARD_EVENT } from './phone/native.js'
 import { useComposerRoom } from './phone/use-composer-room.js'
 import { findDevServers } from './devservers.js'
 import { isBrowsing, requestBrowser } from './browser-placement.js'
+import SiteButtons from './SiteButtons.jsx'
+import { followsSites, opensSites } from './visit-site.js'
 import { usePrivacyMode } from './privacy.js'
 import { useHint, useModelSwitches, usePaletteSource, useShortcut } from './keyboard.jsx'
 import { useComposerMenus } from './useComposerMenus.jsx'
@@ -226,32 +228,6 @@ function devServersIn(text) {
     devCache.set(text, found)
   }
   return found
-}
-
-/// "Open beside chat" for each dev server a reply mentions - this
-/// computer's own servers, so only on a chat that runs here.
-function DevServerChips({ text, chatId }) {
-  const servers = devServersIn(text)
-  if (!servers.length) return null
-  return (
-    <div className="cv-dev-row">
-      {servers.slice(0, 3).map((server) => (
-        <button
-          key={server.url}
-          type="button"
-          className="cv-dev-chip"
-          onClick={() => requestBrowser({ chatId, url: server.url })}
-          title={`Open ${server.url} in the browser beside this chat`}
-        >
-          <Globe size={12} />
-          <span className="cv-dev-host">
-            {server.host === '0.0.0.0' ? 'localhost' : server.host}:{server.port}
-          </span>
-          Open beside chat
-        </button>
-      ))}
-    </div>
-  )
 }
 
 function MarkdownBody({ text, live = false, className, tail = '', messageId, copy = true, pictures = false }) {
@@ -736,6 +712,10 @@ export default function ChatView({
   const shared = Boolean(chat.shared)
   const elsewhere = chat.executor && chat.executor !== thisDevice
   const where = elsewhere ? deviceName(devices, chat.executor) : 'this computer'
+  // A localhost address in a chat is of the machine the chat runs on. A
+  // teammate's machine opens nothing here.
+  const siteOf = elsewhere && !shared && !paired ? { machine: chat.executor, name: where } : null
+  const hasSites = siteOf ? opensSites() : BESIDE && !elsewhere && !shared
   // The chat folder's git branch and worktree label, read from whichever
   // computer executes this chat.
   const placeApi = !paired && reachable && chat.workspace ? apiFor(elsewhere ? chat.executor : null) : null
@@ -2295,13 +2275,13 @@ export default function ChatView({
       // Agent messages are markdown - the harness's own output
       // shape - rendered through the escape-first mini renderer,
       // parsed once per message (MarkdownBody's cache). A dev
-      // server it names on a chat running here gets its "Open
-      // beside chat" chip.
-      if (BESIDE && !elsewhere && !shared && devServersIn(item.text).length) {
+      // server it names gets its "Open beside chat" button.
+      const servers = hasSites ? devServersIn(item.text) : []
+      if (servers.length) {
         return (
           <Reply key={item.id} text={item.text}>
             {replyBody(item)}
-            <DevServerChips text={item.text} chatId={chat.id} />
+            <SiteButtons servers={servers} chatId={chat.id} {...siteOf} />
           </Reply>
         )
       }
@@ -2520,7 +2500,7 @@ export default function ChatView({
             if (el.scrollTop < from) jumpingTo.current = null
             else if (jumpingTo.current != null && el.scrollTop >= jumpingTo.current - 2) settleAtLatest(el)
           }}>
-            <div className="cv-thread" ref={threadRef} data-press={messagePress ? '' : undefined} {...messagePress}>
+            <div className="cv-thread" ref={threadRef} onClick={siteOf ? followsSites({ ...siteOf, chatId: chat.id }) : undefined} data-press={messagePress ? '' : undefined} {...messagePress}>
               {rail.length === 0 && !bot && !toChat.length && !activity?.label && !(chat.unstarted && chat.status === 'failed')
                 && <p className={`cv-node cv-note${loadsMessages ? ' cv-loading' : ''}`}>
                   {loadsMessages ? 'Loading messages...' : 'The transcript will appear here.'}

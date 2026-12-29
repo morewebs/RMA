@@ -200,7 +200,7 @@
 .fm-foot-acts { display: flex; flex: 1; justify-content: flex-end; min-width: 0; }
 .fm-foot .fm-act { padding: 0 8px; }
 .fm--dense .fm-foot--picked .fm-act { padding: 0 6px; }
-.fm--phone .fm-foot { flex-wrap: wrap; height: auto; padding: 0 8px max(8px, var(--safe-bottom)); font: 400 13px/18px var(--font-sans); }
+.fm--phone .fm-foot { flex-wrap: wrap; height: auto; padding: 0 8px 8px; font: 400 13px/18px var(--font-sans); }
 .fm--phone .fm-foot--picked:not([role]) { padding-top: 8px; }
 .fm--phone .fm-foot-says { flex: 1; padding-inline-start: 8px; }
 .fm--phone .fm-foot[role='toolbar'] .fm-foot-acts { order: 3; flex: 1 0 100%; justify-content: space-between; }
@@ -209,12 +209,12 @@
 .fm-thumb[data-danger] { color: var(--red); }
 .fm-thumb:disabled { color: var(--text-3); }
 
-.fm-said { display: none; flex: none; align-items: center; gap: 4px; min-height: 48px; padding: 0 8px max(4px, var(--safe-bottom)) 16px; color: var(--text-1); font: 400 14px/20px var(--font-sans); }
+.fm-said { display: none; flex: none; align-items: center; gap: 4px; min-height: 48px; padding: 0 8px 4px 16px; color: var(--text-1); font: 400 14px/20px var(--font-sans); }
 .fm-said:not(:empty) { display: flex; }
 .fm-said > .fm-foot-says { flex: 1; }
 .fm-said small { display: block; overflow: hidden; color: var(--text-3); font: 400 13px/18px var(--font-sans); text-overflow: ellipsis; }
 .fm-said [data-bad] > span { color: var(--red); }
-/* Only the last line keeps clear of the edge of the screen. */
+/* The page around them keeps clear of the keyboard and the edge of the screen. */
 .fm--phone:has(> :is(.fm-said, .fm-jobs):not(:empty)) .fm-foot, .fm--phone:has(> .fm-jobs:not(:empty)) > .fm-said { padding-bottom: 0; }
 
 .fm-jobs:empty { display: none; }
@@ -226,7 +226,6 @@
 .fm-job-bar { position: absolute; inset: auto 0 0; height: 2px; overflow: hidden; border-radius: 1px; background: var(--surface-control); }
 .fm-job-bar > i { display: block; height: 100%; background: var(--accent); transform-origin: left; }
 .fm-job[data-state='waiting'] .fm-job-bar > i { background: var(--text-3); }
-.fm--phone .fm-jobs { padding-bottom: max(6px, var(--safe-bottom)); }
 
 /* ---- the open file ---- */
 
@@ -269,7 +268,6 @@
 .fm-long { flex: 1; min-height: 0; margin: 0; padding: 4px 16px 24px; overflow: auto; font: 400 var(--fm-code)/var(--fm-line) var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .fm-act.fm-ask { position: absolute; right: 16px; bottom: 16px; min-height: 32px; background: var(--primary-button); color: var(--on-primary-button); box-shadow: var(--menu-shadow); }
 .fm-act.fm-ask:hover { background: var(--primary-button-hover); color: var(--on-primary-button); }
-.fm--phone .fm-act.fm-ask { bottom: calc(16px + max(var(--safe-bottom), var(--keyboard-height, 0px))); }
 
 /* ---- the bin and the questions ---- */
 

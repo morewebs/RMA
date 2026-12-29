@@ -257,7 +257,7 @@ test('every action in the catalog is wired to the window', async () => {
   const { readdirSync, readFileSync } = await import('node:fs')
   const dir = new URL('./', import.meta.url)
   const files = readdirSync(dir).filter((name) => name.endsWith('.jsx'))
-  const sources = files.map((name) => readFileSync(new URL(name, dir), 'utf8'))
+  const sources = [...files, 'features/terminal/TerminalPanel.jsx'].map((name) => readFileSync(new URL(name, dir), 'utf8'))
   const wired = new Set()
   for (const text of sources) {
     for (const match of text.matchAll(/useShortcut\(\s*'([a-z0-9-]+)'/g)) wired.add(match[1])

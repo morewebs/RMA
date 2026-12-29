@@ -3,9 +3,9 @@
 
 .tm-head { gap: 2px; }
 .tm-head > .pm-pick { flex: none; margin-inline-end: 8px; }
-.tm-tabs { display: flex; flex: 1 1 0; align-items: center; min-width: 0; margin-inline-start: -8px; overflow-x: auto; scrollbar-width: none; }
+.tm-tabs { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; margin-inline-start: -8px; overflow-x: auto; scrollbar-width: none; }
 .tm-tabs::-webkit-scrollbar { display: none; }
-.tm-tab { display: flex; flex: 0 1 auto; align-items: center; min-width: 56px; max-width: 200px; }
+.tm-tab { display: flex; flex: none; align-items: center; max-width: 160px; }
 .tm-tab > button { height: 28px; border: 0; border-radius: var(--radius-compact); background: none; color: var(--text-3); font: 500 var(--type-ui) var(--font-sans); cursor: pointer; }
 .tm-tab > [role='tab'] { flex: 0 1 auto; min-width: 0; padding: 0 0 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tm-tab[data-front] > [role='tab'] { color: var(--text-1); }
@@ -17,9 +17,15 @@
   .tm-tab:hover > .tm-tab-x { opacity: 1; }
 }
 .tm-tabs :is(button):focus-visible, .tm-name:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
-.tm-tabs > .fm-btn { flex: none; }
-.tm-tabs > .tm-shells { min-width: 20px; padding: 0 2px; }
+.tm-head > .tm-shells { min-width: 20px; padding: 0 2px; }
+.tm-head > .fm-btn:disabled { opacity: .35; }
 .tm-where { flex: 0 1 auto; min-width: 48px; max-width: 45%; margin: 0; padding-inline: 12px 4px; overflow: hidden; color: var(--text-3); font: 400 var(--type-ui) var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+
+.tm-head > .pm-pick ~ .tm-where { margin-inline-start: auto; }
+.tm-head > .tm-where { flex-shrink: 0; }
+.tm-head > .tm-where + .fm-btn { margin-inline-start: auto; }
+.fm--dense .tm-where { color: var(--text-2); }
+.tm-where[data-away] { max-width: 65%; color: var(--text-1); }
 
 .tm-body { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .tm-screen { position: absolute; inset: 0; display: flex; flex-direction: column; visibility: hidden; }
@@ -27,17 +33,27 @@
 .tm-host { flex: 1; min-height: 0; margin: 0 0 8px var(--fm-edge); overflow: hidden; }
 .tm-host > .xterm { height: 100%; transition: opacity var(--motion-feedback); }
 .tm-host .xterm-viewport { background: none; }
+/* Without WebGL, xterm.js measures the contrast of reversed text by the wrong
+   colour and makes it grey. */
+.tm-host .xterm-bg-257:not([class*='xterm-fg-']) { color: var(--bg-app) !important; }
 .tm-screen[data-away] .tm-host > .xterm { opacity: .5; }
 .tm-says { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 32px; margin: 0; padding: 4px 10px 10px var(--fm-edge); color: var(--text-2); font: 400 var(--type-ui) var(--font-sans); }
 .tm-says > span { margin-inline-end: 4px; }
-.tm-says--over { position: absolute; inset: auto 0 0; background: var(--bg-app); }
-.tm-says--top { position: absolute; inset: 0 0 auto; color: var(--red); }
+.tm-says--top { position: absolute; inset: 0 0 auto; }
+.tm-says--top[role='alert'] { color: var(--red); }
+.tm-screen[data-problem] > .tm-host { visibility: hidden; }
+/* Most answer at once, and then there is nothing to say. */
+.tm-says--late { color: var(--text-3); visibility: hidden; animation: tm-late 1ms 700ms forwards; }
+@keyframes tm-late { to { visibility: inherit; } }
 /* Where a phone types: under the text, so nothing scrolls to it. */
 .tm-field { position: absolute; inset: auto auto 0 0; width: 1px; height: 1px; padding: 0; border: 0; background: none; color: transparent; caret-color: transparent; font-size: 16px; opacity: 0; outline: none; resize: none; pointer-events: none; }
 
 /* ---- on a phone ---- */
 
-.fm--phone.tm { padding-bottom: max(var(--safe-bottom), var(--keyboard-height, 0px)); }
+/* The page around it keeps clear of the keyboard and the edge of the screen. */
+.fm--phone.tm > .fm-said { padding-bottom: 0; }
+/* The mark in the header says who waits; the first lines stay readable. */
+html:has(.main .fm--phone.tm) .tst-stack.is-phone > .tst-slot[data-urgent] { display: none; }
 .tm-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; min-height: 44px; padding: 0; border: 0; border-radius: var(--radius-compact); background: none; color: var(--text-1); font: 600 16px/22px var(--font-sans); cursor: pointer; }
 .tm-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tm-name > svg { flex: none; color: var(--text-3); }
@@ -53,10 +69,11 @@
 .tm-key:active { background: var(--surface-pressed); }
 .tm-key[aria-pressed='true'] { background: var(--surface-selected); color: var(--text-accent); }
 .tm-key[data-main] { color: var(--text-accent); }
+.tm-heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .tm-keys-says { display: flex; flex: 3; align-items: center; padding-inline-start: 12px; color: var(--text-3); font: 400 14px/20px var(--font-sans); }
 @media (max-height: 480px) {
   .fm--phone > .tm-where { height: 32px; }
   .fm--phone > .tm-where .pm-pick button { height: 32px; }
   /* With the keyboard up as well, every line counts. */
-  .fm--phone.tm:has(.tm-field:focus) > .tm-where { display: none; }
+  .fm--phone.tm:has(.tm-field:focus) > .tm-where:not([data-away]) { display: none; }
 }

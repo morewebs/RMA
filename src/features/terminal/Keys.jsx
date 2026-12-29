@@ -36,7 +36,8 @@ function Key({ label, onPress, repeats = false, children, ...button }) {
   )
 }
 
-export default function Keys({ onKey, onPaste, ctrl, onCtrl, picked, onCopy, onDone }) {
+/** `copied` says so for a moment, where Copy was pressed. */
+export default function Keys({ onKey, onPaste, ctrl, onCtrl, picked, copied, onCopy, onDone }) {
   if (picked) {
     return (
       <div className="tm-keys" role="toolbar" aria-label="Selected text">
@@ -52,7 +53,8 @@ export default function Keys({ onKey, onPaste, ctrl, onCtrl, picked, onCopy, onD
       <Key label="Tab" onPress={() => onKey('Tab')}>Tab</Key>
       <Key label="Control" aria-pressed={ctrl} onPress={onCtrl}>Ctrl</Key>
       {ARROWS.map(([key, name, Icon]) => <Key key={key} label={name} repeats onPress={() => onKey(key)}><Icon size={18} aria-hidden="true" /></Key>)}
-      <Key label="Paste" onPress={onPaste}>Paste</Key>
+      <Key label="Paste" onPress={onPaste}>{copied ? 'Copied' : 'Paste'}</Key>
+      <span className="tm-heard" role="status">{copied ? 'Copied' : ''}</span>
     </div>
   )
 }

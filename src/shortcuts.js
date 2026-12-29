@@ -20,6 +20,7 @@ export const GROUPS = [
   { id: 'chat', label: 'Chat' },
   { id: 'pickers', label: 'Pickers' },
   { id: 'layout', label: 'Layout' },
+  { id: 'terminal', label: 'Terminal' },
   { id: 'browser', label: 'Browser' },
   { id: 'island', label: 'Island' },
 ]
@@ -82,6 +83,10 @@ export const ACTIONS = [
   { id: 'focus-pane-4', group: 'layout', label: 'Focus the fourth pane', keys: 'Mod+4' },
   { id: 'pop-out-chat', group: 'layout', label: 'Open chat in new window', keys: null },
   { id: 'close-pane', group: 'layout', label: 'Close the pane', keys: 'Mod+W', navigates: true },
+  // Wired by the terminals on screen (src/features/terminal/TerminalPanel.jsx).
+  { id: 'terminal-new', group: 'terminal', label: 'New terminal', keys: 'Mod+Shift+`' },
+  { id: 'terminal-next', group: 'terminal', label: 'Next terminal', keys: 'Mod+PageDown' },
+  { id: 'terminal-previous', group: 'terminal', label: 'Previous terminal', keys: 'Mod+PageUp' },
 ]
 
 // The built-in browser's keys: Chrome's, acting only while the browser has

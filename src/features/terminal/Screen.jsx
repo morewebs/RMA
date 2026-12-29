@@ -3,8 +3,7 @@
 
 import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from 'react'
 import { haptic } from '../../haptics.js'
-import { openExternal } from '../../platform.js'
-import { fileProblem } from '../files/client.js'
+import { fileProblem, isAway } from '../files/client.js'
 import { fitting } from './kept.js'
 import { keyWord, withCtrl } from './keys.js'
 import { createLink } from './link.js'
@@ -19,7 +18,7 @@ export const pasteable = () => Boolean(navigator.clipboard?.readText)
  * `ref` has what the keys and the menu around it do: `focus`, `key`, `paste`,
  * `copy`, `clear`, `selectAll`, `selected`, `unselect`.
  */
-export default function Screen({ ref, client, terminals, tab, active, online, phone, machineName, size, onSize, ctrl, onCtrl, onPicked, keeps, onAgain, onHome, onClose, onMenu }) {
+export default function Screen({ ref, client, terminals, tab, active, online, seen, phone, machineName, size, onSize, ctrl, onCtrl, onPicked, keeps, onAgain, onHome, onClose, onMenu, onLink }) {
   const host = useRef(null)
   const typist = useRef(null)
   const screen = useRef(null)
@@ -59,9 +58,9 @@ export default function Screen({ ref, client, terminals, tab, active, online, ph
 
   const onScreen = useEffectEvent((next) => {
     setState(next)
-    terminals.patch(tab.key, { ...(next.title ? { title: next.title } : {}), ended: next.ended })
+    terminals.patch(tab.key, { ...(next.title ? { title: next.title } : {}), ended: next.ended, away: next.phase === 'away' })
   })
-  const wired = useEffectEvent((name, value) => ({ keeps, picked: onPicked, menu: onMenu, send })[name]?.(value))
+  const wired = useEffectEvent((name, value) => ({ keeps, picked: onPicked, menu: onMenu, link: onLink, send })[name]?.(value))
 
   useEffect(() => {
     const stop = new AbortController()
@@ -76,7 +75,7 @@ export default function Screen({ ref, client, terminals, tab, active, online, ph
         on: {
           focused: () => typist.current?.focus(),
           type: (bytes) => wired('send', bytes),
-          link: (url) => void openExternal(url),
+          link: (url) => wired('link', url),
           answers: () => link.current?.answers() ?? false,
           keeps: (event) => wired('keeps', event),
         },
@@ -84,7 +83,7 @@ export default function Screen({ ref, client, terminals, tab, active, online, ph
       screen.current = drawn
       if (early.current.focus) { early.current.focus = false; drawn.term.focus() }
       drawn.term.onSelectionChange(() => wired('picked', drawn.term.hasSelection()))
-      const room = () => { const { clientWidth, clientHeight } = host.current; return clientWidth && clientHeight ? drawn.room(clientWidth, clientHeight) : null }
+      const room = () => { const { clientWidth = 0, clientHeight = 0 } = host.current ?? {}; return clientWidth && clientHeight ? drawn.room(clientWidth, clientHeight) : null }
       const fit = () => { const next = room(); if (next) link.current?.fit(next) }
       drawn.fit = fit
       watch = new ResizeObserver(fit)
@@ -103,6 +102,7 @@ export default function Screen({ ref, client, terminals, tab, active, online, ph
         }
       }
       link.current = createLink({ client, id, screen: drawn, opened, onChange: onScreen })
+      setState(link.current.get())
       link.current.show(latest.current.active)
       for (const bytes of early.current.typed.splice(0)) link.current.type(bytes)
       watch.observe(host.current)
@@ -138,7 +138,7 @@ export default function Screen({ ref, client, terminals, tab, active, online, ph
         if (term.hasSelection()) return term.clearSelection()
         const [col, row] = spot(x, y)
         const url = linkAt(term.buffer.active, col, row, term.cols)
-        if (url) return void openExternal(url)
+        if (url) return wired('link', url)
         link.current?.claim()
         typist.current?.focus()
       },
@@ -202,16 +202,37 @@ export default function Screen({ ref, client, terminals, tab, active, online, ph
     unselect: () => screen.current?.term.clearSelection(),
   }))
 
+  // ---- once more, when it could not be opened
+  const retry = (home = false) => {
+    if (home) onHome()
+    setProblem(null)
+    setTries((n) => n + 1)
+    if (phone) typist.current?.focus()
+    else early.current.focus = true
+  }
+  const failedAt = useRef(null)
+  const answered = useEffectEvent(() => {
+    if (!problem || !isAway(problem)) { failedAt.current = null; return }
+    if (failedAt.current?.problem !== problem) failedAt.current = { problem, seen }
+    else if (online && seen > failedAt.current.seen) {
+      // Nobody went elsewhere meanwhile, so typing goes on here.
+      if (active && !phone && document.activeElement === document.body) early.current.focus = true
+      setProblem(null)
+      setTries((n) => n + 1)
+    }
+  })
+  useEffect(() => { answered() }, [problem, online, seen])
+
   const enter = (event) => { if (over && event.key === 'Enter') { event.preventDefault(); onAgain() } }
   return (
-    <div className="tm-screen" data-active={active || undefined} data-away={away || undefined} inert={!active} role="tabpanel" aria-label={`Terminal on ${machineName}`} onKeyDownCapture={enter}
+    <div className="tm-screen" data-active={active || undefined} data-away={away || undefined} data-problem={problem ? '' : undefined} inert={!active} role="tabpanel" aria-label={`Terminal on ${machineName}`} onKeyDownCapture={enter}
       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); if (!phone) onMenu({ x: event.clientX, y: event.clientY }) }}>
       <div className="tm-host pv" ref={host} onPointerDownCapture={() => { if (!phone) link.current?.claim() }} />
       {phone && <Typist ref={typist} modes={() => screen.current?.term.modes ?? {}} onText={(text, pasted) => (pasted ? paste(text) : type(text))} />}
-      {away && !over && <p className="tm-says tm-says--over" role="status">Reconnecting. Your shell is still running.</p>}
+      {active && !problem && (!state || state.phase === 'opening') && <p className="tm-says tm-says--top tm-says--late" role="status"><span>Connecting to <span className="pv">{machineName}</span>…</span></p>}
       {over && (
         <p className="tm-says" role="status">
-          <span>{state?.phase === 'gone' ? 'This terminal is closed.' : tab.ended < 0 ? 'Ended.' : `Ended with code ${tab.ended}`}</span>
+          <span>{state?.phase === 'gone' ? `${machineName} ended this terminal. It may have restarted.` : tab.ended < 0 ? 'Ended.' : `Ended with code ${tab.ended}`}</span>
           <button type="button" className="fm-act" onClick={onAgain}>New terminal</button>
           <button type="button" className="fm-act fm-act--quiet" onClick={onClose}>Close</button>
         </p>
@@ -219,7 +240,7 @@ export default function Screen({ ref, client, terminals, tab, active, online, ph
       {problem && (
         <p className="tm-says tm-says--top" role="alert">
           <span>{fileProblem(problem, machineName)}</span>
-          <button type="button" className="fm-act" onClick={() => { if (homeless) onHome(); setProblem(null); setTries((n) => n + 1) }}>{homeless ? 'Open the home folder' : 'Try again'}</button>
+          <button type="button" className="fm-act" onClick={() => retry(homeless)}>{homeless ? 'Open the home folder' : 'Try again'}</button>
         </p>
       )}
     </div>

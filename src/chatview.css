@@ -1400,8 +1400,12 @@ html[data-reduce-motion] .cv-caret {
   color: var(--text-1);
 }
 
+.cv-dev-chip:disabled { opacity: .6; }
 .cv-dev-chip svg {
   color: var(--text-3);
+}
+@media (pointer: coarse) {
+  .cv-dev-chip { min-height: 44px; padding-inline: 14px; font-size: 14px; }
 }
 
 .cv-dev-host {

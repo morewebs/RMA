@@ -19,6 +19,7 @@ import { roomAfter } from './ask-words.js'
 import { leftAt } from './memory.js'
 import { onChatFiles } from './open-files.js'
 import { nameOf } from './paths.js'
+import { openTerminalOf } from '../terminal/open-terminal.js'
 import './chat-files.css'
 
 const FileManager = lazy(() => import('./FileManager.jsx'))
@@ -88,7 +89,7 @@ export default function ChatFiles({ chat, open, onOpen, dock = false, phone = fa
   const files = (
     <Suspense fallback={null}>
       <FileManager key={`${machine.key}\n${chat.workspace}`} dense phone={phone} api={api} apiFor={apiFor} machine={machine} machines={machines} start={chat.workspace} bases={bases} workspaceOf={() => chat.workspace}
-        account={cloud?.account?.id ?? null} request={request} beat={calm} here={here} hereApi={hereApi} left={leftAt(`${machine.key}\n${chat.id}\n${chat.workspace}`)} onAsk={ask} onOld={old} onClose={close} />
+        account={cloud?.account?.id ?? null} request={request} beat={calm} here={here} hereApi={hereApi} left={leftAt(`${machine.key}\n${chat.id}\n${chat.workspace}`)} onAsk={ask} onTerminal={(folder) => openTerminalOf(chat.id, folder)} onOld={old} onClose={close} />
     </Suspense>
   )
   if (dock) {

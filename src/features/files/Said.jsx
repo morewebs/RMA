@@ -9,7 +9,7 @@ const SHOWN_MS = 8000
 export default function Said({ said, onDone }) {
   useEffect(() => {
     if (!said || said.sticky) return undefined
-    const timer = setTimeout(onDone, SHOWN_MS)
+    const timer = setTimeout(onDone, said.duration ?? SHOWN_MS)
     return () => clearTimeout(timer)
   }, [said, onDone])
   return (

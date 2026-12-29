@@ -1,7 +1,7 @@
 // The terminals of a chat, already in its folder: beside the messages where
 // both have room, else over them.
 
-import { Suspense, lazy, useMemo, useRef } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useDialog } from '../../dialog-focus.js'
 import { useDockFocus } from '../../dock-focus.js'
@@ -12,6 +12,7 @@ import { comboFromEvent } from '../../shortcuts.js'
 import { useConsole } from '../../state/console.jsx'
 import { useBack } from '../../use-back.js'
 import { useLinger } from '../../use-linger.js'
+import { onChatTerminal } from './open-terminal.js'
 import '../files/chat-files.css'
 import './chat-terminal.css'
 
@@ -26,6 +27,14 @@ export default function ChatTerminal({ chat, open, onOpen, dock = false, wide = 
   const id = target ?? machineId ?? thisDevice ?? null
   const device = (devices ?? []).find((each) => each.id === id)
   const machine = { id: here ? null : id, key: id ?? 'here', name: here ? 'this computer' : device?.name ?? 'its machine', online: here || (device ? Boolean(device.online) : true) }
+
+  const [request, setRequest] = useState(null)
+  useEffect(() => onChatTerminal((chatId, folder) => {
+    if (chatId !== chat.id || !chat.workspace) return false
+    setRequest({ folder })
+    onOpen(true)
+    return true
+  }), [chat.id, chat.workspace, onOpen])
 
   const close = () => onOpen(false)
   useBack(open, close)
@@ -50,7 +59,7 @@ export default function ChatTerminal({ chat, open, onOpen, dock = false, wide = 
   const label = `Terminal of ${chat.title ?? 'this chat'}`
   const panel = (
     <Suspense fallback={null}>
-      <TerminalPanel key={`${machine.key}\n${chat.workspace}`} dense phone={phone} api={api} machine={machine} only={chat.workspace} place={`${machine.key}\n${chat.id}`} onClose={close} />
+      <TerminalPanel key={`${machine.key}\n${chat.workspace}`} dense phone={phone} api={api} machine={machine} only={chat.workspace} place={`${machine.key}\n${chat.id}`} request={request} chatId={chat.id} onClose={close} onReopen={() => onOpen(true)} />
     </Suspense>
   )
   if (dock) {

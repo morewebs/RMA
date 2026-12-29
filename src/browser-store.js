@@ -48,11 +48,11 @@ function storeBookmarks(marks) {
 
 /// A call to the browser's own routes, on the daemon this console is connected
 /// to. Throws the daemon's sentence when it refuses, so the caller can say it.
-export async function browserCall(method, path, body = null) {
+export async function browserCall(method, path, body = null, { timeoutMs = BROWSER_CALL_TIMEOUT_MS } = {}) {
   const { url, token } = loadConnection()
   if (!url || !token) throw new Error('The console is not connected to its daemon yet.')
   const base = /^https?:\/\//.test(url) ? url : `http://${url}`
-  const abort = linkAbort({ timeoutMs: BROWSER_CALL_TIMEOUT_MS })
+  const abort = linkAbort({ timeoutMs })
   try {
     const response = await fetch(`${base.replace(/\/+$/, '')}${path}`, {
       method,
@@ -76,6 +76,7 @@ export async function browserCall(method, path, body = null) {
       // means this daemon does not know the route (an older build), and the
       // sentence the person reads should say that rather than "no answer".
       failure.status = response.status
+      failure.body = answer
       throw failure
     }
     return answer

@@ -289,7 +289,11 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         at('m-icons', 'Redraw the icons', 'claude', { executor: 'studio', status: 'working' }),
       )
     }
-    if (next === 'machines') askApproval(sessions.find((chat) => chat.id === 'm-hooks'), 'npm run migrate')
+    if (next === 'machines') {
+      const said = { id: 'm-tax-said', role: 'assistant', text: 'The rounding error is in `tax.ts`. I fixed it and started the site: http://localhost:3000/checkout', turn: 0 }
+      addEvent(sessions.find((chat) => chat.id === 'm-tax'), { type: 'message.added', message: said })
+      askApproval(sessions.find((chat) => chat.id === 'm-hooks'), 'npm run migrate')
+    }
     mockBots.reset()
     if (next === 'showcase') {
       const workspace = '/preview/calendar'
@@ -696,7 +700,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           device: fromPhone(req) ? PHONE : mockMachines.devices().find((row) => row.id === DEVICE), account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } })
         if (path === '/cloud/devices') return reply(res, { devices: [...mockMachines.devices(), ...(fromPhone(req) ? [PHONE] : []), ...joined] })
         const answer = mockMachines.answer({ method, path, device: asked, body })
-        if (answer?.missing) return reply(res, { error: 'Not found' }, answer.status ?? 404)
+        if (answer?.missing) return reply(res, { error: 'Not found', code: answer.code }, answer.status ?? 404)
         if (answer) return reply(res, answer)
         // One server has nothing yet, another has an App that is signed out.
         if (path === '/machines' && asked) return reply(res, [{ machine: { id: asked, name: asked, platform: 'linux', status: 'online', this_machine: true }, sessions: [], presence: [],

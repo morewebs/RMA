@@ -47,6 +47,14 @@ export const MACHINE_PROJECTS = {
   studio: [{ id: 's-icons', folders: ['/Users/sam/Icons'] }],
 }
 
+const open = (port, program, folder = null) => ({ port, program, folder })
+const PORTS = {
+  'preview-desktop': [open(5190, 'node', 'C:\\Users\\alex\\RMA')],
+  'hetzner-1': [open(22, null), open(3000, 'node', '/srv/shop-api'), open(4321, 'node', '/srv/website'), open(5432, 'postgres'), open(6379, null)],
+  'gpu-box': [open(8888, 'jupyter-lab', '/data/ranking')],
+  studio: [open(5000, 'ControlCenter'), open(7000, 'ControlCenter')],
+}
+
 const HOSTS = [
   ['hetzner-2', 'deploy@49.12.8.77'], ['build-arm', 'ubuntu@10.0.4.12:2222'], ['nas', 'admin@192.168.1.20'], ['staging', 'staging'],
   ['prod-eu', 'deploy@prod-eu.example.test'], ['prod-us', 'deploy@prod-us.example.test'], ['pi', 'pi@raspberrypi.local'], ['bastion', 'ops@bastion.example.test'], ['old-router', 'root@192.168.1.1'],
@@ -117,6 +125,15 @@ export function createMockMachines({ step = 1400 } = {}) {
     /** What this scenario answers for a request, or null to leave it to the rest. */
     answer({ method, path, device, body }) {
       const id = device ?? 'preview-desktop'
+      if (path === '/machine/ports') return id === 'old-vps' ? { missing: true, status: 403 } : { ports: PORTS[id] ?? [] }
+      if (path === '/sites' && method === 'POST') {
+        const there = world.devices.find((row) => row.id === body.machine)
+        if (!there?.online) return { missing: true, status: 503, code: 'offline' }
+        if (!PORTS[body.machine]?.some((each) => each.port === body.port)) return { missing: true, status: 502, code: 'silent' }
+        // Port 3000 is in use on the preview's computer.
+        return { id: `${body.machine}-${body.port}`, machine: body.machine, port: body.port, at: body.at ?? (body.port === 3000 ? 13000 : body.port) }
+      }
+      if (path.startsWith('/sites/') && method === 'DELETE') return { ok: true }
       if (path === '/cloud/enrollments' && method === 'POST') {
         const code = `mwe_${randomUUID().replaceAll('-', '')}`
         return { id: randomUUID(), code, expires_at: Math.floor(Date.now() / 1000) + 3600, install_command: `curl -fsSL https://rma.sh/install.sh | sh -s -- ${code}` }

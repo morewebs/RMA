@@ -178,9 +178,10 @@ export function textMenuRows(el, pasteAvailable = canPaste()) {
   return rows
 }
 
-/// The field a right click landed in, or null.
+/// The field a right click landed in, or null. A terminal types into a hidden
+/// field, and has a menu of its own.
 export function textFieldOf(target) {
-  return fieldKind(target) ? target : null
+  return fieldKind(target) && !target.closest?.('.tm-host') ? target : null
 }
 
 /// The rows in the shape the app's ContextMenu takes.

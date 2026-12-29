@@ -74,7 +74,7 @@ function Step({ onBack }) {
  */
 export default function FileManager({
   api, apiFor, machine, machines = NONE, start = null, bases: given = NONE, projects = NONE, account = null, workspaceOf = () => null,
-  dense = false, phone = false, request = null, onAsk = null, onNewChat = null, beat = 0, picker = null, onOld = null, onClose = null,
+  dense = false, phone = false, request = null, onAsk = null, onNewChat = null, beat = 0, picker = null, onTerminal = null, onOld = null, onClose = null,
   hereApi = null, here = false, left = null,
 }) {
   const root = useRef(null)
@@ -348,7 +348,7 @@ export default function FileManager({
     () => toastStore.push({ title: paths.length === 1 ? 'Path copied' : 'Paths copied', duration: 2500 }),
     () => setNotice({ text: 'The path could not be copied.' }),
   )
-  const terminalIn = (folder) => ({ label: 'Open in terminal', icon: icon(TerminalWindow), onSelect: () => openTerminal({ machine: machine.id, folder }) })
+  const terminalIn = (folder) => ({ label: 'Open in terminal', icon: icon(TerminalWindow), onSelect: () => { if (!onTerminal?.(folder)) openTerminal({ machine: machine.id, folder }) } })
   const actionsFor = (row, folder = path) => {
     const mine = samePath(folder, path)
     const these = mine && chosen.some((each) => each.name === row.name) ? chosen : [row]

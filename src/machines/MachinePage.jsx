@@ -1,7 +1,7 @@
 // One machine: what it does now, what it has, and what can be done with it.
 // The same page on a wide window and on a phone, where it slides in over the list.
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { ArrowsClockwise, Broadcast, CaretLeft, DotsThree, FileText, PencilSimple, SquaresFour, Trash } from '@phosphor-icons/react'
 import DeviceActions, { changesKind } from '../DeviceActions.jsx'
@@ -19,6 +19,7 @@ import { useBack } from '../use-back.js'
 import Ask from './Ask.jsx'
 import CommandText from './CommandText.jsx'
 import MachineAccounts from './MachineAccounts.jsx'
+import MachineSites from './MachineSites.jsx'
 import { Part, Row, SystemMark } from './parts.jsx'
 import { onEscape, useKeptFocus } from './keep-focus.js'
 import { UpdateRow } from './UpdateAction.jsx'
@@ -109,7 +110,7 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
   const [log, setLog] = useState(null)
   const [restarting, setRestarting] = useState(null)
   const [error, setError] = useState(null)
-  const api = apiFor(here ? null : device.id)
+  const api = useMemo(() => apiFor(here ? null : device.id), [apiFor, here, device.id])
   const status = entry?.status ?? null
   const startedAt = status?.started_at_ms ?? null
   // It has restarted when it says that it started since the press.
@@ -300,6 +301,7 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
       {online && known && (settled || !hasApps) && <>
         {!full && disk}
         {risks.length > 0 && <Part title="Staying online">{risks.map((words) => <p key={words}>{words}</p>)}</Part>}
+        {hasApps && <MachineSites key={device.id} api={api} machine={here ? null : device.id} name={machineName(device)} />}
       </>}
       {log && (
         <Part title="Log">

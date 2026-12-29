@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 use std::process::Command;
 
 use serde::Serialize;
@@ -63,7 +64,7 @@ struct Program {
 }
 
 /// What a program said, or nothing when it could not start.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn said(command: &mut Command) -> String {
     #[cfg(windows)]
     {

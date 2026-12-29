@@ -85,7 +85,7 @@ function Card({ toast, phone }) {
     run?.()
   }
   return (
-    <div className={toast.leaving ? 'tst-slot is-leaving' : 'tst-slot'} inert={toast.leaving}>
+    <div className={toast.leaving ? 'tst-slot is-leaving' : 'tst-slot'} data-urgent={toast.urgent || undefined} inert={toast.leaving}>
       <div className="tst-clip">
         <div className="tst-card" data-tone={toast.tone ?? undefined} {...flick}>
           {Body ? <Body toast={toast} dismiss={dismiss} /> : (

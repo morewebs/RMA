@@ -96,3 +96,38 @@ test('one that another device closed goes, and an older RMA is told apart from s
   await terminals.refresh()
   assert.equal(terminals.get().phase, 'old')
 })
+
+test('one closed while its machine is away ends once it answers', async () => {
+  const { terminals, client, closed, there, timers, ids } = machine([view('a'), view('b')])
+  await terminals.refresh()
+  const { list, close } = client
+  const away = async () => { throw Object.assign(new Error('The machine does not answer.'), { status: 503 }) }
+  Object.assign(client, { list: away, close: away })
+  let told = null
+  await terminals.close('a', (_undo, more) => { told = more })
+  assert.deepEqual(told, { away: true })
+  for (const run of [...timers.values()]) run()
+  await calm()
+  assert.deepEqual(closed, [])
+  assert.equal(there.has('a'), true)
+
+  Object.assign(client, { list, close })
+  await terminals.refresh()
+  assert.deepEqual(ids(), ['b'], 'it does not come back as a tab')
+  await calm()
+  assert.deepEqual(closed, ['a'])
+})
+
+test('a guessed folder that is not there gives way to the one that is', async () => {
+  const { terminals, client } = machine()
+  const asked = []
+  const { open } = client
+  client.open = async (body) => {
+    asked.push(body.folder)
+    if (body.folder === '~/gone') throw Object.assign(new Error('This folder is not there.'), { status: 404, code: 'missing' })
+    return open(body)
+  }
+  await terminals.start(terminals.add({ folder: '~/gone', or: '/srv' }), { cols: 80, rows: 24 })
+  assert.deepEqual(asked, ['~/gone', '/srv'])
+  await assert.rejects(terminals.start(terminals.add({ folder: '~/gone' }), { cols: 80, rows: 24 }), { code: 'missing' })
+})

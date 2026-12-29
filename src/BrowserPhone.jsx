@@ -62,6 +62,7 @@ import {
 import { hasTauri } from './platform.js'
 import { SEARCH_ENGINES, omnibox, searchUrl, security, suggest } from './browser-omnibox.js'
 import { closeTab, isDormant, newTab, rememberClosed, tabTitle } from './browser-tabs.js'
+import { siteReady } from './visit-site.js'
 import {
   adopt,
   answerPrompt,
@@ -403,6 +404,7 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
   // phone whose WebView can't keep one apart) is said in words.
   const openIn = async (tab, url) => {
     patchTab(tab.key, { url, loading: true, home: false, failed: false })
+    await siteReady(url)
     await frames(2)
     const bounds = rect() ?? { x: 0, y: 0, width: 0, height: 0 }
     let native = null
@@ -417,6 +419,13 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
       return
     }
     adopt(tab.key, native)
+  }
+
+  // A site of another machine may have been let go since the page was loaded.
+  const reload = async () => {
+    const { native, url } = current
+    await siteReady(url)
+    return call('browser_reload', { tab: native })
   }
 
   // Opens what was typed (an address, or a search) in the active tab, or a
@@ -964,7 +973,7 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
             <WarningCircle size={30} />
             <p className="bp-crash-title">This page stopped working</p>
             <p className="bp-crash-text">Its content was too much for the phone, or it crashed. Reloading starts it again.</p>
-            <button type="button" className="bp-button primary" onClick={() => call('browser_reload', { tab: current.native })}>
+            <button type="button" className="bp-button primary" onClick={reload}>
               Reload
             </button>
           </div>
@@ -1128,7 +1137,8 @@ export default function BrowserPhone({ onClose = null, askToShow = null }) {
                 disabled={!live}
                 onClick={() => {
                   setMenu(false)
-                  call(loading ? 'browser_stop' : 'browser_reload', { tab: current.native })
+                  if (loading) call('browser_stop', { tab: current.native })
+                  else reload()
                 }}
               >
                 {loading ? <X size={20} /> : <ArrowClockwise size={20} />}
