@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { ArrowCircleUp } from '@phosphor-icons/react'
+import PickerMenu from '../PickerMenu.jsx'
 import { errorCopy } from '../error-copy.js'
 import { useConsole } from '../state/console.jsx'
-import { onEscape } from './keep-focus.js'
 import { updateFor, updatesLater } from './machine-line.js'
 import { Row } from './parts.jsx'
 import { cancelUpdate, startUpdate } from './use-machines.js'
@@ -29,28 +29,37 @@ function useRun() {
 }
 
 /** Asks only where the update would stop chats. */
-function UpdateChoice({ label, working, busy, onChoose }) {
+function UpdateChoice({ label, many = false, working, busy, onChoose }) {
   const [asking, setAsking] = useState(false)
   const askedAt = useRef(0)
-  if (!asking || !working) {
-    return (
-      <button type="button" className="dv-act" disabled={busy} onClick={() => {
-        if (!working) { onChoose('now'); return }
-        askedAt.current = performance.now()
-        setAsking(true)
-      }}>{label}</button>
-    )
-  }
-  const choose = (when) => () => {
-    if (performance.now() - askedAt.current < READ_MS) return
-    setAsking(false)
-    onChoose(when)
+  const close = useCallback(() => setAsking(false), [])
+  const press = () => {
+    if (!working) { onChoose('now'); return }
+    askedAt.current = performance.now()
+    setAsking((now) => !now)
   }
   return (
-    <span className="mc-choice" role="group" aria-label={label} onKeyDown={onEscape(() => setAsking(false))}>
-      <button type="button" className="dv-act" autoFocus onClick={choose('idle')}>When {working === 1 ? 'its chat finishes' : 'chats finish'}</button>
-      <button type="button" className="dv-act" onClick={choose('now')}>Now, stops {chatsWord(working)}</button>
-      <button type="button" className="dv-act" onClick={() => setAsking(false)}>Cancel</button>
+    <span className="mc-menu">
+      <button type="button" className="dv-act" disabled={busy} data-picker="machine-update" onClick={press}
+        {...(working ? { 'aria-haspopup': 'menu', 'aria-expanded': asking } : {})}>{label}</button>
+      {asking && working > 0 && (
+        <PickerMenu
+          label={label}
+          presentation="actions"
+          hideSearch
+          align="right"
+          items={[
+            { id: 'idle', name: `When ${many ? 'their' : 'its'} ${working === 1 ? 'chat finishes' : 'chats finish'}` },
+            { id: 'now', name: `Now, stops ${chatsWord(working)}` },
+          ]}
+          onChoose={(when) => {
+            if (performance.now() - askedAt.current < READ_MS) return
+            close()
+            onChoose(when)
+          }}
+          onClose={close}
+        />
+      )}
     </span>
   )
 }
@@ -102,6 +111,7 @@ export function UpdateAll({ rows, refresh, children = null }) {
   const behind = rows.map((row) => ({ ...row, version: updateFor(row.device, row.entry) }))
     .filter((row) => row.version && row.entry.status.update?.state !== 'failed')
   const later = rows.filter((row) => updatesLater(row.device, row.entry))
+  const held = later.reduce((sum, row) => sum + row.chats.filter((chat) => chat.attention).length, 0)
   const versions = [...new Set(behind.map((row) => row.version))]
   const working = behind.reduce((sum, row) => sum + row.chats.length, 0)
   const name = (row) => <span className="pv">{row.device.name}</span>
@@ -113,6 +123,7 @@ export function UpdateAll({ rows, refresh, children = null }) {
           : <>{behind.length} machines can be updated{versions.length === 1 ? ` to ${versions[0]}` : ''}</>}</span>
         <UpdateChoice
           label={behind.length === 1 ? 'Update' : behind.length === 2 ? 'Update both' : 'Update all'}
+          many={behind.length > 1}
           working={working}
           busy={busy}
           onChoose={(when) => run(async () => {
@@ -127,7 +138,8 @@ export function UpdateAll({ rows, refresh, children = null }) {
       {later.length > 0 && (
         <span role="status">{later.length === 1
           ? <>{name(later[0])} updates when its chats finish</>
-          : `${later.length} machines update when their chats finish`}</span>
+          : `${later.length} machines update when their chats finish`}
+          {held > 0 && `. ${held === 1 ? '1 chat waits' : `${held} chats wait`} for your answer`}</span>
       )}
       {error && <span className="mc-problem" role="alert">{error}</span>}
       {behind.length === 0 && later.length === 0 && !error && children}

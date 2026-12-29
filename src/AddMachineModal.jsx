@@ -2,7 +2,7 @@
 // on the machine itself. One window from the first press to the first chat.
 
 import { useId, useMemo, useRef, useState } from 'react'
-import { CaretLeft, X } from '@phosphor-icons/react'
+import { X } from '@phosphor-icons/react'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 import MachineApps from './machines/MachineApps.jsx'
@@ -17,7 +17,7 @@ import './machines/machines.css'
 
 const DOWNLOAD = 'https://rma.sh/#download'
 
-export default function AddMachineModal({ onClose, web = false, onNewChat = null }) {
+export default function AddMachineModal({ onClose, web = false, onNewChat = null, onAdded = null }) {
   const panelRef = useRef(null)
   const titleId = useId()
   useBack(true, onClose)
@@ -82,7 +82,6 @@ export default function AddMachineModal({ onClose, web = false, onNewChat = null
     <div className="dv-modal-backdrop mc-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <div className="dv-modal enroll-machine" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <header className="mc-dialog-head">
-          {at === 'hosts' && <button type="button" className="dv-modal-close screen-back" aria-label="Back" onClick={() => go('start')}><CaretLeft aria-hidden="true" /></button>}
           <h2 id={titleId}>{title}</h2>
           <button type="button" className="dv-modal-close" aria-label="Close" onClick={onClose}><X aria-hidden="true" /></button>
         </header>
@@ -103,7 +102,7 @@ export default function AddMachineModal({ onClose, web = false, onNewChat = null
             <section className="mc-way">
               <h3>On the machine itself</h3>
               <p>One command installs RMA there and adds it to your account.</p>
-              <PasteCommand onJoined={(id) => { setJoinedId(id); go('joined') }} />
+              <PasteCommand onJoined={(id) => { onAdded?.(id); setJoinedId(id); go('joined') }} />
             </section>
             <p className="mc-quiet">On a computer you sit at, <a href={DOWNLOAD} target="_blank" rel="noreferrer">install the RMA app</a> and sign in instead.</p>
           </div>
@@ -118,6 +117,7 @@ export default function AddMachineModal({ onClose, web = false, onNewChat = null
             ticked={ticked}
             onTick={tick}
             onAdd={addAddress}
+            onBack={() => go('start')}
             onInstall={async (names, apps) => {
               await setup.start(names, apps)
               setTicked(new Set())

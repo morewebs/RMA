@@ -348,6 +348,25 @@ plist_text() {
     say '</dict></dict></plist>'
 }
 
+# The addresses this machine was installed with. A later run that does not name
+# them must not take it to another Cloud, or tell another one that it left.
+known_addresses() {
+    for name in OPENREMOTE_CLOUD_API OPENREMOTE_AUTH_ISSUER OPENREMOTE_RELEASES; do
+        eval "value=\${$name:-}"
+        [ -z "$value" ] || continue
+        if [ "$system" = "Darwin" ]; then
+            [ -f "$agent" ] || continue
+            value="$(sed -n "s|^<key>$name</key><string>\(.*\)</string>\$|\1|p" "$agent")"
+        else
+            [ -f "$unit" ] || continue
+            value="$(sed -n "s|^Environment=\"$name=\(.*\)\"\$|\1|p" "$unit")"
+        fi
+        [ -n "$value" ] || continue
+        eval "$name=\$value"
+        export "${name?}"
+    done
+}
+
 # What goes into a service file as it is.
 check_environment() {
     for name in OPENREMOTE_CLOUD_API OPENREMOTE_AUTH_ISSUER OPENREMOTE_RELEASES; do
@@ -497,6 +516,7 @@ main() {
         return
     fi
     paths
+    known_addresses
     if [ "$mode" = "uninstall" ]; then
         uninstall
         return

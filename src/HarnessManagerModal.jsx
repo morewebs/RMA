@@ -412,7 +412,6 @@ export function AppsManager({
         {acpSelected ? <AcpManagerSection deviceId={deviceId} /> : <AppDetails
           key={scope}
           row={app}
-          listLayout={listLayout}
           installBlocked={installBlocked}
           installError={activeInstall?.error?.harnessId === app.id ? activeInstall.error.message : null}
           updating={activeUpdate?.busy === app.id || app.updating}
@@ -684,7 +683,7 @@ function SuggestionSetting({ row, api, onSaved }) {
   )
 }
 
-function AppDetails({ row, listLayout, installBlocked, installError, updating, updateError, onInstall, onSignIn, onSaved, deviceId, apiFor, machineName, keysHere, accountRevision, onOpenModels, loadModels, saveSlot, onPageChange }) {
+function AppDetails({ row, installBlocked, installError, updating, updateError, onInstall, onSignIn, onSaved, deviceId, apiFor, machineName, keysHere, accountRevision, onOpenModels, loadModels, saveSlot, onPageChange }) {
   // The page of the App's own settings that is open, with the rest put away.
   const [page, setPage] = useState(null)
   const managesAccounts = row.action === 'accounts'
@@ -725,7 +724,7 @@ function AppDetails({ row, listLayout, installBlocked, installError, updating, u
         <div className="dv-error dv-hm-error" role="alert"><pre>{updateError}</pre></div>
       )}
       {managesAccounts ? <>
-        <AppAccounts row={row} deviceId={deviceId} apiFor={apiFor} onSignIn={onSignIn} revision={accountRevision} usage={showUsage ? usage : null} helpFirst={listLayout}
+        <AppAccounts row={row} deviceId={deviceId} apiFor={apiFor} onSignIn={onSignIn} revision={accountRevision} usage={showUsage ? usage : null}
           keysHere={keysHere} machineName={machineName} />
         {note && <p className="dv-apps-account-help">{note}</p>}
         {row.providerSetup && <p className="dv-apps-account-help">{providerSetup}</p>}

@@ -36,7 +36,7 @@ function useRowGlide(listRef, order) {
 }
 
 /** `heading` stands for "Accounts" on a page that names the App itself. */
-export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision, usage, helpFirst = false, keysHere = true, machineName = null, heading = null, known = null }) {
+export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision, usage, keysHere = true, machineName = null, heading = null, known = null }) {
   const { accounts: saved, actions, error: loadError, loading, refresh } = useAppAccounts(apiFor, deviceId, row.id, {
     signInRevision: revision,
     keepListWhileRefreshing: true,
@@ -63,6 +63,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
   // A key is typed on the machine that keeps it, and nowhere else.
   const canConnect = !usesKeys || keysHere
   const reconnect = usesKeys ? 'Change key' : 'Reconnect'
+  const where = deviceId || !hasTauri ? machineName : 'this computer'
   const accounts = arrangeAccounts(saved, chosen)
   const ids = accounts.map((account) => account.id)
   const canMove = actions.includes('reorder') && accounts.length > 1
@@ -171,14 +172,13 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
         <button
           type="button"
           ref={addRef}
-          className="dv-act dv-apps-primary"
+          className="dv-act"
           onClick={() => setEditor({ kind: 'add' })}
           disabled={loading || Boolean(loadError) || !canConnect}
         >
           <Plus size={15} weight="bold" />Add account
         </button>
       </div>
-      {helpFirst && <p className="dv-apps-account-help">Sign-ins for {row.name}, separate from your RMA login.</p>}
       {!canConnect && <p className="dv-apps-account-help">
         {row.name} accounts use a key, and keys never travel between computers. Add or change them in RMA on {machineName ? <span className="pv">{machineName}</span> : 'the computer that runs the App'}.
       </p>}
@@ -248,7 +248,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
       <p className="dv-apps-account-moved" role="status">{moved}</p>
       {accounts.length > 0 && !support.usage && <p className="dv-apps-account-help">{NO_ACCOUNT_LIMITS}</p>}
       {accounts.length > 0 && !support.models && <p className="dv-apps-account-help">The model list comes from the App’s own sign-in. An added account may not have every model in it.</p>}
-      {!helpFirst && !heading && <p className="dv-apps-account-help">These {row.name} sign-ins are separate from your RMA login.</p>}
+      {!heading && <p className="dv-apps-account-help">These {row.name} sign-ins are separate from your RMA login.</p>}
       {loading && <p className="dv-apps-account-status" role="status">Loading accounts…</p>}
       {accountWarning && <p className="dv-apps-account-help" role="status">{accountWarning}</p>}
       {loadError && (
@@ -257,7 +257,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
           <button type="button" className="dv-act" onClick={refresh}>Retry</button>
         </div>
       )}
-      {editor && <AccountEditor editor={editor} appName={row.name} nextStep={usesKeys ? 'Continue to the key' : undefined} onSave={save} onClose={() => setEditor(null)} />}
+      {editor && <AccountEditor editor={editor} appName={row.name} where={where} nextStep={usesKeys ? 'Continue to the key' : undefined} onSave={save} onClose={() => setEditor(null)} />}
     </section>
   )
 }
@@ -339,7 +339,7 @@ export function ChatGPTUsageLink({ className }) {
   </a>
 }
 
-export function AccountEditor({ editor, appName, plan, nextStep = 'Continue to sign-in', onSave, onClose }) {
+export function AccountEditor({ editor, appName, where = null, plan, nextStep = 'Continue to sign-in', onSave, onClose }) {
   const { kind, account } = editor
   const deleting = kind === 'delete'
   const confirming = deleting || kind === 'disconnect'
@@ -381,6 +381,7 @@ export function AccountEditor({ editor, appName, plan, nextStep = 'Continue to s
           {!screen && <button type="button" className="dv-modal-close" aria-label="Close" onClick={close} disabled={busy}><X size={14} /></button>}
         </div>
         {plan && <p className="dv-modal-hint">Name this Codex account so you can recognize it in RMA. The App’s own sign-in stays separate.</p>}
+        {kind === 'add' && !plan && where && <p className="dv-modal-hint">Its sign-in stays on <span className="pv">{where}</span>.</p>}
         {deleting ? (
           <p className="dv-modal-hint">
             Delete <b className="pv">{account.label}</b> and its sign-in from this machine? Its chats stay in RMA for you to read, but any still running stop and they can’t be continued.

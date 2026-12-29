@@ -98,8 +98,7 @@
 .mc-do:active:not(:disabled) { background: var(--surface-pressed); }
 .mc-do:disabled { color: var(--text-3); }
 
-.mc-actions,
-.mc-choice {
+.mc-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -177,8 +176,7 @@
   color: var(--text-2);
   font: 400 var(--type-ui) var(--font-sans);
 }
-.mc-update > span:first-child:not(.mc-choice) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.mc-update > .mc-choice { flex-basis: 100%; gap: 4px 8px; }
+.mc-update > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 .machines-row {
   position: relative;
@@ -363,14 +361,12 @@ p.mc-help { display: block; }
 
 .mc-first:not(:has(> :not(:empty))) { display: none; }
 .mc-first { margin-top: 12px; }
-.mc-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 8px; }
-.mc-ask > .dv-actions-note { flex-basis: 100%; order: -1; margin: 0; }
+.mc-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.mc-ask > .dv-actions-note { flex-basis: 100%; order: -1; margin: 8px 0; }
 .mc-ask .dv-question { display: flex; gap: 8px; }
 .dv-act[data-danger] { color: var(--red); }
 
-.mc-row { border-bottom: 0; }
 .mc-row .dv-act { flex: none; }
-.mc-row .mc-choice { gap: 8px; }
 .mc-row .dv-apps-account-controls { flex-wrap: wrap; gap: 8px; }
 .mc-row .dv-apps-account-meta:not([data-tone]) { color: var(--text-2); }
 button.mc-row {
@@ -396,25 +392,14 @@ p.mc-part { margin-top: 12px !important; }
 .mc-part > p { max-width: 68ch; padding-block: 4px; }
 
 .mc-accounts .dv-apps-account-head { padding: 0; min-height: 40px; }
-.mc-accounts .dv-apps-account-row { border-bottom: 0; }
 .mc-accounts + .mc-part:not(.mc-accounts):not(:has(> h2)) { margin-top: 20px; }
-/* The filled button of this page is New chat. */
-.mc-accounts .dv-act.dv-apps-primary {
-  border-color: var(--line);
-  background: transparent;
-  color: var(--text-1);
-}
-.mc-accounts .dv-act.dv-apps-primary:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-1); }
-.mc-accounts .manager-usage { padding-inline-start: 34px; }
-/* Limits that are still being read take the room of the two they mostly are. */
-.mc-accounts .manager-usage[aria-busy='true']:has(small) { min-height: 52px; }
 .mc-accounts :is(.dv-act, .mc-app-title) { white-space: nowrap; }
 
 .mc-app-title { margin-inline-end: auto !important; }
 .mc-app-title button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 14px;
   min-height: 36px;
   margin-inline: -8px;
   padding: 0 8px;
@@ -508,6 +493,8 @@ p.mc-part { margin-top: 12px !important; }
 .mc-dialog-foot > p:not(.mc-problem) { min-height: 20px; }
 .mc-dialog-foot > p ~ .dv-act:first-of-type { margin-inline-end: auto; }
 
+.mc-dialog-foot > .mc-foot-back { margin-inline-end: auto; }
+
 .mc-way { padding-bottom: 28px; }
 .mc-way h3 { margin-bottom: 4px; color: var(--text-1); font: 600 var(--type-label) var(--font-sans); }
 .mc-way .mc-lines { margin-top: 4px; }
@@ -532,9 +519,8 @@ p.mc-part { margin-top: 12px !important; }
 /* ---- narrow, then the phone ---- */
 
 @container (max-width: 640px) {
-  .mc-update .mc-choice { flex-direction: column; align-items: stretch; }
-  .mc-accounts .manager-usage { padding-inline-start: 0; }
-  .mc-row:has(> .dv-apps-account-controls > :nth-child(2), .mc-choice) > .dv-apps-account-controls { flex-basis: 100%; padding-inline-start: 34px; }
+  .mc-accounts .dv-apps-account-row > .manager-usage { padding-inline-start: 0; }
+  .mc-row:has(> .dv-apps-account-controls > :nth-child(2)) > .dv-apps-account-controls { flex-basis: 100%; padding-inline-start: 34px; }
 }
 
 .is-mobile > .app-sheet .machines-row { min-height: 48px; }
@@ -553,7 +539,6 @@ p.mc-part { margin-top: 12px !important; }
 [data-phone-screen] .mc-filter { height: 48px; font-size: 16px; }
 [data-phone-screen] .mc-command code { font-size: 13px; padding-block: 12px; }
 [data-phone-screen] .mc-part { margin-top: 24px; }
-[data-phone-screen] .mc-accounts .manager-usage { padding-inline-start: 0; }
 /* There is room for the App and what can be done, and the limits say when they reset. */
 [data-phone-screen] .mc-accounts .usage-refresh small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 [data-phone-screen] .mc-part > h2 { font: 600 16px/22px var(--font-sans); }
@@ -565,7 +550,7 @@ p.mc-part { margin-top: 12px !important; }
 [data-phone-screen] .mc-row .dv-act,
 .mc-phone-page :is(.dv-act, .mc-app-title button) { min-height: 44px; }
 .mc-phone-page .dv-apps-icon-button { width: 44px; height: 44px; }
-.is-mobile .mc-row:has(.dv-apps-account-controls > :nth-child(2), .mc-choice) > .dv-apps-account-controls { flex-basis: 100%; }
+.is-mobile .mc-row:has(.dv-apps-account-controls > :nth-child(2)) > .dv-apps-account-controls { flex-basis: 100%; }
 [data-phone-screen] .mc-row .dv-apps-account-name,
 .mc-phone-page .dv-apps-account-name { font-size: 15px; line-height: 20px; }
 [data-phone-screen] .mc-row .dv-apps-account-meta,

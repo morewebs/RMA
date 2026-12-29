@@ -81,6 +81,7 @@ export default function MachinesView({ openDevice = null, web = false, activeMac
   const [openId, setOpenId] = useState(null)
   const [everyBrowser, setEveryBrowser] = useState(false)
   const [asking, setAsking] = useState(false)
+  const [added, setAdded] = useState([])
   const [kept, keep] = useKept()
   const setup = useSetup(canSetUp({ web }))
   // The command palette's machine row lands here with that machine open.
@@ -100,7 +101,9 @@ export default function MachinesView({ openDevice = null, web = false, activeMac
   }, [devices, cloud?.device, thisDevice, joined, web])
   const { entries, refresh } = useMachines(machines)
   const rows = machines.map((device) => ({ device, entry: entries[device.id] ?? null, chats: chatsOn(sessions, chats, device.id, thisDevice) }))
-  const newCount = asList(devices).filter((device) => joined.has(device.id)).length
+  // What was added from here is nobody else's.
+  const own = new Set([...added, ...setup.runs.map((run) => run.device_id)])
+  const newCount = asList(devices).filter((device) => joined.has(device.id) && !own.has(device.id)).length
   // A machine that joined is in the list itself.
   const runs = setup.runs.filter((run) => !(['ready', 'joining'].includes(run.state) && machines.some((device) => device.id === run.device_id)))
 
@@ -140,12 +143,38 @@ export default function MachinesView({ openDevice = null, web = false, activeMac
     const { id, top } = left.current
     left.current = null
     box.scrollTop = top
-    view.current.querySelector(`[data-machine="${CSS.escape(id)}"]`)?.focus({ preventScroll: true })
+    rowAt(id)?.focus({ preventScroll: true })
   }, [inline, phone, wide])
+
+  const rowAt = (id) => view.current?.querySelector(`[data-machine="${CSS.escape(id)}"]`)
+  // The next one in the list takes the place of one that was removed.
+  const removed = (id) => {
+    const ids = [...rows.map((row) => row.device.id), ...others.map((device) => device.id)]
+    const at = ids.indexOf(id)
+    const next = ids[at + 1] ?? ids[at - 1]
+    if (!next) { setOpenId(null); return }
+    if (wide) openMachine(next)
+    else {
+      if (left.current) left.current.id = next
+      setOpenId(null)
+    }
+    taker.current = next
+  }
+  const taker = useRef(null)
+  // Once the page over the list has closed, which gives the focus back itself.
+  useEffect(() => {
+    const id = taker.current
+    if (!id) return
+    taker.current = null
+    const box = scroller()
+    if (phone && box && left.current) box.scrollTop = left.current.top
+    rowAt(id)?.focus({ preventScroll: true })
+  }, [openId])
 
   const page = open && {
     ...open, here: here(open.device), kept, onKeep: keep, refresh, web, embedded, activeMachineId, onPickMachine, onOpenChat, onNewChat,
     onBack: () => setOpenId(null),
+    onRemoved: () => removed(open.device.id),
   }
   const rowOf = (device) => ({
     'data-machine': device.id, privacy, current: wide && open?.device.id === device.id, onClick: () => openMachine(device.id),
@@ -233,7 +262,7 @@ export default function MachinesView({ openDevice = null, web = false, activeMac
         )}
       </div>
       {open && phone && <PhoneMachinePage key={open.device.id} {...page} />}
-      {adding && <AddMachineModal web={web} onNewChat={onNewChat} onClose={() => setAdding(false)} />}
+      {adding && <AddMachineModal web={web} onAdded={(id) => setAdded((before) => [...before, id])} onNewChat={onNewChat} onClose={() => setAdding(false)} />}
     </div>
   )
 }

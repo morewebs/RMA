@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { CaretRight, DownloadSimple, Plus } from '@phosphor-icons/react'
+import { ArrowsClockwise, CaretRight, DownloadSimple, Plus } from '@phosphor-icons/react'
 import AppAccounts from '../AppAccounts.jsx'
 import HarnessManagerModal from '../HarnessManagerModal.jsx'
 import SignInModal from '../SignInModal.jsx'
@@ -42,8 +42,8 @@ function useLists(deviceId, target, rows) {
   return lists?.key === key ? lists.next : keptLists.get(key) ?? null
 }
 
-export default function MachineAccounts({ device, online, web, onSettled }) {
-  const { apiFor, thisDevice, installHarness } = useConsole()
+export default function MachineAccounts({ device, online, web, here = false, phone = false, onSettled }) {
+  const { apiFor, thisDevice, installHarness, updateHarness } = useConsole()
   const { target, rows, view, error, reload } = useApps(device.id, online)
   const lists = useLists(device.id, target, rows)
   const [revision, setRevision] = useState(0)
@@ -51,10 +51,13 @@ export default function MachineAccounts({ device, online, web, onSettled }) {
   const [failed, setFailed] = useState(null)
   const [signIn, setSignIn] = useState(null)
   const [managing, setManaging] = useState(null)
+  // Every App that can still be installed, once somebody asked for more.
+  const [every, setEvery] = useState(false)
   const root = useRef(null)
 
   const installed = rows?.filter((row) => row.installed) ?? []
-  const missing = rows?.filter((row) => !row.installed && (row.installing || busy === row.id || (!installed.length && FIRST.includes(row.id) && row.action.startsWith('install')))) ?? []
+  const offered = rows?.filter((row) => !row.installed && (row.installing || row.action.startsWith('install'))) ?? []
+  const missing = every ? offered : offered.filter((row) => row.installing || busy === row.id || (!installed.length && FIRST.includes(row.id)))
   const usage = useAppUsage(apiFor, target, { enabled: online && installed.some((row) => USAGE_APPS.includes(row.id)), revision, keep: true })
   const ready = Boolean(error || (rows && lists))
   useEffect(() => { if (ready) onSettled?.() }, [ready, onSettled])
@@ -66,6 +69,18 @@ export default function MachineAccounts({ device, online, web, onSettled }) {
     setFailed(null)
     try {
       await installHarness(view.machine.id, row.id, { deviceId: target })
+    } catch (err) {
+      setFailed({ id: row.id, text: errorCopy(err) })
+    } finally {
+      setBusy(null)
+      reload()
+    }
+  }
+  const update = async (row) => {
+    setBusy(row.id)
+    setFailed(null)
+    try {
+      await updateHarness(view.machine.id, row.id, { deviceId: target })
     } catch (err) {
       setFailed({ id: row.id, text: errorCopy(err) })
     } finally {
@@ -110,24 +125,34 @@ export default function MachineAccounts({ device, online, web, onSettled }) {
                 <div className="dv-apps-account-head">
                   {heading}
                   {showUsage && <UsageRefresh usage={usage} app={row.id} className="dv-apps-icon-button" />}
-                  {row.canSignIn && <button type="button" className="dv-act dv-apps-primary" onClick={() => beginSignIn(row.id)(null)}>Sign in</button>}
+                  {row.canSignIn && <button type="button" className="dv-act" onClick={() => beginSignIn(row.id)(null)}>Sign in</button>}
                 </div>
                 <p className="mc-quiet">{row.statusLabel}</p>
                 {showUsage && <ManagerUsage usage={usage} app={row.id} />}
               </section>
             )}
+            {(row.updateAvailable || row.updating) && (
+              <Row mark={<ArrowsClockwise size={17} />} name={row.latestVersion ? `Update to ${row.latestVersion}` : 'Update available'}
+                tone={failed?.id === row.id ? 'bad' : undefined}
+                meta={failed?.id === row.id ? <span role="alert">{failed.text}</span> : row.updating || busy === row.id ? 'Updating' : row.version && `It has ${row.version}`}>
+                {!row.updating && busy !== row.id && <button type="button" className="dv-act" disabled={Boolean(busy)} onClick={() => update(row)}>Update<span className="mc-sr"> {row.name}</span></button>}
+              </Row>
+            )}
           </div>
         )
       })}
+      {installed.some((row) => row.action === 'accounts') && (
+        <p className="mc-quiet mc-part">These sign-ins stay on {here ? 'this computer' : <span className="pv">{device.name}</span>}. They are separate from your RMA login.</p>
+      )}
       <section className="mc-part" aria-label="More Apps" ref={root}>
-        {missing.map((row) => (
+        <div data-arrives={every ? '' : undefined}>{missing.map((row) => (
           <Row key={row.id} mark={<HarnessMark harness={row.id} size={18} />} name={row.name}
             tone={failed?.id === row.id ? 'bad' : undefined}
             meta={failed?.id === row.id ? failed.text : row.installing || busy === row.id ? 'Installing' : 'Not installed'}>
             {!row.installing && busy !== row.id && <button type="button" className="dv-act" disabled={Boolean(busy)} onClick={() => install(row)}><DownloadSimple size={15} />Install</button>}
           </Row>
-        ))}
-        <Row mark={<Plus size={17} />} name="Add an App" meta="Install another coding App on this machine" onOpen={() => setManaging('')} />
+        ))}</div>
+        {!every && offered.length > missing.length && <Row mark={<Plus size={17} />} name="Add an App" meta="Install another coding App on this machine" onOpen={() => setEvery(true)} />}
       </section>
       {signIn && (
         <SignInModal
@@ -145,18 +170,20 @@ export default function MachineAccounts({ device, online, web, onSettled }) {
           onDone={() => {
             flushSync(() => setSignIn(null))
             // The form that led here is gone, so the keyboard goes on at this App.
-            root.current?.closest('.machines, .mc-phone-page')?.querySelector(`[data-app="${CSS.escape(signIn.id)}"] .dv-apps-account-head > .dv-act, [data-app="${CSS.escape(signIn.id)}"] .mc-app-title button`)?.focus({ preventScroll: true })
+            const part = root.current?.closest('.machines, .mc-phone-page')?.querySelector(`[data-app="${CSS.escape(signIn.id)}"]`)
+            const next = part?.querySelector('.dv-apps-account-head > .dv-act') ?? part?.querySelector('.mc-app-title button')
+            next?.focus({ preventScroll: true })
             setRevision((n) => n + 1)
             reload()
           }}
         />
       )}
-      {managing !== null && (
+      {managing && (
         <HarnessManagerModal
           initialDeviceId={target}
-          initialHarnessId={managing || null}
+          initialHarnessId={managing}
           web={web}
-          stacked
+          stacked={phone}
           onClose={() => { setManaging(null); setRevision((n) => n + 1); reload() }}
         />
       )}

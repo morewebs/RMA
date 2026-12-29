@@ -32,7 +32,7 @@ export function useApps(deviceId, online) {
     return () => { left = true }
   }, [apiFor, deviceId, target, online, revision])
   const rows = answer?.view ? harnessRows(answer.view, answer.view.installable) : null
-  const installing = rows?.some((row) => row.installing) ?? false
+  const installing = rows?.some((row) => row.installing || row.updating) ?? false
   useEffect(() => {
     if (!installing) return undefined
     const timer = setTimeout(() => setRevision((n) => n + 1), 2500)
@@ -73,12 +73,13 @@ export default function MachineApps({ device, online = true, wanted = null, mana
   const [failed, setFailed] = useState(null)
   const [signIn, setSignIn] = useState(null)
   const [managing, setManaging] = useState(null)
+  const [every, setEvery] = useState(false)
   // Only an answer that was waited for unfolds.
   const late = useRef(!rows)
 
   const installed = rows?.filter((row) => row.installed || row.installing) ?? []
-  const offered = rows?.filter((row) => !row.installed && !row.installing && row.action.startsWith('install')
-    && (wanted ?? (installed.length ? [] : FIRST)).includes(row.id)) ?? []
+  const possible = rows?.filter((row) => !row.installed && !row.installing && row.action.startsWith('install')) ?? []
+  const offered = every ? possible : possible.filter((row) => (wanted ?? (installed.length ? [] : FIRST)).includes(row.id))
 
   const install = async (row) => {
     // One that needs a runtime first asks for it in the Apps window.
@@ -121,7 +122,7 @@ export default function MachineApps({ device, online = true, wanted = null, mana
           })}
         </ul>
       )}
-      {manage && (rows || error) && <Row mark={<Plus size={17} />} name="Add an App" meta="Install another coding App on this machine" onOpen={() => setManaging('')} />}
+      {manage && possible.length > offered.length && <Row mark={<Plus size={17} />} name="Add an App" meta="Install another coding App on this machine" onOpen={() => setEvery(true)} />}
       {signIn && (
         <SignInModal
           harnessId={signIn}
@@ -133,10 +134,10 @@ export default function MachineApps({ device, online = true, wanted = null, mana
           onDone={() => { setSignIn(null); reload() }}
         />
       )}
-      {managing !== null && (
+      {managing && (
         <HarnessManagerModal
           initialDeviceId={target}
-          initialHarnessId={managing || null}
+          initialHarnessId={managing}
           web={web}
           stacked
           onClose={() => { setManaging(null); reload() }}

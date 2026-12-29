@@ -19,6 +19,7 @@ if ($LASTEXITCODE -ne 0) { throw 'icacls failed' }
 @"
 Port 22
 PasswordAuthentication no
+KbdInteractiveAuthentication no
 PubkeyAuthentication yes
 AuthorizedKeysFile __PROGRAMDATA__/ssh/machines_keys
 Subsystem sftp sftp-server.exe

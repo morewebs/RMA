@@ -59,13 +59,16 @@ export function AddressField({ onAdd, autoFocus = false }) {
 }
 
 /** `hosts` are `{ name, address }`, `added` the names that are machines already, and `ticked` those chosen so far. */
-export function HostList({ hosts, added, reading, problem, ticked, onTick, onAdd, onInstall }) {
+export function HostList({ hosts, added, reading, problem, ticked, onTick, onAdd, onBack, onInstall }) {
   const { capabilities } = useConsole()
   const [filter, setFilter] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const offered = (capabilities?.harnesses ?? []).filter((app) => app.id !== 'acp')
   const [apps, setApps] = useState(() => new Set(lastApps() ?? offered.filter((app) => app.available).map((app) => app.id).filter((id) => ['claude', 'codex'].includes(id))))
+  // Nothing is drawn that the list would then push away.
+  const waiting = reading && hosts.length === 0
+  const waited = useRef(waiting)
   const words = filter.trim().toLowerCase()
   const shown = words ? hosts.filter((host) => `${host.name} ${host.address}`.toLowerCase().includes(words)) : hosts
   const chosen = hosts.filter((host) => ticked.has(host.name))
@@ -85,7 +88,8 @@ export function HostList({ hosts, added, reading, problem, ticked, onTick, onAdd
   return (
     <>
       <div className="mc-dialog-body">
-        {reading && <p className="mc-quiet mc-late">Reading your SSH config</p>}
+        {waiting && <p className="mc-quiet mc-late">Reading your SSH config</p>}
+        {!waiting && <div data-arrives={waited.current ? '' : undefined}>
         {problem && <p className="mc-problem" role="alert">{problem}</p>}
         {!reading && !problem && hosts.length === 0 && <p className="mc-quiet">Your SSH config names no hosts. Type an address instead.</p>}
         {hosts.length > 8 && <input className="mc-filter" type="search" autoFocus aria-label="Find a host" placeholder="Find a host" value={filter} onChange={(event) => setFilter(event.target.value)} />}
@@ -104,7 +108,7 @@ export function HostList({ hosts, added, reading, problem, ticked, onTick, onAdd
             {words && shown.length === 0 && <li className="mc-quiet">No host matches.</li>}
           </ul>
         )}
-        {!reading && <AddressField onAdd={onAdd} />}
+        <AddressField onAdd={onAdd} />
         {offered.length > 0 && (
           <fieldset className="mc-apps">
             <legend>Apps to install with it</legend>
@@ -120,9 +124,11 @@ export function HostList({ hosts, added, reading, problem, ticked, onTick, onAdd
             ))}
           </fieldset>
         )}
+        </div>}
       </div>
       <footer className="mc-dialog-foot">
         {error && <p className="mc-problem" role="alert">{error}</p>}
+        <button type="button" className="dv-act mc-foot-back" onClick={onBack}>Back</button>
         <button type="button" className="mc-main" disabled={busy || chosen.length === 0} onClick={install}>
           {chosen.length === 0 ? 'Choose a machine' : chosen.length === 1 ? `Install on ${chosen[0].name}` : `Install on ${chosen.length} machines`}
         </button>

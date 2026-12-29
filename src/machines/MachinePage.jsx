@@ -14,6 +14,7 @@ import { harnessName } from '../harness-names.js'
 import { chatTitle } from '../shape.js'
 import { useConsole } from '../state/console.jsx'
 import { useBack } from '../use-back.js'
+import Ask from './Ask.jsx'
 import CommandText from './CommandText.jsx'
 import MachineAccounts from './MachineAccounts.jsx'
 import { Part, Row, SystemMark } from './parts.jsx'
@@ -148,6 +149,7 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
   const goToLog = async () => {
     if (!log) await readTheLog()
     requestAnimationFrame(() => {
+      if (logText.current) logText.current.scrollTop = logText.current.scrollHeight
       logText.current?.focus({ preventScroll: true })
       logText.current?.scrollIntoView({ block: 'center' })
     })
@@ -163,10 +165,12 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
     }
   }
 
-  const hasApps = (here || device.kind === 'machine') && device.problem !== 'key_changed'
+  const lost = device.problem === 'key_changed'
+  const hasApps = (here || device.kind === 'machine') && !lost
   // What it says about itself stands over its chats and Apps, so they wait for it.
   const known = !online || Boolean(says || entry)
-  const canChat = onNewChat && (here || device.kind === 'machine')
+  const full = online && diskLow(status?.disk)
+  const canChat = onNewChat && !lost && (here || device.kind === 'machine')
   const actions = [
     ...(status && online ? [{ id: 'rename', name: 'Rename', icon: PencilSimple }] : []),
     ...(canRestart ? [
@@ -202,6 +206,15 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
   const newChat = !renaming && canChat && (
     <button type="button" className={addFirst ? 'dv-act' : 'mc-main'} disabled={!online} onClick={() => onNewChat(here ? null : device.id)}>New chat</button>
   )
+  const disk = status?.disk?.total > 0 && (
+    <Part title="Disk">
+      <div className="mc-disk" data-low={full || undefined}>
+        <span className="usage-bar" aria-hidden="true"><span style={{ width: `${Math.round((status.disk.free / status.disk.total) * 100)}%` }} /></span>
+        <b>{size(status.disk.free)} free</b>
+        <span>of {size(status.disk.total)}</span>
+      </div>
+    </Part>
+  )
   return (
     <>
       <header className="mc-page-head">
@@ -225,7 +238,13 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
         {newChat}
       </>}
 
-      {line.kind === 'key' && <p className="mc-help">Remove it, then add it again. If you did not reinstall it, find out why its key changed first.</p>}
+      {line.kind === 'key' && (
+        <div className="mc-help">
+          <p>Remove it, then add it again. If you did not reinstall it, find out why its key changed first.</p>
+          <button type="button" className="dv-act" onClick={() => setAsked('remove')}>Remove…</button>
+        </div>
+      )}
+      {full && <p className="mc-help">Chats fail when it is full. Delete what you no longer need on it, or ask a chat there to find what takes the room.</p>}
       {line.kind === 'offline' && (
         <div className="mc-help">
           <p>{offlineHelp(device.platform)}</p>
@@ -241,34 +260,21 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
       {entry?.state === 'failed' && !status && online && <div className="mc-help"><p>It is online but did not answer.</p><button type="button" className="dv-act" onClick={() => refresh(device.id)}>Ask again</button></div>}
 
       <div className="mc-first">
-        {asked && (
-          <div className="mc-ask">
-            <DeviceActions device={device} only={asked} onClose={leave(() => setAsked(null))} onRemoved={onRemoved} />
-          </div>
-        )}
-        {restarting?.state === 'ask' && (
-          <div role="group" aria-label="Restart RMA" onKeyDown={onEscape(leave(() => setRestarting(null)))}>
-            <Row mark={<ArrowsClockwise size={20} />} name="Restart RMA" meta={`It stops ${chats.length} ${chats.length === 1 ? 'chat' : 'chats'}`}>
-              <button type="button" className="dv-act" autoFocus onClick={leave(() => setRestarting(null))}>Keep running</button>
-              <button type="button" className="dv-act" onClick={restart}>Restart</button>
-            </Row>
-          </div>
-        )}
         {error && <p className="mc-problem" role="alert">{error}</p>}
         <p className="mc-done" role="status">{restarting?.state === 'done' && 'RMA restarted'}</p>
         {!away && <UpdateRow device={device} entry={entry} chats={chats} refresh={refresh} onLog={goToLog} />}
-        {says && !asked && changesKind(device, thisDevice) && (
+        {says && changesKind(device, thisDevice) && (
           <Row mark={<Broadcast size={20} />} name="Use it from your other devices" meta="They can run chats on it">
             <button type="button" className="dv-act" onClick={() => setAsked('kind')}>Make it a machine…</button>
           </Row>
         )}
-        {says && !asked && (
+        {says && !lost && (
           <Row mark={<Trash size={20} />} name="Remove from your account" meta="It can no longer reach your Cloud chats">
             <button type="button" className="dv-act" onClick={() => setAsked('remove')}>Remove…</button>
           </Row>
         )}
         {here && !web && <KeepAvailable device={device} kept={kept} onKeep={onKeep} />}
-        {onPickMachine && device.kind === 'machine' && device.id !== activeMachineId && (
+        {onPickMachine && !lost && device.kind === 'machine' && device.id !== activeMachineId && (
           <Row mark={<SquaresFour size={20} />} name="Use it for this workspace" meta="Shows its projects and Apps, and starts new chats on it">
             <button type="button" className="dv-act" disabled={!online} onClick={() => onPickMachine(device.id)}>Use it</button>
           </Row>
@@ -284,18 +290,11 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
           ))}
         </Part>
       )}
-      {known && hasApps && <MachineAccounts device={device} online={online} web={web} onSettled={appsSettled} />}
+      {full && known && disk}
+      {known && hasApps && <MachineAccounts device={device} online={online} web={web} here={here} phone={phone} onSettled={appsSettled} />}
       {/* Under the Apps, so it waits for them and nothing below them moves. */}
       {online && known && (settled || !hasApps) && <>
-        {status?.disk?.total > 0 && (
-          <Part title="Disk">
-            <div className="mc-disk" data-low={diskLow(status.disk) || undefined}>
-              <span className="usage-bar" aria-hidden="true"><span style={{ width: `${Math.round((status.disk.free / status.disk.total) * 100)}%` }} /></span>
-              <b>{size(status.disk.free)} free</b>
-              <span>of {size(status.disk.total)}</span>
-            </div>
-          </Part>
-        )}
+        {!full && disk}
         {risks.length > 0 && <Part title="Staying online">{risks.map((words) => <p key={words}>{words}</p>)}</Part>}
       </>}
       {log && (
@@ -303,26 +302,42 @@ function Body({ device, entry, chats, says = null, addFirst = false, here, kept,
           {log.text == null ? <p className="mc-quiet mc-late">Reading the log</p> : <pre ref={logText} className="mc-log" tabIndex={0} aria-label="Log">{log.text}</pre>}
         </Part>
       )}
+      {asked && (
+        <Ask onClose={leave(() => setAsked(null))}
+          title={asked === 'kind' ? (device.kind === 'machine' ? 'Stop running chats' : 'Make it a machine') : here ? 'Leave Cloud' : 'Remove from your account'}>
+          {asked === 'kind' && <p className="dv-actions-note">{device.kind === 'machine'
+            ? <>Your other devices can no longer run chats on <span className="pv">{machineName(device)}</span>.</>
+            : <>Your other devices can then run chats on <span className="pv">{machineName(device)}</span>.</>}</p>}
+          <DeviceActions device={device} only={asked} onClose={leave(() => setAsked(null))} onRemoved={onRemoved} />
+        </Ask>
+      )}
+      {restarting?.state === 'ask' && (
+        <Ask title="Restart RMA" onClose={leave(() => setRestarting(null))}>
+          <p className="dv-actions-note">This stops {chats.length} {chats.length === 1 ? 'chat' : 'chats'} on <span className="pv">{machineName(device)}</span>.</p>
+          <button type="button" className="dv-act" data-dialog-initial="" onClick={leave(() => setRestarting(null))}>Keep running</button>
+          <button type="button" className="dv-act" onClick={() => { leave(() => setRestarting(null))(); restart() }}>Restart</button>
+        </Ask>
+      )}
     </>
   )
 }
 
 /** Beside the list it has no way back, and leaves the keyboard in the list. */
-export default function MachinePage({ onBack, beside = false, ...props }) {
+export default function MachinePage({ onBack, onRemoved, beside = false, ...props }) {
   const headingRef = useRef(null)
   useEffect(() => { if (!beside) headingRef.current?.focus({ preventScroll: true }) }, [beside])
   return (
     <Body
       {...props}
       headingRef={headingRef}
-      onRemoved={onBack}
+      onRemoved={onRemoved}
       back={!beside && <button type="button" className="mc-back" onClick={onBack}><CaretLeft size={14} aria-hidden="true" />Machines</button>}
     />
   )
 }
 
 /** On a phone it is a page over the list, so a swipe or Back closes it. */
-export function PhoneMachinePage({ onBack, ...props }) {
+export function PhoneMachinePage({ onBack, onRemoved, ...props }) {
   const panelRef = useRef(null)
   useBack(true, onBack)
   useDialog(panelRef, onBack)
@@ -333,7 +348,7 @@ export function PhoneMachinePage({ onBack, ...props }) {
         <Body
           {...props}
           phone
-          onRemoved={onBack}
+          onRemoved={onRemoved}
           back={<button type="button" className="dv-modal-close screen-back" onClick={onBack} aria-label="Back"><CaretLeft aria-hidden="true" /></button>}
         />
       </div>

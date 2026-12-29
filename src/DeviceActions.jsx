@@ -88,7 +88,7 @@ export default function DeviceActions({ device, onRemoved, className = 'dv-act',
           <span className="dv-question" role="group" aria-label="Remove" onKeyDown={onEscape(keep)}>
             {/* The safe answer first: the eye, the cursor and the Tab order
                 all reach "Keep" before the press that leaves. */}
-            <button type="button" className={className} autoFocus onClick={keep}>Keep</button>
+            <button type="button" className={className} autoFocus data-dialog-initial="" onClick={keep}>Keep</button>
             <button
               type="button"
               className={className}

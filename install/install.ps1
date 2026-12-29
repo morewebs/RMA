@@ -71,6 +71,19 @@ function Install-RmaMachine {
         "$(Invoke-Rma $program $data @('--version'))" -replace '^openremote-daemon ', ''
     }
 
+    # The addresses this machine was installed with. A later run that does not
+    # name them must not take it to another Cloud, or tell another one it left.
+    $starter = Join-Path $root 'bin\keep.cmd'
+    if (Test-Path -LiteralPath $starter) {
+        foreach ($line in [IO.File]::ReadAllLines($starter)) {
+            if ($line -notmatch '^set "(OPENREMOTE_CLOUD_API|OPENREMOTE_AUTH_ISSUER|OPENREMOTE_RELEASES)=(.+)"$') { continue }
+            $name, $value = $Matches[1], $Matches[2]
+            if ([Environment]::GetEnvironmentVariable($name)) { continue }
+            Set-Item -Path "Env:$name" -Value $value
+            $script:rmaKnown += $name
+        }
+    }
+
     function Test-RmaTask { [bool](Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) }
 
     # Ends the task and every program of this install. Another RMA on this
@@ -237,7 +250,6 @@ function Install-RmaMachine {
 
     # A task has no environment of its own, so the program is started by a
     # small script that sets it. That script also has no window.
-    $starter = Join-Path $root 'bin\keep.cmd'
     $lines = @('@echo off', "set `"OPENREMOTE_DATA_DIR=$data`"")
     foreach ($name in 'OPENREMOTE_CLOUD_API', 'OPENREMOTE_AUTH_ISSUER', 'OPENREMOTE_RELEASES') {
         $value = [Environment]::GetEnvironmentVariable($name)
@@ -329,11 +341,13 @@ function Install-RmaMachine {
 # Pasted into a window, this must not close it; over SSH, the exit code is the
 # answer.
 $rmaEnds = 0
+$script:rmaKnown = @()
 try { Install-RmaMachine } catch {
     $rmaEnds = 1
     if ($_.Exception.Data -and $_.Exception.Data.Contains('ends')) { $rmaEnds = [int]$_.Exception.Data['ends'] }
     [Console]::Error.WriteLine("rma: $($_.Exception.Message)")
 }
 Remove-Item Env:RMA_UNINSTALL -ErrorAction SilentlyContinue
+foreach ($name in $script:rmaKnown) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
 $global:LASTEXITCODE = $rmaEnds
 if ($env:RMA_SETUP -eq 'ssh') { exit $rmaEnds }
