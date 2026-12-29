@@ -11,7 +11,8 @@ import MachinePage, { KeepAvailable, PhoneMachinePage } from './features/machine
 import { RunLine } from './features/machines/SetupHosts.jsx'
 import { UpdateAll } from './features/machines/UpdateAction.jsx'
 import { chatsOn, isBrowser, machineLine, machineName, sinceWords, splitDevices, systemName } from './features/machines/machine-line.js'
-import { useKept } from './features/machines/this-computer.js'
+import { useKeptFocus } from './features/machines/keep-focus.js'
+import { canKeep, useKept } from './features/machines/this-computer.js'
 import { useMachines } from './features/machines/use-machines.js'
 import { canSetUp, useSetup } from './features/machines/use-setup.js'
 import { joinedLine, useJoined } from './new-devices.js'
@@ -23,7 +24,7 @@ import { useConsole } from './state/console.jsx'
 import './devices.css'
 import './features/machines/machines.css'
 
-function MachineRow({ row, isNew, here, active, kept, onKeep, onOpen, privacy, web }) {
+function MachineRow({ row, isNew, here, active, kept, onKeep, onKept, onOpen, privacy, web }) {
   const { device, entry, chats } = row
   const name = machineName(device)
   const line = machineLine({ device, entry, chats, here, kept })
@@ -35,7 +36,7 @@ function MachineRow({ row, isNew, here, active, kept, onKeep, onOpen, privacy, w
         <span className="machines-line" data-tone={line.tone}>{line.text}</span>
         <CaretRight className="machines-chevron" size={14} aria-hidden="true" />
       </button>
-      {here && !web && <KeepAvailable device={device} kept={kept} onKeep={onKeep} quiet />}
+      {here && !web && <KeepAvailable device={device} kept={kept} onKeep={onKeep} onKept={onKept} quiet />}
     </li>
   )
 }
@@ -50,12 +51,13 @@ function otherLine(device, thisDevice, web) {
 export default function MachinesView({ openDevice = null, web = false, activeMachineId = null, onPickMachine = null, onOpenChat = null, onNewChat = null, embedded = false }) {
   const privacy = usePrivacyMode()
   const phone = usePhoneLayout()
-  const { devices, devicesAnswered, thisDevice, cloud, connection, sessions, chats, refreshCloud } = useConsole()
+  const { devices, devicesAnswered, thisDevice, cloud, connection, sessions, chats, refreshCloud, setDeviceKind } = useConsole()
   const [adding, setAdding] = useState(false)
   const [openId, setOpenId] = useState(null)
   const [everyBrowser, setEveryBrowser] = useState(false)
   const [asking, setAsking] = useState(false)
   const [kept, keep] = useKept()
+  const [justKept, setJustKept] = useState(null)
   const setup = useSetup(canSetUp({ web }))
   // The command palette's machine row lands here with that machine open.
   useEffect(() => {
@@ -77,8 +79,8 @@ export default function MachinesView({ openDevice = null, web = false, activeMac
   const newCount = asList(devices).filter((device) => joined.has(device.id)).length
   const open = rows.find((row) => row.device.id === openId) ?? null
   const openOther = open ? null : others.find((device) => device.id === openId) ?? null
-  // A machine that is ready is in the list itself.
-  const runs = setup.runs.filter((run) => run.state !== 'ready')
+  // A machine that joined is in the list itself.
+  const runs = setup.runs.filter((run) => !(['ready', 'joining'].includes(run.state) && machines.some((device) => device.id === run.device_id)))
 
   // Browsers pile up. The old ones wait behind one press, unless one is news.
   const old = others.filter((device) => isBrowser(device) && !device.online && !device.problem && !joined.has(device.id) && device.id !== thisDevice)
@@ -87,6 +89,7 @@ export default function MachinesView({ openDevice = null, web = false, activeMac
 
   // Back lands on the row that was opened, where the list was left.
   const view = useRef(null)
+  useKeptFocus(view)
   // In Settings, the settings panel is what scrolls.
   const scroller = () => (embedded ? view.current?.closest('.wst-content') : view.current)
   const left = useRef(null)
@@ -113,26 +116,49 @@ export default function MachinesView({ openDevice = null, web = false, activeMac
     onBack: () => setOpenId(null),
   }
 
+  const undoKeep = async () => {
+    const { device, wasMachine } = justKept
+    setJustKept(null)
+    try {
+      if (canKeep) await keep(false)
+      if (!wasMachine) await setDeviceKind(device.id, 'desktop')
+    } catch {
+      /* its row says what holds */
+    }
+  }
+
   const Title = embedded ? 'h3' : 'h1'
   const Section = embedded ? 'h3' : 'h2'
   return (
-    <div className="machines" data-embedded={embedded || undefined} ref={view}>
+    <div
+      className="machines"
+      data-embedded={embedded || undefined}
+      ref={view}
+      onKeyDown={(event) => { if (inline && event.key === 'Escape' && !event.defaultPrevented && !event.target.closest('[role="dialog"]')) { event.preventDefault(); setOpenId(null) } }}
+    >
       <div className="machines-content">
         <PhoneAction icon={Plus} label="Add a machine" aria-haspopup="dialog" onClick={() => setAdding(true)} />
         {inline ? <MachinePage key={open.device.id} {...page} /> : <>
           <header className="machines-head" data-page-head="">
-            <Title className="mc-title">Machines</Title>
+            <Title className="mc-title" tabIndex={-1} data-focus-home="">Machines</Title>
             <button type="button" className="mc-main" aria-haspopup="dialog" onClick={() => setAdding(true)}>Add a machine</button>
           </header>
-          <UpdateAll rows={rows} refresh={refresh} />
-          {newCount > 0 && <p className="machines-note">{joinedLine(newCount)}</p>}
-          <section className="machines-directory" aria-label="Machines">
+          <UpdateAll rows={rows} refresh={refresh}>
             {stalled ? (
-              <p className="machines-note" role="alert">Your devices could not be read. <button type="button" className="mc-do" disabled={asking} onClick={async () => {
+              <span role="alert">Your devices could not be read. <button type="button" className="mc-do" disabled={asking} onClick={async () => {
                 setAsking(true)
                 try { await refreshCloud() } catch { /* the line stays */ } finally { setAsking(false) }
-              }}>Try again</button></p>
-            ) : !devicesAnswered && <p className="machines-note mc-late" role="status">Checking your devices…</p>}
+              }}>Try again</button></span>
+            ) : !devicesAnswered && <span className="mc-late" role="status">Checking your devices…</span>}
+          </UpdateAll>
+          {justKept && <p className="machines-note" role="status" data-arrives="">
+            {canKeep
+              ? `${justKept.wasMachine ? '' : 'Your other devices can run chats here now. '}RMA starts when you sign in to this computer and stays in the tray when you close its window.`
+              : 'Your other devices can run chats here now.'}{' '}
+            <button type="button" className="mc-do" onClick={undoKeep}>Undo</button>
+          </p>}
+          {newCount > 0 && <p className="machines-note">{joinedLine(newCount)}</p>}
+          <section className="machines-directory" aria-label="Machines">
             <ul className="machines-list">
               {rows.map((row) => (
                 <MachineRow
@@ -143,6 +169,7 @@ export default function MachinesView({ openDevice = null, web = false, activeMac
                   active={Boolean(activeMachineId && row.device.id === activeMachineId)}
                   kept={kept}
                   onKeep={keep}
+                  onKept={setJustKept}
                   web={web}
                   privacy={privacy}
                   onOpen={() => openMachine(row.device.id)}

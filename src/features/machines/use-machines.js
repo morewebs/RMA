@@ -8,6 +8,9 @@ import { isUpdating } from './machine-line.js'
 const CALM_MS = 15_000
 const BUSY_MS = 2_000
 
+// The last answers, so that a page opened again shows them at once.
+const kept = new Map()
+
 /**
  * Answers `{ entries, refresh }`. An entry is `{ state, status, at }`, where
  * `state` is 'ready', 'failed', or 'old' for a machine without these routes.
@@ -16,7 +19,7 @@ const BUSY_MS = 2_000
  */
 export function useMachines(machines) {
   const { apiFor, thisDevice, connection } = useConsole()
-  const [entries, setEntries] = useState({})
+  const [entries, setEntries] = useState(() => Object.fromEntries(kept))
   const connected = connection.state === 'connected'
   const ids = machines
     .filter((device) => (device.online || device.id === thisDevice) && device.problem !== 'key_changed')
@@ -36,10 +39,9 @@ export function useMachines(machines) {
     } finally {
       reading.current.delete(id)
     }
-    setEntries((before) => ({
-      ...before,
-      [id]: { ...answer, status: answer.status ?? (answer.state === 'failed' ? before[id]?.status : null) ?? null, at: Date.now() },
-    }))
+    const status = answer.status ?? (answer.state === 'failed' ? kept.get(id)?.status : null) ?? null
+    kept.set(id, { ...answer, status, at: Date.now() })
+    setEntries(Object.fromEntries(kept))
   }, [apiFor, thisDevice])
 
   const refresh = useCallback((id = null) => Promise.all((id ? [id] : asked.split(' ').filter(Boolean)).map(read)), [asked, read])

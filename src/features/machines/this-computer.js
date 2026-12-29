@@ -27,12 +27,8 @@ export async function setKept(on) {
     import('@tauri-apps/plugin-autostart'),
     import('@tauri-apps/api/core'),
   ])
-  if (on) {
-    await enable()
-    await invoke('set_tray_prefs', { keepRunning: true })
-  } else {
-    await disable()
-  }
+  await (on ? enable() : disable())
+  await invoke('set_tray_prefs', { keepRunning: on })
   return readKept()
 }
 

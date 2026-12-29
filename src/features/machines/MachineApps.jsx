@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import HarnessManagerModal from '../../HarnessManagerModal.jsx'
 import SignInModal from '../../SignInModal.jsx'
 import { HarnessMark } from '../../brand-marks.jsx'
@@ -8,9 +8,12 @@ import { useConsole } from '../../state/console.jsx'
 
 const FIRST = ['claude', 'codex']
 
+// The last answers, so that a page opened again shows them at once.
+const kept = new Map()
+
 function useApps(deviceId, online) {
   const { apiFor, thisDevice } = useConsole()
-  const [answer, setAnswer] = useState(null)
+  const [answer, setAnswer] = useState(() => kept.get(deviceId) ?? null)
   const [revision, setRevision] = useState(0)
   const target = deviceId === thisDevice ? null : deviceId
   useEffect(() => {
@@ -18,10 +21,11 @@ function useApps(deviceId, online) {
     let left = false
     apiFor(target).machines().then((machines) => {
       const view = (machines ?? []).find((entry) => entry.machine?.this_machine)
+      if (view) kept.set(deviceId, { view })
       if (!left) setAnswer(view ? { view } : { error: 'This machine did not return its App list.' })
     }).catch((error) => { if (!left) setAnswer({ error: errorCopy(error) }) })
     return () => { left = true }
-  }, [apiFor, target, online, revision])
+  }, [apiFor, deviceId, target, online, revision])
   const rows = answer?.view ? harnessRows(answer.view, answer.view.installable) : null
   const installing = rows?.some((row) => row.installing) ?? false
   useEffect(() => {
@@ -43,6 +47,8 @@ export default function MachineApps({ device, online = true, wanted = null, mana
   const [failed, setFailed] = useState(null)
   const [signIn, setSignIn] = useState(null)
   const [managing, setManaging] = useState(null)
+  // Only an answer that was waited for unfolds.
+  const late = useRef(!rows)
 
   const installed = rows?.filter((row) => row.installed || row.installing) ?? []
   const offered = rows?.filter((row) => !row.installed && !row.installing && row.action.startsWith('install')
@@ -69,7 +75,7 @@ export default function MachineApps({ device, online = true, wanted = null, mana
       {error && <p className="mc-problem" role="alert">{error}</p>}
       {!rows && !error && <p className="mc-quiet mc-late">Reading its Apps</p>}
       {rows && (
-        <ul className="mc-lines">
+        <ul className="mc-lines" data-arrives={late.current ? '' : undefined}>
           {[...installed, ...offered].map((row) => {
             const working = busy === row.id || row.installing
             return (

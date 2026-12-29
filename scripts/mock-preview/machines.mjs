@@ -8,7 +8,7 @@ const OLD = '0.6.28'
 
 const status = (more = {}) => ({
   system: 'linux', system_name: 'Ubuntu 24.04', arch: 'x86_64', release: NEW, latest: NEW, updates: 'here',
-  update: null, keeps: 'always', risks: [], disk: { free: 61 * GB, total: 80 * GB }, pressure: null, ...more,
+  update: null, keeps: 'always', risks: [], disk: { free: 61 * GB, total: 80 * GB }, pressure: null, started_at_ms: Date.now() - 86_400_000, ...more,
 })
 
 function sample(now) {
@@ -62,7 +62,7 @@ export function createMockMachines({ step = 1400 } = {}) {
     delete run.problem
     later(step, () => {
       if (ASKS.has(run.host) && !run.trusted) {
-        Object.assign(run, { state: 'confirm_host', fingerprint: 'SHA256:9x0Qm3mWcV1m0m7oJ2kZb8yqkUu5l1sYw4t6Jr2hK5E' })
+        Object.assign(run, { state: 'confirm_host', key_type: 'ed25519', fingerprint: 'SHA256:9x0Qm3mWcV1m0m7oJ2kZb8yqkUu5l1sYw4t6Jr2hK5E' })
         return
       }
       if (ENDS[run.host]) { Object.assign(run, { state: 'failed', problem: ENDS[run.host] }); return }
@@ -88,7 +88,7 @@ export function createMockMachines({ step = 1400 } = {}) {
       at.update = { state: 'restarting', version }
       device.online = false
       later(step * 2, () => {
-        Object.assign(at, { release: version, update: null })
+        Object.assign(at, { release: version, update: null, started_at_ms: Date.now() })
         Object.assign(device, { online: true, app_version: version })
       })
     })
@@ -130,6 +130,7 @@ export function createMockMachines({ step = 1400 } = {}) {
       if (path === '/machine-setup/hosts') return { hosts: HOSTS }
       if (path === '/machine-setup' && method === 'GET') return { runs }
       if (path === '/machine-setup/runs') {
+        runs = runs.filter((row) => row.state !== 'ready')
         for (const host of body.hosts) {
           const run = { id: randomUUID(), host, apps: body.apps ?? [] }
           runs = [...runs.filter((row) => row.host !== host), run]
@@ -137,21 +138,30 @@ export function createMockMachines({ step = 1400 } = {}) {
         }
         return { ok: true }
       }
-      const act = path.match(/^\/machine-setup\/runs\/([^/]+)\/(trust|retry|cancel)$/)
+      const act = path.match(/^\/machine-setup\/runs\/([^/]+)\/(trust|retry|cancel|joined)$/)
       if (act) {
         const run = runs.find((row) => row.id === act[1])
         if (act[2] === 'cancel') runs = runs.filter((row) => row !== run)
+        else if (act[2] === 'joined') Object.assign(run, { state: 'ready', device_id: body.device_id })
         else { run.trusted ||= act[2] === 'trust'; walk(run) }
         return { ok: true }
       }
       if (!path.startsWith('/machine/')) return null
       const at = world.statuses[id]
       if (!at) return { missing: true }
+      if (at.away) return { missing: true, status: 502 }
       if (path === '/machine/status') return { ...at, name: world.devices.find((row) => row.id === id)?.name }
       if (path === '/machine/update') {
         if (method === 'DELETE') at.update = null
         else if (body.when === 'idle') at.update = { state: 'waiting', version: body.version }
         else update(id, body.version)
+        return { ok: true }
+      }
+      if (path === '/machine/restart') {
+        const row = world.devices.find((one) => one.id === id)
+        row.online = false
+        at.away = true
+        later(step * 2, () => { row.online = true; at.away = false; at.started_at_ms = Date.now() })
         return { ok: true }
       }
       if (path === '/machine/name') world.devices.find((row) => row.id === id).name = body.name

@@ -1,7 +1,7 @@
 // Adding a machine: this computer installs RMA over SSH, or one command does it
 // on the machine itself. One window from the first press to the first chat.
 
-import { useId, useRef, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { CaretLeft, X } from '@phosphor-icons/react'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
@@ -21,7 +21,6 @@ export default function AddMachineModal({ onClose, web = false, onNewChat = null
   const panelRef = useRef(null)
   const titleId = useId()
   useBack(true, onClose)
-  useDialog(panelRef, onClose)
   const { devices } = useConsole()
   const ssh = canSetUp({ web })
   const setup = useSetup(ssh)
@@ -38,6 +37,7 @@ export default function AddMachineModal({ onClose, web = false, onNewChat = null
     setStep(next)
     panelRef.current?.focus({ preventScroll: true })
   }
+  useDialog(panelRef, () => (at === 'hosts' ? go('start') : onClose()))
 
   const showHosts = async () => {
     go('hosts')
@@ -63,6 +63,11 @@ export default function AddMachineModal({ onClose, web = false, onNewChat = null
     return next
   })
 
+  const added = useMemo(() => new Set([
+    ...(devices ?? []).filter((device) => device.kind === 'machine').map((device) => machineName(device).toLowerCase()),
+    ...setup.runs.filter((run) => (devices ?? []).some((device) => device.id === run.device_id)).map((run) => run.host.toLowerCase()),
+  ]), [devices, setup.runs])
+
   const joined = (devices ?? []).find((device) => device.id === joinedId) ?? null
   const ready = setup.runs.filter((run) => run.state === 'ready')
   const moving = setup.runs.some(isMoving)
@@ -87,7 +92,7 @@ export default function AddMachineModal({ onClose, web = false, onNewChat = null
             {ssh && setup.supported !== false && (
               <section className="mc-way">
                 <h3>From this computer, over SSH</h3>
-                <p>RMA reads the host names, users and ports in your SSH config. It does not read your keys or save the list.</p>
+                <p>When you press, RMA reads the host names, users and ports in your SSH config. It does not read your keys or save the list.</p>
                 <div className="mc-ssh">
                   <button type="button" className="mc-main" onClick={showHosts}>Show my SSH hosts</button>
                   <span>or type an address</span>
@@ -107,6 +112,7 @@ export default function AddMachineModal({ onClose, web = false, onNewChat = null
         {at === 'hosts' && (
           <HostList
             hosts={hosts}
+            added={added}
             reading={reading}
             problem={problem}
             ticked={ticked}
@@ -122,11 +128,11 @@ export default function AddMachineModal({ onClose, web = false, onNewChat = null
 
         {at === 'runs' && <>
           <div className="mc-dialog-body">
-            <RunList runs={setup.runs} onAct={setup.act} onJoined={(id) => { setJoinedId(id); go('joined') }} />
+            <RunList runs={setup.runs} onAct={setup.act} />
             {setup.runs.length === 0 && <p className="mc-quiet">Nothing is being installed.</p>}
           </div>
           <footer className="mc-dialog-foot">
-            {moving && <p>You can close this. It goes on, and Machines shows it.</p>}
+            <p>{moving && 'You can close this. It goes on, and Machines shows it.'}</p>
             <button type="button" className="mc-do" onClick={() => go('start')}>Add another</button>
             {first && onNewChat
               ? <button type="button" className="mc-main" onClick={chat(first)}>New chat on {ready[0].host}</button>

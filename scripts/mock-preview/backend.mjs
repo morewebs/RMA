@@ -673,7 +673,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
           device: fromPhone(req) ? PHONE : mockMachines.devices().find((row) => row.id === DEVICE), account: { id: 'preview-account', name: 'Alex', email: 'alex@example.test' } })
         if (path === '/cloud/devices') return reply(res, { devices: [...mockMachines.devices(), ...(fromPhone(req) ? [PHONE] : []), ...joined] })
         const answer = mockMachines.answer({ method, path, device: asked, body })
-        if (answer?.missing) return reply(res, { error: 'Not found' }, 404)
+        if (answer?.missing) return reply(res, { error: 'Not found' }, answer.status ?? 404)
         if (answer) return reply(res, answer)
         // One server has nothing yet, another has an App that is signed out.
         if (path === '/machines' && asked) return reply(res, [{ machine: { id: asked, name: asked, platform: 'linux', status: 'online', this_machine: true }, sessions: [], presence: [],

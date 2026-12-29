@@ -139,6 +139,7 @@ async fn features_route_needs_the_token_and_lists_what_is_mounted() {
         listed,
         json!({ "features": [
             { "id": "recap", "loops": [] },
+            { "id": "machine", "loops": [] },
             { "id": "machine-mcp", "loops": [] },
             { "id": "mcp-apps", "loops": [] },
             { "id": "shared-chats", "loops": [] },

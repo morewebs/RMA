@@ -35,7 +35,7 @@
 .machines[data-embedded] { overflow: visible; background: none; }
 .machines[data-embedded] .machines-content { max-width: none; padding: 0; }
 .machines[data-embedded] .mc-title { font: 600 var(--type-section) var(--font-sans); letter-spacing: 0; }
-.machines[data-embedded] .machines-head { margin-bottom: 8px; }
+.machines[data-embedded] .machines-head { margin-bottom: 0; }
 
 /* ---- the two kinds of button ---- */
 
@@ -116,6 +116,9 @@
 .mc-late { animation: mc-late 1ms 300ms both; }
 @keyframes mc-late { from { visibility: hidden; } }
 
+/* What was waited for opens from the height of the line that stood for it. */
+@keyframes mc-arrives { from { height: 34px; opacity: 0; } }
+
 /* ---- the list ---- */
 
 .machines-head {
@@ -123,7 +126,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  margin-bottom: 20px;
+  margin-bottom: 4px;
 }
 
 .mc-title {
@@ -138,19 +141,15 @@
   font: 400 var(--type-ui) var(--font-sans);
 }
 
-.mc-unfold {
-  display: grid;
-  grid-template-rows: 0fr;
-}
-.mc-unfold[data-open] { grid-template-rows: 1fr; }
-.mc-unfold > div { min-height: 0; overflow: clip; overflow-clip-margin: 2px; }
-
+/* The line over the list keeps its room, so the rows stay where they are
+   whether or not there is something to say. */
 .mc-update {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0 24px;
-  padding-bottom: 12px !important;
+  min-height: 40px;
+  margin-bottom: 4px;
   color: var(--text-1);
   font: 400 var(--type-ui) var(--font-sans);
 }
@@ -240,6 +239,8 @@
   padding-block: 7px;
   font: 400 var(--type-ui) var(--font-sans);
 }
+/* Room for what a host may ask, so that the ones under it stay where they are. */
+.mc-runs .mc-run { min-height: 66px; }
 .mc-run-name { color: var(--text-1); font-weight: 500; overflow-wrap: anywhere; }
 .mc-run-says { min-width: 0; color: var(--text-2); }
 .mc-run-says > .mc-key { margin-top: 4px; }
@@ -271,6 +272,11 @@
   color: var(--text-2);
   font: 400 var(--type-ui) var(--font-sans);
 }
+
+.mc-more { flex-basis: 100%; color: var(--text-2); font: 400 var(--type-ui) var(--font-sans); }
+.mc-done:empty { display: none; }
+.mc-done { color: var(--text-2); }
+.dv-question { display: contents; }
 
 .mc-key { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; user-select: text; }
 
@@ -430,7 +436,10 @@ p.mc-help .mc-do { margin-inline: 4px -8px; }
   color: var(--text-3);
   font: 400 var(--type-ui) var(--font-sans);
 }
+/* Its two presses keep their places while the work goes on over them. */
 .mc-dialog-foot > p { flex: 1 1 100%; }
+.mc-dialog-foot > p:not(.mc-problem) { min-height: 20px; }
+.mc-dialog-foot > p ~ .mc-do:first-of-type { margin-inline-end: auto; }
 
 .mc-way { padding-bottom: 28px; }
 .mc-way h3 { margin-bottom: 4px; color: var(--text-1); font: 600 var(--type-label) var(--font-sans); }
@@ -458,6 +467,9 @@ p.mc-help .mc-do { margin-inline: 4px -8px; }
 /* ---- narrow, then the phone ---- */
 
 @container (max-width: 640px) {
+  /* Each answer has a line of its own, the one that stops nothing first and
+     none of them under the button that asked. */
+  .mc-update .mc-choice { flex-direction: column; flex-basis: 100%; align-items: flex-start; }
   .machines-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0 16px; min-height: 52px; }
   .machines-row .machines-line { grid-row: 2; grid-column: 1 / -1; }
   .machines-row .machines-chevron { display: none; }
@@ -477,7 +489,7 @@ p.mc-help .mc-do { margin-inline: 4px -8px; }
 
 /* A finger needs room, and small type is hard to read at arm's length. */
 .is-mobile .machines .mc-do,
-[data-phone-screen] .mc-do { min-height: 44px; font-size: 15px; line-height: 20px; }
+[data-phone-screen] .mc-do { min-width: 44px; min-height: 44px; font-size: 15px; line-height: 20px; }
 [data-phone-screen] :is(.mc-line, .mc-part, .mc-help, .mc-facts, .mc-quiet, .mc-under, .mc-problem, .dv-actions-note, .mc-dialog-body, .mc-dialog-foot) { font-size: 15px; line-height: 20px; }
 [data-phone-screen] .mc-line { min-height: 48px; }
 [data-phone-screen] .mc-run { grid-template-columns: minmax(0, 1fr); gap: 2px; padding-block: 10px; font-size: 15px; line-height: 20px; }
@@ -489,9 +501,10 @@ p.mc-help .mc-do { margin-inline: 4px -8px; }
 [data-phone-screen] .mc-part h2 { padding-block: 4px; color: var(--text-1); font: 600 16px/22px var(--font-sans); }
 
 .mc-phone-page[data-phone-screen] { padding: 0 var(--page-edge, 16px) 32px; }
-.mc-phone-page .mc-page-head { gap: 4px 8px; min-height: 56px; }
+.mc-phone-page .mc-page-head { position: sticky; top: 0; z-index: 1; gap: 4px 8px; min-height: 56px; background: var(--bg-app); }
+.mc-phone-page .mc-choice { flex-direction: column; flex-basis: 100%; align-items: flex-start; }
 .mc-phone-page .mc-page-head .mc-title { font: 600 20px/28px var(--font-sans); }
-.mc-phone-page .mc-page-head .mc-main { min-height: 40px; font-size: 15px; }
+.mc-phone-page .mc-page-head .mc-main { min-height: 44px; font-size: 15px; }
 
 .enroll-machine[data-phone-screen] { max-height: none; }
 .enroll-machine[data-phone-screen] .mc-dialog-head { min-height: 56px; padding: 4px 8px 4px var(--page-edge, 16px); }
@@ -500,7 +513,12 @@ p.mc-help .mc-do { margin-inline: 4px -8px; }
 .enroll-machine[data-phone-screen] .mc-dialog-foot .mc-main { flex: 1 1 100%; }
 
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduce-motion]) .mc-unfold { transition: grid-template-rows var(--motion-unfold) var(--motion-land); }
+  html:not([data-reduce-motion]) :is([data-arrives], .mc-run-says > .mc-actions) {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    overflow-clip-margin: 12px;
+    animation: mc-arrives var(--motion-unfold) var(--motion-land);
+  }
 }
 
 /* A finger leaves no hover behind. */

@@ -2,12 +2,13 @@
 // work, so it goes on when the window that started it is closed, and every
 // view that shows it reads the same list.
 
-import { useCallback, useEffect, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { hasTauri } from '../../pick-folder.js'
 import { isMobile } from '../../platform.js'
 import { useConsole } from '../../state/console.jsx'
 
 const POLL_MS = 1_000
+const LIST_MS = 2_000
 const NOTHING = { runs: [], supported: null }
 
 let state = NOTHING
@@ -27,8 +28,14 @@ export const isMoving = (run) => ['connecting', 'installing', 'joining', 'apps']
 export const canSetUp = ({ web = false } = {}) => Boolean(hasTauri && !isMobile && !web)
 
 export function useSetup(on) {
-  const { api, connection } = useConsole()
+  const { api, connection, devices, refreshCloud } = useConsole()
   const setup = useSyncExternalStore(subscribe, () => state, () => state)
+  // Ready is what the console can start a chat on, not what the installer says.
+  const runs = useMemo(() => setup.runs.map((run) => {
+    if (run.state !== 'ready') return run
+    const device = (devices ?? []).find((row) => row.id === run.device_id)
+    return device?.online ? run : { ...run, state: 'joining' }
+  }), [setup.runs, devices])
   const connected = connection.state === 'connected'
 
   const read = useCallback(async () => {
@@ -48,6 +55,14 @@ export function useSetup(on) {
     return () => clearInterval(timer)
   }, [moving, read])
 
+  const listing = on && connected && runs.some((run) => run.state === 'joining')
+  useEffect(() => {
+    if (!listing) return undefined
+    refreshCloud()
+    const timer = setInterval(refreshCloud, LIST_MS)
+    return () => clearInterval(timer)
+  }, [listing, refreshCloud])
+
   const post = useCallback(async (path, body = {}) => {
     const answer = await api.call('POST', `/machine-setup${path}`, body)
     await read()
@@ -55,7 +70,8 @@ export function useSetup(on) {
   }, [api, read])
 
   return {
-    ...setup,
+    runs,
+    supported: setup.supported,
     // Reads the SSH config, so it is only ever called from a press.
     hosts: useCallback(() => api.call('POST', '/machine-setup/hosts', {}), [api]),
     start: useCallback((hosts, apps) => post('/runs', { hosts, apps }), [post]),

@@ -72,10 +72,20 @@ export const isUpdating = (status) => ['downloading', 'restarting'].includes(sta
 /** The release a machine can move to from here, or null. */
 export function updateFor(device, entry) {
   const status = entry?.status
-  if (!device?.online || !status || status.updates === 'app') return null
+  if (!device?.online || status?.updates !== 'here') return null
   if (!status.latest || status.latest === status.release) return null
   if (isUpdating(status) || status.update?.state === 'waiting') return null
   return status.latest
+}
+
+/** Whether it takes a release by itself once no chat works on it. */
+export const updatesLater = (device, entry) => Boolean(device?.online && entry?.status?.update?.state === 'waiting')
+
+function failedWords({ version, reason, back_on: back }, release) {
+  if (reason === 'download') return `${version} could not be downloaded, so it stays on ${release}`
+  if (reason === 'check') return `${version} was not signed by RMA, so it stays on ${release}`
+  if (reason === 'space') return `Not enough disk space for ${version}, so it stays on ${release}`
+  return `${version} did not start, so it is back on ${back ?? release}`
 }
 
 const say = (tone, words, kind) => ({ tone, text: words, kind })
@@ -95,9 +105,7 @@ export function machineLine({ device, entry = null, chats = [], here = false, ke
   }
   if (update?.state === 'downloading') return say('quiet', `Updating to ${update.version}`, 'updating')
   if (update?.state === 'restarting') return say('quiet', `Restarting on ${update.version}`, 'updating')
-  if (update?.state === 'failed') {
-    return say('bad', `${update.version} did not start, so it is back on ${update.back_on ?? status.release}`, 'update-failed')
-  }
+  if (update?.state === 'failed') return say('bad', failedWords(update, status.release), 'update-failed')
   if (diskLow(status?.disk)) return say('bad', `Disk almost full, ${size(status.disk.free)} left`, 'disk')
   const waiting = chats.filter((row) => row.attention).length
   const working = chats.length - waiting
@@ -108,7 +116,7 @@ export function machineLine({ device, entry = null, chats = [], here = false, ke
   if (status?.pressure === 'processor') return say('attention', 'Processor fully used', 'pressure')
   if (here && device.kind !== 'machine') return say('away', 'Not used by your other devices', 'alone')
   if (here && kept === false) return say('quiet', 'Used only while RMA is open', 'open-only')
-  if (entry?.state === 'old') return say('quiet', 'Needs one update by hand', 'old')
+  if (entry?.state === 'old' || (status?.updates === 'hand' && status.latest)) return say('quiet', 'Needs one update by hand', 'old')
   return say('quiet', 'Ready', 'ready')
 }
 

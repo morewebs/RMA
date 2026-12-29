@@ -38,6 +38,18 @@ test('an update that did not start names both versions', () => {
   assert.equal(said({ entry: back }).text, '0.6.29 did not start, so it is back on 0.6.28')
 })
 
+test('an update that never got as far as starting says what stopped it', () => {
+  const stopped = (reason) => said({ entry: entry({ update: { state: 'failed', version: '0.6.29', reason } }) }).text
+  assert.equal(stopped('download'), '0.6.29 could not be downloaded, so it stays on 0.6.28')
+  assert.match(stopped('check'), /not signed by RMA/)
+  assert.match(stopped('space'), /disk space/)
+})
+
+test('a machine nothing keeps running asks for one update by hand, once there is a newer release', () => {
+  assert.equal(said({ entry: entry({ updates: 'hand', latest: '0.6.29' }) }).kind, 'old')
+  assert.equal(said({ entry: entry({ updates: 'hand', latest: null }) }).kind, 'ready')
+})
+
 test('a Mac that is away may be asleep, and this computer is never offline to itself', () => {
   assert.match(said({ device: { ...server, platform: 'macos', online: false } }).text, /may be asleep/)
   assert.equal(said({ device: { ...server, online: false }, here: true, kept: false }).kind, 'open-only')
@@ -51,6 +63,7 @@ test('an update is offered only where it can be pressed', () => {
   assert.equal(updateFor(server, entry({ latest: '0.6.29', updates: 'app' })), null)
   assert.equal(updateFor(server, entry({ latest: '0.6.29', update: { state: 'downloading' } })), null)
   assert.equal(updateFor(server, entry({ latest: '0.6.29', update: { state: 'failed' } })), '0.6.29')
+  assert.equal(updateFor(server, entry({ latest: '0.6.29', updates: 'hand' })), null)
   assert.equal(updateFor(server, { state: 'old' }), null)
 })
 

@@ -56,8 +56,8 @@ export function AddressField({ onAdd, autoFocus = false }) {
   )
 }
 
-/** `hosts` are `{ name, address }`, and `ticked` the names chosen so far. */
-export function HostList({ hosts, reading, problem, ticked, onTick, onAdd, onInstall }) {
+/** `hosts` are `{ name, address }`, `added` the names that are machines already, and `ticked` those chosen so far. */
+export function HostList({ hosts, added, reading, problem, ticked, onTick, onAdd, onInstall }) {
   const { capabilities } = useConsole()
   const [filter, setFilter] = useState('')
   const [busy, setBusy] = useState(false)
@@ -95,6 +95,7 @@ export function HostList({ hosts, reading, problem, ticked, onTick, onAdd, onIns
                   <input type="checkbox" checked={ticked.has(host.name)} onChange={() => onTick(host.name)} />
                   <span className="mc-line-name pv">{host.name}</span>
                   <span className="mc-line-note pv">{host.address === host.name ? '' : host.address}</span>
+                  {added.has(host.name.toLowerCase()) && <span className="mc-line-note">Already added</span>}
                 </label>
               </li>
             ))}
@@ -149,7 +150,10 @@ export function RunLine({ run, onAct, onPaste = null, children = null }) {
       <span className="mc-run-name pv">{run.host}</span>
       <div className="mc-run-says">
         <p data-tone={line.tone} role="status">{line.text}</p>
-        {run.state === 'confirm_host' && <p className="mc-key">{run.fingerprint}</p>}
+        {run.state === 'confirm_host' && <>
+          <p className="mc-key">{run.fingerprint}</p>
+          <p className="mc-quiet">To compare, run this on it: <span className="mc-key">ssh-keygen -lf /etc/ssh/ssh_host_{run.key_type ?? 'ed25519'}_key.pub</span></p>
+        </>}
         {run.state === 'failed' && run.detail && <p className="mc-quiet">{run.detail}</p>}
         {run.state === 'confirm_host' && (
           <div className="mc-actions">
@@ -171,7 +175,7 @@ export function RunLine({ run, onAct, onPaste = null, children = null }) {
   )
 }
 
-export function RunList({ runs, onAct, onJoined }) {
+export function RunList({ runs, onAct }) {
   const { devices } = useConsole()
   const [pasting, setPasting] = useState(null)
   // An App chosen for this machine keeps its line when it has nothing left to ask.
@@ -184,7 +188,7 @@ export function RunList({ runs, onAct, onJoined }) {
           <li key={run.id}>
             <RunLine run={run} onAct={onAct} onPaste={() => setPasting((id) => (id === run.id ? null : run.id))}>
               {device ? <MachineApps device={device} online={device.online} wanted={wanted.current} />
-                : pasting === run.id && run.state === 'failed' ? <PasteCommand onJoined={onJoined} /> : null}
+                : pasting === run.id && run.state === 'failed' ? <PasteCommand onJoined={(id) => onAct(run.id, 'joined', { device_id: id })} /> : null}
             </RunLine>
           </li>
         )

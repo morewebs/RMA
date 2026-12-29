@@ -14,7 +14,7 @@ const PROBLEMS = {
 export function runLine(run) {
   switch (run.state) {
     case 'connecting': return { tone: 'quiet', text: 'Connecting' }
-    case 'confirm_host': return { tone: 'attention', text: 'First time here. Is this its key?' }
+    case 'confirm_host': return { tone: 'attention', text: `First connection to ${run.host}. Is this its key?` }
     case 'installing': return { tone: 'quiet', text: 'Installing RMA' }
     case 'joining': return { tone: 'quiet', text: 'Waiting for it to come online' }
     case 'apps': return { tone: 'quiet', text: run.app ? `Installing ${run.app}` : 'Installing Apps' }
