@@ -1056,6 +1056,7 @@ impl App {
             let handle = crate::bots::scheduler::spawn_bot_scheduler(app.bots.clone());
             let _ = app.bot_scheduler.set(handle.abort_handle());
             app.features.spawn();
+            app.supervisor.follow_saved_titles(&app.native_chats);
             app.native_chats.start();
             crate::models::start(&app);
             crate::sync::start_pusher(&app);
@@ -1717,6 +1718,7 @@ mod tests {
                     approved_tools: Vec::new(),
                     executor: None,
                     title: None,
+                    title_source: None,
                     queue: Vec::new(),
                     queue_paused: false,
                     mentioned_chats: Vec::new(),
@@ -2138,6 +2140,7 @@ mod tests {
                 approved_tools: Vec::new(),
                 executor: None,
                 title: None,
+                title_source: None,
                 queue: Vec::new(),
                 queue_paused: false,
                 mentioned_chats: Vec::new(),

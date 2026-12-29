@@ -821,3 +821,109 @@ fn search_reads_plain_and_compressed_logs_as_their_view_does_and_writes_nothing(
     mirror.configure(&ids, false).unwrap();
     assert!(found(&search, &mirror, "lighthouse").0.is_empty());
 }
+
+/// A Claude Code log: a question, then these records, then its bookkeeping.
+fn titled_log(home: &Path, chat: &str, records: &[serde_json::Value], after: usize) {
+    let project = home.join("projects").join("fixture");
+    fs::create_dir_all(&project).unwrap();
+    let mut log = serde_json::json!({
+        "type":"user", "sessionId":chat, "cwd":"C:/fixture",
+        "message":{"role":"user","content":"install the thing"}
+    })
+    .to_string();
+    for record in records {
+        log.push_str(&format!("\n{record}"));
+    }
+    for n in 0..after {
+        let note = serde_json::json!({"type":"mode","sessionId":chat,"n":n});
+        log.push_str(&format!("\n{note}"));
+    }
+    fs::write(project.join(format!("{chat}.jsonl")), log + "\n").unwrap();
+}
+
+#[test]
+fn a_chat_has_the_title_claude_code_wrote_unless_one_was_typed_there() {
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let chat = |n: u8| format!("01800000-0000-7000-8000-00000000000{n}");
+    let ai = |of: &str, title: &str| serde_json::json!({"type":"ai-title","aiTitle":title,"sessionId":of});
+    let typed = |of: &str, title: &str| serde_json::json!({"type":"custom-title","customTitle":title,"sessionId":of});
+    let (plain, written, named, foreign) = (chat(1), chat(2), chat(3), chat(4));
+    titled_log(home.path(), &plain, &[], 3);
+    let twice = [
+        ai(&written, "Old title"),
+        ai(&written, "Install the thing plugin"),
+    ];
+    titled_log(home.path(), &written, &twice, 24);
+    let both = [typed(&named, "My name"), ai(&named, "Its name")];
+    titled_log(home.path(), &named, &both, 2);
+    titled_log(home.path(), &foreign, &[ai(&plain, "Not this chat")], 2);
+    let source = Source::new(AppKind::Claude, home.path().to_path_buf(), None);
+    let mirror = NativeChats::open(data.path(), vec![source.clone()]);
+    mirror.configure(&[source.id], true).unwrap();
+    mirror.refresh(None);
+    let rows = mirror.snapshot(&CatalogQuery::default()).unwrap().rows;
+    let title = |chat: &str| {
+        let row = rows.iter().find(|row| row.entry.native_id == chat).unwrap();
+        row.entry.title.clone()
+    };
+    assert_eq!(title(&plain), "install the thing");
+    assert_eq!(title(&written), "Install the thing plugin");
+    assert_eq!(title(&named), "My name");
+    assert_eq!(title(&foreign), "install the thing");
+    let own = mirror.app_titles();
+    assert_eq!(own.len(), 2);
+    assert_eq!(own[&("claude".to_string(), named)], "My name");
+}
+
+#[test]
+fn a_codex_chat_has_the_last_name_in_the_index_and_its_own_words_without_one() {
+    let data = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let day = home
+        .path()
+        .join("sessions")
+        .join("2026")
+        .join("01")
+        .join("01");
+    fs::create_dir_all(&day).unwrap();
+    let chat = "01800000-0000-7000-8000-000000000001";
+    let records = [
+        serde_json::json!({"type":"session_meta","payload":{"id":chat,"cwd":"C:/fixture"}}),
+        serde_json::json!({"type":"response_item","payload":{
+            "type":"message","role":"user","content":[{"type":"input_text","text":"build a page"}]
+        }}),
+    ];
+    let log = records.map(|record| record.to_string()).join("\n") + "\n";
+    fs::write(
+        day.join(format!("rollout-2026-01-01T00-00-00-{chat}.jsonl")),
+        log,
+    )
+    .unwrap();
+    let source = Source::new(AppKind::Codex, home.path().to_path_buf(), None);
+    let root = source.root.clone();
+    let mirror = NativeChats::open(data.path(), vec![source.clone()]);
+    mirror.configure(&[source.id], true).unwrap();
+    let title = || {
+        let mut rows = mirror.snapshot(&CatalogQuery::default()).unwrap().rows;
+        rows.pop().unwrap().entry.title
+    };
+    mirror.refresh(None);
+    assert_eq!(title(), "build a page");
+    assert!(mirror.app_titles().is_empty());
+    let index = root.join("session_index.jsonl");
+    let named = |name: &str| serde_json::json!({"id":chat,"thread_name":name}).to_string();
+    let lines = [
+        named("Build page"),
+        "not a line".into(),
+        named("Build landing page"),
+    ];
+    fs::write(&index, lines.join("\n")).unwrap();
+    // The log is not read again for this: only the index changed.
+    let changed = BTreeSet::from([index.clone()]);
+    mirror.refresh(Some(&changed));
+    assert_eq!(title(), "Build landing page");
+    fs::remove_file(&index).unwrap();
+    mirror.refresh(Some(&changed));
+    assert_eq!(title(), "build a page");
+}

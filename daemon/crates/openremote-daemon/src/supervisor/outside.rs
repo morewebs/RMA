@@ -3,7 +3,9 @@
 use super::{Supervisor, SupervisorError};
 use crate::native_chats::{Dated, NativeChats, Open, Settings};
 use openremote_core::store::StoreError;
-use openremote_core::{Event, EventPayload, MessageRole, Session, SessionId, SessionStatus, Store};
+use openremote_core::{
+    Event, EventPayload, MessageRole, Session, SessionId, SessionStatus, Store, TitleSource,
+};
 use openremote_harness::SessionSettings;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -195,6 +197,11 @@ impl Supervisor {
             approved_tools: Vec::new(),
             executor: None,
             title: Some(read.title.clone()),
+            title_source: Some(if read.titled {
+                TitleSource::App
+            } else {
+                TitleSource::FirstMessage
+            }),
             queue: Vec::new(),
             queue_paused: false,
             mentioned_chats: Vec::new(),

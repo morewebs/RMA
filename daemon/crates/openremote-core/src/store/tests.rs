@@ -428,6 +428,7 @@ pub(super) fn session() -> Session {
         approved_tools: Vec::new(),
         executor: None,
         title: None,
+        title_source: None,
         queue: Vec::new(),
         queue_paused: false,
         mentioned_chats: Vec::new(),
@@ -3101,4 +3102,81 @@ fn a_failed_save_is_tried_again_without_another_event() {
         !dir.join("state.json").exists(),
         "nothing is due after a save that worked"
     );
+}
+
+const LONG_ASK: &str = "please fix the failing login test now, supercalifragilistic";
+
+/// A chat with one message in it, called `title` by an RMA that kept no
+/// source.
+fn named_before_sources(store: &mut Store, title: Option<&str>) -> SessionId {
+    let s = session();
+    let id = s.id;
+    store
+        .append_batch(
+            id,
+            vec![
+                EventPayload::SessionCreated { session: s },
+                user_message(1, LONG_ASK),
+            ],
+        )
+        .unwrap();
+    let chat = store.state.sessions.get_mut(&id).unwrap();
+    if let Some(title) = title {
+        chat.title = Some(title.into());
+    }
+    chat.title_source = None;
+    id
+}
+
+#[test]
+fn the_source_of_an_older_name_is_told_by_its_words() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let first = Some(TitleSource::FirstMessage);
+    let cut = named_before_sources(&mut store, None);
+    assert_eq!(store.title_source(&cut), first);
+    let hard = "please fix the failing login test now, super…";
+    let hard = named_before_sources(&mut store, Some(hard));
+    assert_eq!(store.title_source(&hard), first);
+    let typed = named_before_sources(&mut store, Some("Login"));
+    assert_eq!(store.title_source(&typed), Some(TitleSource::User));
+    assert!(store.backfill_titles());
+    assert_eq!(store.session(&hard).unwrap().title_source, first);
+    assert_eq!(
+        store.session(&typed).unwrap().title.as_deref(),
+        Some("Login")
+    );
+    assert!(!store.backfill_titles(), "told once");
+}
+
+#[test]
+fn an_update_from_a_device_without_sources_keeps_what_the_name_is() {
+    let mut store = Store::open(tempdir()).unwrap();
+    let mut s = session();
+    let id = s.id;
+    let created = EventPayload::SessionCreated { session: s.clone() };
+    store
+        .append_batch(id, vec![created, user_message(1, LONG_ASK)])
+        .unwrap();
+    let mut heard = |title: Option<&str>, source: Option<TitleSource>| {
+        s.title = title.map(Into::into);
+        s.title_source = source;
+        let session = s.clone();
+        store
+            .append(id, EventPayload::SessionUpdated { session })
+            .unwrap();
+        let now = store.session(&id).unwrap();
+        (now.title.clone().unwrap(), now.title_source.unwrap())
+    };
+    let hard = "please fix the failing login test now, super…";
+    assert_eq!(heard(Some(hard), None).1, TitleSource::FirstMessage);
+    let written = ("Fix login test".to_string(), TitleSource::App);
+    assert_eq!(
+        heard(Some("Fix login test"), Some(TitleSource::App)),
+        written
+    );
+    assert_eq!(heard(Some("Fix login test"), None), written);
+    assert_eq!(heard(None, None), written);
+    // A device that keeps no source only renames when the user does.
+    let typed = ("Mine".to_string(), TitleSource::User);
+    assert_eq!(heard(Some("Mine"), None), typed);
 }

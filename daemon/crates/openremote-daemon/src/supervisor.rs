@@ -53,6 +53,7 @@ mod reading;
 mod suggestions;
 mod switch_harness;
 mod tasks;
+mod titles;
 mod undelivered;
 mod usage;
 pub(crate) use attention::waiting_on;
@@ -3276,6 +3277,13 @@ impl Supervisor {
             .as_ref()
             .map(|connection| self.bind(&id, harness, connection, model.as_deref()))
             .transpose()?;
+        // A worker named after its brief has only a placeholder.
+        let title_source = title.as_deref().map(|title| match &parent {
+            Some(link) if openremote_core::title_is_from(title, &link.brief) => {
+                openremote_core::TitleSource::FirstMessage
+            }
+            _ => openremote_core::TitleSource::User,
+        });
         let session = Session {
             id,
             harness: harness.to_string(),
@@ -3296,6 +3304,7 @@ impl Supervisor {
             approved_tools: Vec::new(),
             executor,
             title,
+            title_source,
             queue: Vec::new(),
             queue_paused: false,
             mentioned_chats: Vec::new(),

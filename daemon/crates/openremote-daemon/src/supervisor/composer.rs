@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use openremote_core::{Event, EventPayload, MessageRole, Session, SessionId};
+use openremote_core::{Event, EventPayload, MessageRole, Session, SessionId, TitleSource};
 use openremote_harness::CommandCatalog;
 use serde::Serialize;
 
@@ -571,6 +571,7 @@ impl Supervisor {
         }
         let mut session = self.session(id)?;
         session.title = Some(title.chars().take(200).collect());
+        session.title_source = Some(TitleSource::User);
         session.updated_at = now_ms();
         self.emit_all(
             id,

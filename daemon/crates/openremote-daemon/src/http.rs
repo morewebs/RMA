@@ -5146,6 +5146,10 @@ async fn post_assistant_imports(
             .map(|m| m.turn.saturating_add(1))
             .unwrap_or(0);
         let carry_seq = (msg_count > 0).then_some(1_u64.saturating_add(msg_count as u64));
+        let title_source = conv
+            .title
+            .as_ref()
+            .map(|_| openremote_core::TitleSource::User);
         let session = openremote_core::Session {
             id: sid,
             harness: harness_id.clone(),
@@ -5166,6 +5170,7 @@ async fn post_assistant_imports(
             approved_tools: Vec::new(),
             executor: None,
             title: conv.title,
+            title_source,
             queue: Vec::new(),
             queue_paused: false,
             mentioned_chats: Vec::new(),
@@ -6525,6 +6530,7 @@ mod bot_parity_http_tests {
             approved_tools: Vec::new(),
             executor: None,
             title: title.map(str::to_string),
+            title_source: title.map(|_| openremote_core::TitleSource::User),
             queue: Vec::new(),
             queue_paused: false,
             mentioned_chats: Vec::new(),

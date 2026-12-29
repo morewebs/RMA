@@ -579,6 +579,10 @@ pub struct Session {
     /// device without replaying its log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Where `title` came from. None: there is no title, or an RMA that did
+    /// not keep this wrote it ([`crate::Store::title_source`] tells).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_source: Option<TitleSource>,
     /// Messages waiting for the running turn to end, oldest first. Only
     /// `queue.changed` writes these two fields - a `session.updated`
     /// carries them but never changes them.
@@ -640,6 +644,19 @@ pub struct Session {
     /// the chat goes on in another App.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<ChatLimit>,
+}
+
+/// Where a chat's name came from. A later one here outranks an earlier one:
+/// an App's title replaces the first message, and never a name someone chose.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleSource {
+    /// The start of the first message, until there is something better.
+    FirstMessage,
+    /// The App wrote it.
+    App,
+    /// Chosen: typed by the user, or given to the chat when it was made.
+    User,
 }
 
 /// A plan limit a chat ran into.

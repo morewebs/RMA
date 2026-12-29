@@ -40,6 +40,7 @@ pub(super) fn session(status: SessionStatus) -> Session {
         approved_tools: Vec::new(),
         executor: None,
         title: None,
+        title_source: None,
         queue: Vec::new(),
         queue_paused: false,
         mentioned_chats: Vec::new(),
@@ -471,6 +472,7 @@ async fn lifecycle_supervisor() -> (Arc<Supervisor>, SessionId) {
         approved_tools: Vec::new(),
         executor: None,
         title: None,
+        title_source: None,
         queue: Vec::new(),
         queue_paused: false,
         mentioned_chats: Vec::new(),
@@ -521,6 +523,7 @@ async fn a_resume_or_steer_mid_move_is_refused_and_the_slot_freed_lets_it_throug
         approved_tools: Vec::new(),
         executor: None,
         title: None,
+        title_source: None,
         queue: Vec::new(),
         queue_paused: false,
         mentioned_chats: Vec::new(),
@@ -2375,4 +2378,49 @@ async fn a_turn_that_never_ends_gives_the_waiting_message_back() {
     assert_eq!(queue_of(&supervisor, &id), (vec!["now".to_string()], true));
     assert!(!lock_recovering(&supervisor.steer_next).contains_key(&id));
     assert_eq!(complaints(&supervisor, &id).len(), 1);
+}
+
+/// A chat of Codex's conversation `conversation` that was asked something.
+fn asked(supervisor: &Supervisor, conversation: &str) -> SessionId {
+    let mut chat = session(SessionStatus::Idle);
+    chat.harness = "codex".into();
+    chat.harness_session_ref = Some(conversation.into());
+    let id = chat.id;
+    let message = serde_json::from_value(serde_json::json!({
+        "id": "m1", "turn": 0, "role": "user", "text": "build a page", "at": 0
+    }))
+    .unwrap();
+    supervisor
+        .emit_all(
+            &id,
+            vec![
+                EventPayload::SessionCreated { session: chat },
+                EventPayload::MessageAdded { message },
+            ],
+        )
+        .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn a_chat_takes_the_title_its_app_saved_and_keeps_its_place() {
+    let supervisor = supervisor();
+    let chat = |n: u8| format!("01800000-0000-7000-8000-00000000000{n}");
+    let (named, renamed) = (asked(&supervisor, &chat(1)), asked(&supervisor, &chat(2)));
+    supervisor.rename(&renamed, "Mine").unwrap();
+    let (data, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let chats = crate::native_chats::NativeChats::of_codex(
+        data.path(),
+        home.path(),
+        &[(&chat(1), "Build landing page"), (&chat(2), "Its name")],
+    );
+    let before = supervisor.session(&named).unwrap().updated_at;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    supervisor.adopt_saved_titles(&chats);
+    let now = supervisor.session(&named).unwrap();
+    assert_eq!(now.title.as_deref(), Some("Build landing page"));
+    assert_eq!(now.title_source, Some(openremote_core::TitleSource::App));
+    assert_eq!(now.updated_at, before);
+    let now = supervisor.session(&renamed).unwrap();
+    assert_eq!(now.title.as_deref(), Some("Mine"));
 }

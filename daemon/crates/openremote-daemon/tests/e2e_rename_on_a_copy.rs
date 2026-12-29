@@ -43,6 +43,7 @@ fn chat(executor: Option<DeviceId>) -> Session {
         approved_tools: Vec::new(),
         executor,
         title: None,
+        title_source: None,
         queue: Vec::new(),
         queue_paused: false,
         mentioned_chats: Vec::new(),

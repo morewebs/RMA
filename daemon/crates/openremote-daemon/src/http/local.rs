@@ -808,6 +808,7 @@ mod bot_mcp_policy_tests {
             approved_tools: Vec::new(),
             executor: None,
             title: Some("Bot chat".into()),
+            title_source: Some(openremote_core::TitleSource::User),
             queue: Vec::new(),
             queue_paused: false,
             mentioned_chats: Vec::new(),
