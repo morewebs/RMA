@@ -44,6 +44,27 @@ async fn prompt(daemon: &TestDaemon, id: &str, text: &str) -> common::Reply {
     .await
 }
 
+/// Starts a stopped chat's App again, as the console does before it sends.
+async fn wake(daemon: &TestDaemon, id: &str) {
+    let resume = format!("/sessions/{id}/resume");
+    let woken = call(daemon, "POST", &resume, Some(json!({"request_id": rid()}))).await;
+    assert_eq!(woken.status, 200, "{}", woken.raw);
+    until_status(daemon, id, &["idle"]).await;
+}
+
+/// Sends a message and waits for the turn it started to end.
+async fn answered(daemon: &TestDaemon, id: &str, text: &str) {
+    let at = format!("/sessions/{id}");
+    let before = call(daemon, "GET", &at, None).await.body["next_turn"].as_u64();
+    let sent = prompt(daemon, id, text).await;
+    assert_eq!(sent.status, 200, "{}", sent.raw);
+    until("the reply", || async {
+        let chat = call(daemon, "GET", &at, None).await.body;
+        (chat["status"] == "idle" && chat["next_turn"].as_u64() > before).then_some(())
+    })
+    .await;
+}
+
 /// The end of a move, however it ends.
 async fn moved(daemon: &TestDaemon, at: &str) -> Value {
     until("the move to end", || async {
@@ -90,15 +111,7 @@ async fn a_chat_moves_with_its_project_and_goes_on_there() {
     let made = call(&desk, "POST", "/sessions", Some(made)).await;
     assert_eq!(made.status, 201, "{}", made.raw);
     let id = made.body["id"].as_str().unwrap().to_string();
-    let sent = prompt(&desk, &id, "fix the tax").await;
-    assert_eq!(sent.status, 200, "{}", sent.raw);
-    until("the reply", || async {
-        let chat = call(&desk, "GET", &format!("/sessions/{id}"), None)
-            .await
-            .body;
-        (chat["status"] == "idle" && chat["next_turn"].as_u64() > Some(0)).then_some(())
-    })
-    .await;
+    answered(&desk, &id, "fix the tax").await;
 
     let at = format!("/sessions/{id}/move");
     let look = format!("{at}/look");
@@ -146,9 +159,8 @@ async fn a_chat_moves_with_its_project_and_goes_on_there() {
     assert_eq!(chat.body["status"], "stopped", "{}", chat.raw);
     let said = common::sse_collect(&machine, &events, 3).await;
     assert!(format!("{said:?}").contains("fix the tax"), "{said:?}");
-    let sent = prompt(&machine, &new, "and now the rest").await;
-    assert_eq!(sent.status, 200, "{}", sent.raw);
-    until_status(&machine, &new, &["idle"]).await;
+    wake(&machine, &new).await;
+    answered(&machine, &new, "and now the rest").await;
 
     // The one here is to read, until its owner wants it back.
     let chat = call(&desk, "GET", &format!("/sessions/{id}"), None).await;
@@ -168,6 +180,7 @@ async fn a_chat_moves_with_its_project_and_goes_on_there() {
     let back = call(&desk, "POST", &format!("{at}/stay"), Some(json!({}))).await;
     assert_eq!(back.status, 200, "{}", back.raw);
     assert!(back.body["moved_to"].is_null(), "{}", back.raw);
+    wake(&desk, &id).await;
     let sent = prompt(&desk, &id, "go on").await;
     assert_eq!(sent.status, 200, "{}", sent.raw);
 
