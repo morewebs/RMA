@@ -625,8 +625,39 @@ struct Steered {
     already_shown: bool,
     text: String,
     origin: Option<Origin>,
+    by: Option<String>,
     images: Vec<ImageRef>,
     delivered: Option<oneshot::Sender<Result<(), SupervisorError>>>,
+}
+
+/// Who wrote a message. With neither, the user did.
+#[derive(Clone, Copy, Default)]
+struct Writer<'a> {
+    /// Another agent. The App is told that the words are not the user's.
+    origin: Option<&'a Origin>,
+    /// A teammate the chat is handed to, by email. The App reads the words as
+    /// the user's own: that is what handing a chat over means.
+    by: Option<&'a str>,
+}
+
+impl<'a> Writer<'a> {
+    fn agent(origin: Option<&'a Origin>) -> Self {
+        Self { origin, by: None }
+    }
+
+    fn teammate(email: &'a str) -> Self {
+        Self {
+            origin: None,
+            by: Some(email),
+        }
+    }
+
+    fn of(message: &'a QueuedMessage) -> Self {
+        Self {
+            origin: message.origin.as_ref(),
+            by: message.by.as_deref(),
+        }
+    }
 }
 
 /// A message whose place in the chat is written, on its way to the App.
@@ -3463,7 +3494,7 @@ impl Supervisor {
 
     /// Send a prompt: turn + user message events, then the envelope.
     pub async fn prompt(&self, id: &SessionId, text: &str) -> Result<(), SupervisorError> {
-        self.prompt_as(id, text, None, &[]).await
+        self.prompt_as(id, text, Writer::default(), &[]).await
     }
 
     /// Rebind a conversation to another Bot and broadcast `session.updated` to
@@ -3599,7 +3630,23 @@ impl Supervisor {
         images: Vec<NewImage>,
     ) -> Result<(), SupervisorError> {
         let kept = self.keep_images(id, &images)?;
-        self.prompt_as(id, text, None, &kept).await
+        self.prompt_as(id, text, Writer::default(), &kept).await
+    }
+
+    /// A message from a teammate this chat is handed to. A stopped chat starts
+    /// again first.
+    pub(crate) async fn prompt_by(
+        self: &Arc<Self>,
+        id: &SessionId,
+        text: &str,
+        email: &str,
+    ) -> Result<(), SupervisorError> {
+        self.ensure_here(id)?;
+        refuse_moving(id)?;
+        if !self.session(id)?.status.is_alive() {
+            self.resume(id).await?;
+        }
+        self.prompt_as(id, text, Writer::teammate(email), &[]).await
     }
 
     /// A message another agent sent (a lead's brief to its worker): the chat
@@ -3611,7 +3658,8 @@ impl Supervisor {
         text: &str,
         origin: &Origin,
     ) -> Result<(), SupervisorError> {
-        self.prompt_as(id, text, Some(origin), &[]).await
+        self.prompt_as(id, text, Writer::agent(Some(origin)), &[])
+            .await
     }
 
     /// A prompt whose pictures are already kept.
@@ -3619,7 +3667,7 @@ impl Supervisor {
         &self,
         id: &SessionId,
         text: &str,
-        origin: Option<&Origin>,
+        writer: Writer<'_>,
         images: &[ImageRef],
     ) -> Result<(), SupervisorError> {
         self.ensure_here(id)?;
@@ -3631,14 +3679,14 @@ impl Supervisor {
         // It began to fall asleep just now.
         if entry.stopping.load(AtomicOrdering::SeqCst) && self.sleeps(id) {
             drop(order);
-            return Box::pin(self.prompt_as(id, text, origin, images)).await;
+            return Box::pin(self.prompt_as(id, text, writer, images)).await;
         }
         if lock_recovering(&self.steer_next).contains_key(id) {
             return Err(SupervisorError::Conflict(
                 "A message is already waiting for this turn to stop.".into(),
             ));
         }
-        self.prompt_with_order(id, &entry, order, text, origin, images)
+        self.prompt_with_order(id, &entry, order, text, writer, images)
             .await
     }
 
@@ -3648,7 +3696,7 @@ impl Supervisor {
         entry: &SessionEntry,
         order: tokio::sync::MutexGuard<'_, ()>,
         text: &str,
-        origin: Option<&Origin>,
+        writer: Writer<'_>,
         images: &[ImageRef],
     ) -> Result<(), SupervisorError> {
         if entry.stopping.load(AtomicOrdering::SeqCst) {
@@ -3660,7 +3708,7 @@ impl Supervisor {
             let driver = entry.driver.lock().await;
             driver.steers_mid_turn()
         } && self.turn_running(id)?;
-        let verdict = match origin {
+        let verdict = match writer.origin {
             Some(_) => slash::Verdict::Send,
             None => self.slash_verdict(id, text, steering)?,
         };
@@ -3672,7 +3720,7 @@ impl Supervisor {
         let pictures = self.harness_images(entry, images).await?;
         self.bind_prompt_permission(id, entry).await?;
         let opened = self
-            .open_prompt_locked(id, entry, text, origin, images)
+            .open_prompt_locked(id, entry, text, writer, images)
             .await?;
         drop(order);
         let sent = match verdict {
@@ -3680,7 +3728,7 @@ impl Supervisor {
                 self.run_command_turn(id, entry, action, &args).await
             }
             _ => {
-                self.send_prompt_text(id, entry, text, origin, pictures, opened)
+                self.send_prompt_text(id, entry, text, writer.origin, pictures, opened)
                     .await
             }
         };
@@ -3909,7 +3957,7 @@ impl Supervisor {
         id: &SessionId,
         entry: &SessionEntry,
         text: &str,
-        origin: Option<&Origin>,
+        writer: Writer<'_>,
         images: &[ImageRef],
     ) -> Result<Opened, SupervisorError> {
         self.require_no_question(id)?;
@@ -3948,7 +3996,7 @@ impl Supervisor {
         // (the tool results of the turn still running) would be filed
         // under the wrong turn.
         let steering = steers_mid_turn && turn_open;
-        if origin.is_none() {
+        if writer.origin.is_none() {
             self.user_acted(id);
         }
         let (turn, turn_start_seq) = if steering {
@@ -3964,7 +4012,8 @@ impl Supervisor {
                 turn,
                 role: openremote_core::MessageRole::User,
                 text: text.to_string(),
-                origin: origin.cloned(),
+                origin: writer.origin.cloned(),
+                by: writer.by.map(str::to_string),
                 images: images.to_vec(),
                 media: Vec::new(),
             },
@@ -3988,7 +4037,7 @@ impl Supervisor {
         }
         // Native steering sends straight into the current run. Keep the
         // user's follow-ups together until that run answers or is stopped.
-        if steering && origin.is_none() {
+        if steering && writer.origin.is_none() {
             let mut process = lock_recovering(&entry.process);
             let pending = process.pending_steers.get_or_insert_with(|| Steered {
                 ticket: Uuid::new_v4(),
@@ -3996,6 +4045,7 @@ impl Supervisor {
                 already_shown: true,
                 text: String::new(),
                 origin: None,
+                by: None,
                 images: Vec::new(),
                 delivered: None,
             });
@@ -5674,6 +5724,17 @@ impl Supervisor {
         decision_id: &DecisionId,
         answer: DecisionReply,
     ) -> Result<Decision, SupervisorError> {
+        self.answer_decision_by(decision_id, answer, None).await
+    }
+
+    /// As [`Self::answer_decision`], for the teammate `by` this chat is handed
+    /// to: the chat shows who answered.
+    pub(crate) async fn answer_decision_by(
+        &self,
+        decision_id: &DecisionId,
+        answer: DecisionReply,
+        by: Option<&str>,
+    ) -> Result<Decision, SupervisorError> {
         let decision = self.decision(decision_id)?;
         self.ensure_here(&decision.session_id)?;
         if decision.state != DecisionState::Pending {
@@ -5736,6 +5797,7 @@ impl Supervisor {
                 decision_id: *decision_id,
                 choice,
                 reply,
+                by: by.map(str::to_string),
             }];
             // The harness's own session-scope word granted the tool for the
             // rest of the chat - record it and let the fresh session ride
@@ -5858,7 +5920,19 @@ impl Supervisor {
         images: Vec<NewImage>,
     ) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
-        self.queue_add_as(id, text, None, images).await
+        self.queue_add_as(id, text, Writer::default(), images).await
+    }
+
+    /// Queue a message from a teammate this chat is handed to.
+    pub(crate) async fn queue_add_by(
+        &self,
+        id: &SessionId,
+        text: &str,
+        email: &str,
+    ) -> Result<Session, SupervisorError> {
+        self.ensure_here(id)?;
+        self.queue_add_as(id, text, Writer::teammate(email), Vec::new())
+            .await
     }
 
     /// Queue a message another agent sent: it waits behind the running
@@ -5870,23 +5944,24 @@ impl Supervisor {
         origin: Origin,
     ) -> Result<Session, SupervisorError> {
         self.ensure_here(id)?;
-        self.queue_add_as(id, text, Some(origin), Vec::new()).await
+        self.queue_add_as(id, text, Writer::agent(Some(&origin)), Vec::new())
+            .await
     }
 
     async fn queue_add_as(
         &self,
         id: &SessionId,
         text: &str,
-        origin: Option<Origin>,
+        writer: Writer<'_>,
         images: Vec<NewImage>,
     ) -> Result<Session, SupervisorError> {
-        let from_agent = origin.is_some();
+        let from_agent = writer.origin.is_some();
         if !from_agent {
             self.user_acted(id);
         }
         // A command that can't run here is refused now, not when its turn
         // comes and nobody is looking.
-        if origin.is_none() {
+        if !from_agent {
             if let slash::Verdict::Refuse(why) = self.slash_verdict(id, text, false)? {
                 return Err(SupervisorError::Conflict(why));
             }
@@ -5905,7 +5980,8 @@ impl Supervisor {
                 id: Uuid::new_v4().to_string(),
                 text: text.to_string(),
                 at: now_ms(),
-                origin,
+                origin: writer.origin.cloned(),
+                by: writer.by.map(str::to_string),
                 images: kept,
             });
             self.emit_queue(id, queue, session.queue_paused)?;
@@ -5961,7 +6037,7 @@ impl Supervisor {
         id: &SessionId,
         text: &str,
     ) -> Result<(), SupervisorError> {
-        self.steer_as(id, text, None, &[], false).await
+        self.steer_as(id, text, Writer::default(), &[], false).await
     }
 
     /// Steer a message with pictures, kept first.
@@ -5973,7 +6049,19 @@ impl Supervisor {
         dismiss_questions: bool,
     ) -> Result<(), SupervisorError> {
         let kept = self.keep_images(id, &images)?;
-        self.steer_as(id, text, None, &kept, dismiss_questions)
+        self.steer_as(id, text, Writer::default(), &kept, dismiss_questions)
+            .await
+    }
+
+    /// Steer a message from a teammate this chat is handed to.
+    pub(crate) async fn steer_by(
+        self: &Arc<Self>,
+        id: &SessionId,
+        text: &str,
+        email: &str,
+        dismiss_questions: bool,
+    ) -> Result<(), SupervisorError> {
+        self.steer_as(id, text, Writer::teammate(email), &[], dismiss_questions)
             .await
     }
 
@@ -5984,7 +6072,8 @@ impl Supervisor {
         text: &str,
         origin: &Origin,
     ) -> Result<(), SupervisorError> {
-        self.steer_as(id, text, Some(origin), &[], false).await
+        self.steer_as(id, text, Writer::agent(Some(origin)), &[], false)
+            .await
     }
 
     /// Steer a message whose pictures are already kept.
@@ -5992,7 +6081,7 @@ impl Supervisor {
         self: &Arc<Self>,
         id: &SessionId,
         text: &str,
-        origin: Option<&Origin>,
+        writer: Writer<'_>,
         images: &[ImageRef],
         dismiss_questions: bool,
     ) -> Result<(), SupervisorError> {
@@ -6012,7 +6101,7 @@ impl Supervisor {
             // One that falls asleep has no turn to steer: it is woken.
             if self.sleeps(id) {
                 drop(order);
-                return self.prompt_as(id, text, origin, images).await;
+                return self.prompt_as(id, text, writer, images).await;
             }
             return Err(SupervisorError::Conflict("The chat is stopping.".into()));
         }
@@ -6079,7 +6168,8 @@ impl Supervisor {
                         turn: self.current_turn(id),
                         already_shown: false,
                         text: text.to_string(),
-                        origin: origin.cloned(),
+                        origin: writer.origin.cloned(),
+                        by: writer.by.map(str::to_string),
                         images: images.to_vec(),
                         delivered,
                     },
@@ -6132,7 +6222,7 @@ impl Supervisor {
             return Ok(());
         }
         drop(order);
-        self.prompt_as(id, text, origin, images).await
+        self.prompt_as(id, text, writer, images).await
     }
 
     /// Steer one queued message: it leaves the queue and goes in now. If
@@ -6166,7 +6256,7 @@ impl Supervisor {
             .steer_as(
                 id,
                 &message.text,
-                message.origin.as_ref(),
+                Writer::of(&message),
                 &message.images,
                 false,
             )
@@ -6274,7 +6364,7 @@ impl Supervisor {
         self.bind_prompt_permission(id, &entry).await?;
         self.emit_queue(id, queue, false)?;
         let opened = match self
-            .open_prompt_locked(id, &entry, &next.text, next.origin.as_ref(), &next.images)
+            .open_prompt_locked(id, &entry, &next.text, Writer::of(&next), &next.images)
             .await
         {
             Ok(opened) => opened,
@@ -6332,12 +6422,17 @@ impl Supervisor {
             Some(Steered {
                 text,
                 origin,
+                by,
                 images,
                 delivered,
                 ..
             }) => {
+                let writer = Writer {
+                    origin: origin.as_ref(),
+                    by: by.as_deref(),
+                };
                 let result = self
-                    .prompt_with_order(id, &entry, order, &text, origin.as_ref(), &images)
+                    .prompt_with_order(id, &entry, order, &text, writer, &images)
                     .await;
                 if let Some(delivered) = delivered {
                     let _ = delivered.send(result);
@@ -6350,6 +6445,7 @@ impl Supervisor {
                         text,
                         at: now_ms(),
                         origin,
+                        by,
                         images,
                     });
                     self.undelivered(id, back, why).await;
@@ -6660,6 +6756,7 @@ impl Supervisor {
                             role: openremote_core::MessageRole::Assistant,
                             text,
                             origin: None,
+                            by: None,
                             images: Vec::new(),
                             media,
                         },

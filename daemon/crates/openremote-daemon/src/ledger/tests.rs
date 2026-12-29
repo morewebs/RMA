@@ -127,6 +127,7 @@ impl Fixture {
             role,
             text: text.into(),
             origin: None,
+            by: None,
             images: Vec::new(),
             media: Vec::new(),
         };

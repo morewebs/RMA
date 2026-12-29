@@ -302,6 +302,7 @@ fn only_a_chat_that_failed_before_a_word_was_said_is_forgotten() {
                 role: crate::MessageRole::User,
                 text: text.into(),
                 origin: None,
+                by: None,
                 images: Vec::new(),
                 media: Vec::new(),
             };
@@ -921,6 +922,7 @@ fn events_round_trip_through_the_log() {
                     role: crate::model::MessageRole::Assistant,
                     text: "hi".into(),
                     origin: None,
+                    by: None,
                     images: Vec::new(),
                     media: Vec::new(),
                 },
@@ -1055,6 +1057,7 @@ fn a_restart_holds_the_queue_of_every_chat_that_is_down() {
         text: text.into(),
         at: 1,
         origin: None,
+        by: None,
         images: Vec::new(),
     };
     let mut ids = Vec::new();
@@ -1153,6 +1156,7 @@ fn user_message(turn: u64, text: &str) -> EventPayload {
             role: MessageRole::User,
             text: text.into(),
             origin: None,
+            by: None,
             images: Vec::new(),
             media: Vec::new(),
         },
@@ -1226,6 +1230,7 @@ fn a_queued_message_counts_once_when_it_is_written() {
         text: "and then this".into(),
         at: 5_000,
         origin: None,
+        by: None,
         images: Vec::new(),
     };
     store.append(s.id, queue(vec![waiting])).unwrap();
@@ -2355,6 +2360,7 @@ fn chat_message(id: &str, turn: u64, role: MessageRole, text: &str) -> crate::Ch
         role,
         text: text.into(),
         origin: None,
+        by: None,
         images: Vec::new(),
         media: Vec::new(),
     }

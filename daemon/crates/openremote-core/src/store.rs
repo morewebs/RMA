@@ -587,6 +587,7 @@ impl Store {
                 note: false,
                 message: None,
             }),
+            by: None,
             images: Vec::new(),
         });
         if synced {
@@ -2840,6 +2841,7 @@ impl Store {
                 decision_id,
                 choice,
                 reply,
+                ..
             } => {
                 if let Some(decision) = self.state.decisions.get_mut(decision_id) {
                     if decision.state == DecisionState::Pending {

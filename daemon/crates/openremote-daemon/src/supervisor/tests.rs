@@ -957,6 +957,7 @@ async fn stop_drains_a_slow_backlog_before_settling() {
                         role: openremote_core::MessageRole::Assistant,
                         text: format!("tail {i}"),
                         origin: None,
+                        by: None,
                         images: Vec::new(),
                         media: Vec::new(),
                     },
@@ -1453,6 +1454,7 @@ async fn recap_counts_the_local_publish_path_not_replicated_events() {
             role: openremote_core::MessageRole::User,
             text: "private fixture prompt".into(),
             origin: None,
+            by: None,
             images: vec![],
             media: Vec::new(),
         },
@@ -2097,6 +2099,7 @@ fn queued(text: &str) -> QueuedMessage {
         text: text.into(),
         at: now_ms(),
         origin: None,
+        by: None,
         images: Vec::new(),
     }
 }
@@ -2108,6 +2111,7 @@ fn waits_for_the_turn(turn: u64, text: &str) -> Steered {
         already_shown: false,
         text: text.into(),
         origin: None,
+        by: None,
         images: Vec::new(),
         delivered: None,
     }

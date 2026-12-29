@@ -2,28 +2,31 @@
 //!
 //! A long turn on a laptop outlasts the time the system waits for its user,
 //! and an App that is put to sleep stops half way: the chat looks as if it did
-//! part of the work. Only sleep for want of input is held off. The screen may
+//! part of the work. A chat handed to a teammate holds the computer up too: its
+//! owner has walked away, and the teammate may write at any time. Only sleep for want of input is held off. The screen may
 //! go dark, and closing the lid or choosing Sleep does what it always does.
 
 use std::sync::Weak;
 use std::time::Duration;
 
-use crate::supervisor::Supervisor;
+use crate::app::App;
 
 /// Far shorter than any system's wait for its user.
 const LOOK_EVERY: Duration = Duration::from_secs(15);
 
-pub(crate) fn start(supervisor: Weak<Supervisor>) {
+pub(crate) fn start(app: Weak<App>) {
     tokio::spawn(async move {
         let mut hold = None;
         let mut clock = tokio::time::interval(LOOK_EVERY);
         clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             clock.tick().await;
-            let Some(supervisor) = supervisor.upgrade() else {
+            let Some(app) = app.upgrade() else {
                 return;
             };
-            match (supervisor.works_here().await, hold.is_some()) {
+            let needed = app.shared_chats.handed_over(app.cloud.device_id())
+                || app.supervisor.works_here().await;
+            match (needed, hold.is_some()) {
                 (true, false) => hold = system::Hold::take(),
                 (false, true) => hold = None,
                 _ => {}

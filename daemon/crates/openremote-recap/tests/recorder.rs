@@ -75,6 +75,7 @@ fn answer(id: DecisionId, choice: &str) -> EventPayload {
         decision_id: id,
         choice: choice.into(),
         reply: None,
+        by: None,
     }
 }
 

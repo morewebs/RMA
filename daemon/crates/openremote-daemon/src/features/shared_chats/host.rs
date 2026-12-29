@@ -1,10 +1,15 @@
 //! This computer's side of a shared chat: the socket to the gateway, kept
 //! open while anything is shared, and the answers to what teammates ask.
 //!
-//! The gateway says who asks and has checked that they may read. This side
-//! checks its own record of the share again, and answers only from the
-//! chat's [`Transcript`]. Nothing here can reach another chat, another route
-//! or anything that changes the chat.
+//! The gateway says who asks and has checked that they may. This side checks
+//! its own record of the share again, and answers a reader only from the
+//! chat's [`Transcript`]. Somebody the chat is handed to reads all of it and
+//! may [`act`] in it. Nothing here reaches another chat or another route.
+//!
+//! A frame is `[16 share][32 reader's key][sealed question]`. A gateway that
+//! names who asks puts `[1 reads or acts][1 length][account]` before that, and
+//! says so by naming the hands of each share in its list. From one that does
+//! not, everybody is a reader.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -15,7 +20,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::{SinkExt, StreamExt};
 use openremote_cloud::{Cloud, link};
-use openremote_core::{Session, SessionId, SessionStatus};
+use openremote_core::{DeviceId, Session, SessionId, SessionStatus};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, OwnedMutexGuard, broadcast, watch};
@@ -27,9 +32,10 @@ use tokio_tungstenite::tungstenite::{
 use tokio_tungstenite::{WebSocketStream, client_async_with_config};
 use uuid::Uuid;
 
-use super::transcript::{Head, Log, Page, Transcript};
-use super::{MAX_SHARES, Share, SharedChats};
-use crate::supervisor::Supervisor;
+use super::act::{self, Word};
+use super::transcript::{Head, Log, Page, Transcript, fit, fit_text, shown_origin};
+use super::{Hand, MAX_SHARES, Share, SharedChats};
+use crate::supervisor::{Supervisor, lock_recovering};
 
 type Socket = WebSocketStream<Box<dyn openremote_cloud::https::Io>>;
 
@@ -47,6 +53,8 @@ const MAX_FRAME: usize = 256 * 1024;
 const MAX_OPEN: usize = 256;
 /// A picture's part, which base64 makes a third longer.
 const PICTURE_BYTES: u64 = 150 * 1024;
+/// The queue goes along with every page of the transcript.
+const QUEUE_BYTES: usize = 60 * 1024;
 
 /// What a teammate can ask. All of it reads.
 #[derive(Deserialize)]
@@ -85,11 +93,27 @@ struct Place {
     part: Option<String>,
 }
 
+/// Who asks, as the gateway names them.
+struct Asker {
+    account: String,
+    acts: bool,
+}
+
+/// The gateway's list of what this computer shares.
+struct Listed {
+    ids: HashSet<Uuid>,
+    /// The accounts each is handed to. None: a gateway that names nobody.
+    hands: Option<HashMap<Uuid, HashSet<String>>>,
+}
+
 /// One shared chat.
 struct Live {
     session: SessionId,
-    /// Empty until somebody reads it.
+    /// What the team reads. Empty until somebody does.
     transcript: Arc<Mutex<Transcript>>,
+    /// What the people it is handed to read.
+    whole: Arc<Mutex<Transcript>>,
+    word: std::sync::Mutex<Word>,
     changed: watch::Sender<u64>,
 }
 
@@ -98,6 +122,8 @@ impl Live {
         Arc::new(Self {
             session,
             transcript: Arc::default(),
+            whole: Arc::new(Mutex::new(Transcript::whole())),
+            word: std::sync::Mutex::default(),
             changed: watch::channel(0).0,
         })
     }
@@ -109,8 +135,13 @@ impl Live {
     /// The transcript as far as the chat is now. The file is read off the
     /// async threads and without holding up the chats; readers who ask at the
     /// same time wait for one of them to read it.
-    async fn read(&self, supervisor: Arc<Supervisor>) -> Option<OwnedMutexGuard<Transcript>> {
-        let mut transcript = Arc::clone(&self.transcript).lock_owned().await;
+    async fn read(
+        &self,
+        supervisor: Arc<Supervisor>,
+        whole: bool,
+    ) -> Option<OwnedMutexGuard<Transcript>> {
+        let which = if whole { &self.whole } else { &self.transcript };
+        let mut transcript = Arc::clone(which).lock_owned().await;
         let session = self.session;
         let read = tokio::task::spawn_blocking(move || {
             let log = || {
@@ -191,7 +222,7 @@ impl Host {
         let base = &self.cloud.config().api_base;
         let (scheme, rest) = base.split_once("://")?;
         let scheme = if scheme == "https" { "wss" } else { "ws" };
-        let uri: Uri = format!("{scheme}://{rest}/shares/host").parse().ok()?;
+        let uri: Uri = format!("{scheme}://{rest}/shares/host?v=2").parse().ok()?;
         let mut request = uri.to_string().into_client_request().ok()?;
         request.headers_mut().insert(
             header::AUTHORIZATION,
@@ -214,9 +245,9 @@ impl Host {
             return;
         };
         let me = self.cloud.device_id();
-        let mut told: HashMap<Uuid, (String, String, bool)> = HashMap::new();
+        let mut told = HashMap::new();
         // The shares the gateway last named, once it has.
-        let mut listed: Option<HashSet<Uuid>> = None;
+        let mut listed: Option<Listed> = None;
         let mut answers: JoinSet<Vec<u8>> = JoinSet::new();
         let mut tick = tokio::time::interval(TICK);
         let mut heard = Instant::now();
@@ -250,9 +281,9 @@ impl Host {
                     heard = Instant::now();
                     match message {
                         Some(Ok(Message::Text(text))) => {
-                            if let Some(ids) = share_list(text.as_str()) {
-                                self.shared.reconcile(me, &ids);
-                                listed = Some(ids);
+                            if let Some(list) = share_list(text.as_str()) {
+                                self.reconcile(me, &list);
+                                listed = Some(list);
                             }
                         }
                         Some(Ok(Message::Binary(frame))) => {
@@ -264,7 +295,13 @@ impl Host {
                                 if !send(&mut socket, Message::Binary(reply.into())).await { return }
                                 continue;
                             }
-                            let asked = asked.to_vec();
+                            let names = listed.as_ref().is_some_and(|list| list.hands.is_some());
+                            let (asker, asked) = match names.then(|| asker(asked)) {
+                                Some(Some((asker, asked))) => (Some(asker), asked.to_vec()),
+                                // It cannot be read, so it finds no chat.
+                                Some(None) => (None, Vec::new()),
+                                None => (None, asked.to_vec()),
+                            };
                             let host = Arc::clone(self);
                             let chat = asked
                                 .first_chunk::<16>()
@@ -273,7 +310,7 @@ impl Host {
                             answers.spawn(async move {
                                 // An empty answer is a refusal.
                                 if let Some(chat) = chat {
-                                    reply.extend(host.answer(&chat, &asked).await.unwrap_or_default());
+                                    reply.extend(host.answer(&chat, asker, &asked).await.unwrap_or_default());
                                 }
                                 reply
                             });
@@ -309,12 +346,19 @@ impl Host {
                 () = self.shared.wake.notified() => look = true,
                 _ = tick.tick() => {
                     if heard.elapsed() > SILENCE { return }
-                    if let Some(ids) = &listed {
-                        self.shared.reconcile(me, ids);
+                    if let Some(list) = &listed {
+                        self.reconcile(me, list);
                     }
                     look = true;
                 }
             }
+        }
+    }
+
+    fn reconcile(&self, me: Option<DeviceId>, listed: &Listed) {
+        self.shared.reconcile(me, &listed.ids);
+        if let Some(hands) = &listed.hands {
+            self.shared.reconcile_hands(me, hands);
         }
     }
 
@@ -323,7 +367,7 @@ impl Host {
     fn news(
         &self,
         open: &[Share],
-        told: &mut HashMap<Uuid, (String, String, bool)>,
+        told: &mut HashMap<Uuid, (String, String, bool, bool)>,
     ) -> Vec<String> {
         let Some(supervisor) = self.supervisor.upgrade() else {
             return Vec::new();
@@ -338,6 +382,7 @@ impl Host {
                 title(&session).to_string(),
                 session.harness.clone(),
                 working(&session),
+                session.status == SessionStatus::Waiting,
             );
             if told.get(&share.id) == Some(&now) {
                 continue;
@@ -345,7 +390,7 @@ impl Host {
             news.push(
                 json!({
                     "type": "state", "id": share.id, "title": now.0, "app": now.1, "working": now.2,
-                    "active_at": session.updated_at / 1000,
+                    "waiting": now.3, "active_at": session.updated_at / 1000,
                 })
                 .to_string(),
             );
@@ -356,12 +401,29 @@ impl Host {
 
     /// The sealed answer to `[16 share][32 reader's key][sealed question]`, or
     /// None: it is refused.
-    async fn answer(&self, chat: &Arc<Live>, asked: &[u8]) -> Option<Vec<u8>> {
+    async fn answer(
+        &self,
+        chat: &Arc<Live>,
+        asker: Option<Asker>,
+        asked: &[u8],
+    ) -> Option<Vec<u8>> {
         let (share, rest) = asked.split_first_chunk::<16>()?;
         let (reader, sealed) = rest.split_first_chunk::<32>()?;
         let private = self.cloud.identity()?.private_key()?;
         let (question, reply) = link::hear_share(&private, reader, share, sealed).ok()?;
-        let answer = match serde_json::from_slice(&question).ok()? {
+        let id = Uuid::from_bytes(*share);
+        let hand = asker.as_ref().and_then(|asker| self.hand(id, asker));
+        if asker.is_some_and(|asker| asker.acts) {
+            let asked = serde_json::from_slice(&question).ok()?;
+            let supervisor = self.supervisor.upgrade()?;
+            let done = match hand {
+                Some(hand) => act::act(supervisor, chat.session, id, &chat.word, hand, asked).await,
+                None => act::not_a_hand(),
+            };
+            return reply.seal(done.to_string().as_bytes()).ok();
+        }
+        let whole = hand.is_some();
+        let mut answer = match serde_json::from_slice(&question).ok()? {
             Question::Read {
                 from,
                 before,
@@ -370,20 +432,40 @@ impl Host {
                 working,
             } => {
                 let place = Place { from, before, part };
-                self.read(chat, place, wait.then_some(working)).await?
+                self.read(chat, place, wait.then_some(working), whole)
+                    .await?
             }
-            Question::Picture { blob, offset } => self.picture(chat, blob, offset).await?,
+            Question::Picture { blob, offset } => self.picture(chat, blob, offset, whole).await?,
         };
-        // Sharing may have stopped while this waited.
-        let id = Uuid::from_bytes(*share);
+        // Sharing may have stopped while this waited, or the chat been taken
+        // back from who asked. They read as the rest of the team from then on.
         let open = self.shared.open(self.cloud.device_id());
-        if !open.iter().any(|share| share.id == id) {
-            return None;
+        let share = open.iter().find(|share| share.id == id)?;
+        if hand.is_some_and(|hand| share.hand(&hand.account_id).is_none()) {
+            let newest = Place {
+                from: None,
+                before: None,
+                part: None,
+            };
+            answer = self.read(chat, newest, None, false).await?;
         }
         reply.seal(answer.to_string().as_bytes()).ok()
     }
 
-    async fn read(&self, chat: &Live, place: Place, wait: Option<Option<bool>>) -> Option<Value> {
+    /// This computer's own word on whether the chat is handed to who asks.
+    fn hand(&self, id: Uuid, asker: &Asker) -> Option<Hand> {
+        let open = self.shared.open(self.cloud.device_id());
+        let share = open.iter().find(|share| share.id == id)?;
+        share.hand(&asker.account).cloned()
+    }
+
+    async fn read(
+        &self,
+        chat: &Live,
+        place: Place,
+        wait: Option<Option<bool>>,
+        whole: bool,
+    ) -> Option<Value> {
         let Place { from, before, part } = place;
         let mut changed = chat.changed.subscribe();
         let until = Instant::now() + WAIT;
@@ -392,7 +474,7 @@ impl Host {
             let supervisor = self.supervisor.upgrade()?;
             let session = supervisor.session(&chat.session).ok()?;
             let working = working(&session);
-            let transcript = chat.read(supervisor).await?;
+            let transcript = chat.read(supervisor, whole).await?;
             let same = part.as_deref() == Some(transcript.id());
             let settled = same
                 && from.is_some_and(|from| !transcript.has_after(from))
@@ -407,10 +489,15 @@ impl Host {
                     Some(from) => transcript.forward(from),
                     None => transcript.backward(before.filter(|_| same)),
                 };
-                return Some(json!({
+                let mut answer = json!({
                     "title": title(&session), "app": session.harness, "working": working,
                     "part": transcript.id(), "events": events, "before": before, "next": next, "more": more,
-                }));
+                });
+                if whole {
+                    answer["token"] = json!(lock_recovering(&chat.word).now());
+                    answer["chat"] = state(&session);
+                }
+                return Some(answer);
             }
             drop(transcript);
             if tokio::time::timeout_at(until, changed.changed())
@@ -422,8 +509,9 @@ impl Host {
         }
     }
 
-    async fn picture(&self, chat: &Live, blob: String, offset: u64) -> Option<Value> {
-        if !chat.read(self.supervisor.upgrade()?).await?.shows(&blob) {
+    async fn picture(&self, chat: &Live, blob: String, offset: u64, whole: bool) -> Option<Value> {
+        let supervisor = self.supervisor.upgrade()?;
+        if !chat.read(supervisor, whole).await?.shows(&blob) {
             return None;
         }
         let blobs = self.supervisor.upgrade()?.blobs();
@@ -434,15 +522,52 @@ impl Host {
     }
 }
 
-fn share_list(text: &str) -> Option<HashSet<Uuid>> {
+/// How the chat stands, for who it is handed to. The transcript tells what
+/// happened; this is what the message box goes by.
+fn state(session: &Session) -> Value {
+    let queue: Vec<Value> = session
+        .queue
+        .iter()
+        .map(|message| {
+            json!({
+                "id": message.id, "text": message.text, "at": message.at, "by": message.by,
+                "origin": message.origin.as_ref().map(shown_origin),
+            })
+        })
+        .collect();
+    json!({
+        "status": session.status, "last_error": session.last_error.as_deref().map(fit_text),
+        "queue": fit(&json!(queue), QUEUE_BYTES), "queue_paused": session.queue_paused,
+    })
+}
+
+/// Who asks, and the frame without it.
+fn asker(frame: &[u8]) -> Option<(Asker, &[u8])> {
+    let ([kind, length], rest) = frame.split_first_chunk::<2>()?;
+    let (account, asked) = rest.split_at_checked(usize::from(*length))?;
+    let acts = match kind {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let account = std::str::from_utf8(account).ok()?.to_string();
+    Some((Asker { account, acts }, asked))
+}
+
+fn share_list(text: &str) -> Option<Listed> {
     #[derive(Deserialize)]
     struct Shares {
         r#type: String,
         ids: Vec<Uuid>,
+        #[serde(default)]
+        hands: Option<HashMap<Uuid, HashSet<String>>>,
     }
     let said: Shares = serde_json::from_str(text).ok()?;
     let whole = said.r#type == "shares" && said.ids.len() <= MAX_SHARES;
-    whole.then(|| said.ids.into_iter().collect())
+    whole.then(|| Listed {
+        ids: said.ids.into_iter().collect(),
+        hands: said.hands,
+    })
 }
 
 async fn send(socket: &mut Socket, message: Message) -> bool {

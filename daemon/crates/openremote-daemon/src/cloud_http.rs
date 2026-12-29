@@ -1011,6 +1011,7 @@ mod tests {
             (Method::DELETE, format!("{team}/members")),
             (Method::GET, format!("{team}/activity")),
             (Method::POST, format!("{team}/shares/{person}/read")),
+            (Method::POST, format!("{team}/shares/{person}/act")),
             (Method::PUT, format!("{team}/shares/{person}")),
             (Method::GET, "/email".into()),
             (Method::POST, "/email/other".into()),

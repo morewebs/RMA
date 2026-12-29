@@ -158,6 +158,10 @@ pub enum EventPayload {
         choice: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply: Option<crate::model::QuestionReply>,
+        /// The email of the teammate who answered, in a chat its owner handed
+        /// to them. `None` is the owner.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
     },
     #[serde(rename = "decision.retired")]
     DecisionRetired {

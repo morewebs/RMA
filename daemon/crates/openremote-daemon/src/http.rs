@@ -5135,6 +5135,7 @@ async fn post_assistant_imports(
                 role,
                 text,
                 origin: None,
+                by: None,
                 images: Vec::new(),
                 media: Vec::new(),
             });
@@ -6548,6 +6549,7 @@ mod bot_parity_http_tests {
                     role: openremote_core::MessageRole::User,
                     text: (*text).to_string(),
                     origin: None,
+                    by: None,
                     images: Vec::new(),
                     media: Vec::new(),
                 },

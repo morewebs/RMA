@@ -12,7 +12,7 @@ use openremote_core::{
 };
 use uuid::Uuid;
 
-use super::{AtomicOrdering, Supervisor, SupervisorError, lock_recovering, refuse_moving};
+use super::{AtomicOrdering, Supervisor, SupervisorError, Writer, lock_recovering, refuse_moving};
 use crate::ledger::Owed;
 use std::sync::Arc;
 
@@ -169,7 +169,7 @@ impl Supervisor {
                     // Its turn comes by itself.
                     self.drain_queue(id).await
                 } else if self.take_from_queue(id, &item.id).await {
-                    let sent = self.prompt_as(id, &item.text, item.origin.as_ref(), &[]);
+                    let sent = self.prompt_as(id, &item.text, Writer::of(&item), &[]);
                     let sent = sent.await;
                     taken = Some(item);
                     sent
@@ -178,7 +178,10 @@ impl Supervisor {
                 }
             }
             Place::Shown(text) => self.send_again(id, &text, message.origin).await,
-            _ => self.prompt_as(id, message.text, message.origin, &[]).await,
+            _ => {
+                self.prompt_as(id, message.text, Writer::agent(message.origin), &[])
+                    .await
+            }
         };
         let Some(owed) = self.ledger.owed(id, message.key) else {
             return Told::Later("the chat's record is gone".into());
@@ -241,6 +244,7 @@ impl Supervisor {
             text: message.text.to_string(),
             at: now_ms(),
             origin: message.origin.cloned(),
+            by: None,
             images: Vec::new(),
         };
         // What the owner has queued is about to run, and is not held up.

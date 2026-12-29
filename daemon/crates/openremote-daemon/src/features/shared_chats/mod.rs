@@ -1,5 +1,6 @@
 //! Chats shared with a team. Teammates read a chat live from this computer,
-//! and may carry on in a chat of their own on theirs.
+//! and may carry on in a chat of their own on theirs. The people a chat is
+//! handed to, its hands, also write in it and answer its App ([`act`]).
 //!
 //! The gateway keeps who shares what with which team and checks every read.
 //! This computer keeps its own record too ([`SharedChats`]), and answers only
@@ -7,7 +8,7 @@
 //! out. Reading a teammate's chat is [`ask`]. Another account never reaches
 //! this computer's own routes.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
@@ -28,6 +29,7 @@ use crate::app::App;
 use crate::http::{error, supervisor_error};
 use crate::supervisor::{SharedStart, lock_recovering};
 
+mod act;
 mod ask;
 mod host;
 mod transcript;
@@ -43,6 +45,8 @@ const MAX_SHARES: usize = 100;
 const FRESH_MS: i64 = 15_000;
 /// The largest chat to carry on with. Another device's request fits in 4 MB.
 const MAX_START: usize = 4 * 1024 * 1024;
+/// How many people one chat is handed to, as the gateway counts them.
+const MAX_HANDS: usize = 50;
 
 pub(super) const REGISTRATION: Registration = Registration {
     id: ID,
@@ -57,11 +61,19 @@ pub(super) const REGISTRATION: Registration = Registration {
                     "/sessions/from-shared",
                     post(from_shared).layer(DefaultBodyLimit::max(MAX_START)),
                 )
-                .route("/cloud/shared-chats/ask", post(ask::ask)),
+                .route("/cloud/shared-chats/ask", post(ask::ask))
+                .route("/cloud/shared-chats/act", post(ask::act)),
         )
     },
     openapi,
 };
+
+/// Somebody a chat is handed to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Hand {
+    account_id: String,
+    email: String,
+}
 
 /// One chat shared with one team.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -75,6 +87,12 @@ struct Share {
     /// another account the share is nobody's.
     device: DeviceId,
     since: i64,
+    /// Who of the team may act in the chat.
+    #[serde(default)]
+    hands: Vec<Hand>,
+    /// When somebody was last added to them.
+    #[serde(default)]
+    handed: i64,
     /// Stopped here, and the gateway has not heard of it yet.
     #[serde(default)]
     ended: bool,
@@ -82,7 +100,14 @@ struct Share {
 
 impl Share {
     fn view(&self) -> Value {
-        json!({"id": self.id, "team_id": self.team_id, "team_name": self.team_name, "since": self.since})
+        json!({
+            "id": self.id, "team_id": self.team_id, "team_name": self.team_name,
+            "since": self.since, "hands": self.hands,
+        })
+    }
+
+    fn hand(&self, account: &str) -> Option<&Hand> {
+        self.hands.iter().find(|hand| hand.account_id == account)
     }
 }
 
@@ -163,6 +188,43 @@ impl SharedChats {
         })
     }
 
+    /// Whether somebody else may need this computer now.
+    pub(crate) fn handed_over(&self, me: Option<DeviceId>) -> bool {
+        self.open(me).iter().any(|share| !share.hands.is_empty())
+    }
+
+    /// Takes the chat back from everybody `stays` does not name.
+    fn narrow(&self, id: Uuid, stays: impl Fn(&Hand) -> bool) {
+        self.change_now(|shares| {
+            for share in shares.iter_mut().filter(|share| share.id == id) {
+                share.hands.retain(&stays);
+            }
+        });
+    }
+
+    /// The gateway drops a hand that left the team or became a viewer. It
+    /// takes people away here and never adds one: only this computer's owner
+    /// does.
+    fn reconcile_hands(&self, me: Option<DeviceId>, listed: &HashMap<Uuid, HashSet<String>>) {
+        let Ok(_one) = self.changing.try_lock() else {
+            return;
+        };
+        let now = now_ms();
+        for share in self.open(me) {
+            // Its list may be older than a change just made here.
+            if share.handed + FRESH_MS >= now {
+                continue;
+            }
+            let Some(still) = listed.get(&share.id) else {
+                continue;
+            };
+            let stays = |hand: &Hand| still.contains(&hand.account_id);
+            if !share.hands.iter().all(stays) {
+                self.narrow(share.id, stays);
+            }
+        }
+    }
+
     /// Stops sharing the chat. From here on nobody reads it, whether or not
     /// the gateway can be told now.
     fn end(&self, session: SessionId) {
@@ -210,6 +272,8 @@ impl SharedChats {
                 team_name: String::new(),
                 device,
                 since: now,
+                hands: Vec::new(),
+                handed: 0,
                 ended: true,
             }));
         });
@@ -270,10 +334,14 @@ async fn shown(State(app): State<Arc<App>>, AxumPath(id): AxumPath<String>) -> R
 #[derive(Deserialize)]
 struct ShareBody {
     team_id: Uuid,
+    /// The accounts the chat is handed to. Left out, they stay who they are.
+    #[serde(default)]
+    hands: Option<Vec<String>>,
 }
 
-/// `POST /sessions/{id}/share`: lets a team read this chat. A chat is shared
-/// with one team at a time, so another team's share of it ends.
+/// `POST /sessions/{id}/share`: lets a team read this chat, and hands it to
+/// some of its people. A chat is shared with one team at a time, so another
+/// team's share of it ends.
 async fn share(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
@@ -305,11 +373,37 @@ async fn share(
     let shared = &app.shared_chats;
     let _one = shared.changing.lock().await;
     let open = shared.open(Some(device));
-    let before = open.iter().find(|share| share.session == id);
-    if let Some(same) = before.filter(|share| share.team_id == body.team_id) {
-        return Json(json!({"share": same.view()})).into_response();
+    let before = open
+        .iter()
+        .find(|share| share.session == id && share.team_id == body.team_id);
+    let wanted = body
+        .hands
+        .map(|hands| hands.into_iter().collect::<HashSet<_>>());
+    if wanted
+        .as_ref()
+        .is_some_and(|wanted| wanted.len() > MAX_HANDS)
+    {
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            "too_many",
+            &format!("A chat can be handed to {MAX_HANDS} people."),
+        );
     }
-    let new = Uuid::new_v4();
+    if let Some(same) = before {
+        let has: HashSet<_> = same.hands.iter().map(|hand| &hand.account_id).collect();
+        if wanted
+            .as_ref()
+            .is_none_or(|wanted| wanted.iter().collect::<HashSet<_>>() == has)
+        {
+            return Json(json!({"share": same.view()})).into_response();
+        }
+    }
+    let wanted = wanted.unwrap_or_default();
+    let new = before.map_or_else(Uuid::new_v4, |same| same.id);
+    if before.is_some() {
+        // Whoever is not to act any more stops now, whatever the gateway says.
+        shared.narrow(new, |hand| wanted.contains(&hand.account_id));
+    }
     let title = session.title.as_deref().unwrap_or("New chat");
     let made = app
         .cloud
@@ -317,7 +411,9 @@ async fn share(
         .share_chat(
             &credential,
             &new.to_string(),
-            &json!({"team_id": body.team_id, "title": title, "app": session.harness}),
+            &json!({
+                "team_id": body.team_id, "title": title, "app": session.harness, "hands": wanted,
+            }),
         )
         .await;
     let made = match made {
@@ -335,34 +431,65 @@ async fn share(
         }
         Err(err) => return refusal(StatusCode::BAD_GATEWAY, "unreachable", &err.to_string()),
     };
+    let undo = async || {
+        // A share that was there already stays, without the new people: this
+        // computer's record never had them.
+        if before.is_none() {
+            let _ = app
+                .cloud
+                .registry()
+                .stop_sharing(&credential, &new.to_string())
+                .await;
+        }
+    };
+    // Only who was picked here, whatever the gateway names.
+    let hands: Option<Vec<Hand>> = serde_json::from_value(made["hands"].clone()).ok();
+    let hands: Vec<Hand> = hands
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|hand| wanted.contains(&hand.account_id))
+        .collect();
+    if hands.len() != wanted.len() {
+        undo().await;
+        return refusal(
+            StatusCode::BAD_GATEWAY,
+            "cloud_old",
+            "RMA Cloud can't hand chats over yet. Share it without picking anyone, or try again later.",
+        );
+    }
+    let now = now_ms();
     let share = Share {
         id: new,
         session: id,
         team_id: body.team_id,
         team_name: made["team_name"].as_str().unwrap_or_default().to_string(),
         device,
-        since: now_ms(),
+        since: before.map_or(now, |same| same.since),
+        hands,
+        handed: now,
         ended: false,
     };
     let kept = shared.change(|shares| {
+        shares.retain(|other| other.id != new);
         for other in shares.iter_mut().filter(|other| other.session == id) {
             other.ended = true;
         }
         shares.push(share.clone());
     });
     if let Err(err) = kept {
-        // Not on this computer's record, so nobody could read it.
-        let _ = app
-            .cloud
-            .registry()
-            .stop_sharing(&credential, &new.to_string())
-            .await;
+        // Not on this computer's record, so it would answer nobody.
+        undo().await;
         return error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string());
     }
     shared.wake.notify_one();
     shared.ended.notify_one();
     shared.ctx.notify_data_changed(CHANGED, None);
-    (StatusCode::CREATED, Json(json!({"share": share.view()}))).into_response()
+    let status = if before.is_some() {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    (status, Json(json!({"share": share.view()}))).into_response()
 }
 
 /// `DELETE /sessions/{id}/share`: stops sharing at once.
@@ -453,6 +580,7 @@ async fn from_shared(
                 role: said.role,
                 text: said.text,
                 origin: None,
+                by: None,
                 images: Vec::new(),
                 media: Vec::new(),
             }
@@ -507,9 +635,12 @@ fn openapi() -> OpenApiPart {
                 },
                 "post": {
                     "operationId": "shareSession",
-                    "summary": "Let a team read a chat that runs here",
-                    "requestBody": body(json!({"type": "object", "required": ["team_id"], "properties": {"team_id": text()}})),
-                    "responses": {"200": answer("Shared with that team already"), "201": answer("The share")}
+                    "summary": "Let a team read a chat that runs here, and hand it to some of its people",
+                    "requestBody": body(json!({"type": "object", "required": ["team_id"], "properties": {
+                        "team_id": text(),
+                        "hands": {"type": "array", "items": text(), "description": "Account ids that may write in the chat and answer its App. Left out, they stay who they are"}
+                    }})),
+                    "responses": {"200": answer("Shared with that team already, now with these people"), "201": answer("The share")}
                 },
                 "delete": {
                     "operationId": "unshareSession",
@@ -545,6 +676,17 @@ fn openapi() -> OpenApiPart {
                     })),
                     "responses": {"200": {"description": "The sharing computer's answer", "content": {"application/json": {"schema": {"type": "object"}}}}}
                 }
+            },
+            "/cloud/shared-chats/act": {
+                "post": {
+                    "operationId": "actInSharedChat",
+                    "summary": "Write in a chat a teammate handed to this account, or answer its App",
+                    "requestBody": body(json!({
+                        "type": "object", "required": ["team", "share", "key", "question"],
+                        "properties": {"team": text(), "share": text(), "key": text(), "question": {"type": "object"}}
+                    })),
+                    "responses": {"200": {"description": "The sharing computer's answer", "content": {"application/json": {"schema": {"type": "object"}}}}}
+                }
             }
         }),
         schemas: json!({
@@ -552,7 +694,8 @@ fn openapi() -> OpenApiPart {
                 "type": "object", "required": ["share"],
                 "properties": {"share": {
                     "type": ["object", "null"],
-                    "properties": {"id": text(), "team_id": text(), "team_name": text(), "since": {"type": "integer"}}
+                    "properties": {"id": text(), "team_id": text(), "team_name": text(), "since": {"type": "integer"},
+                        "hands": {"type": "array", "items": {"type": "object", "properties": {"account_id": text(), "email": text()}}}}
                 }}
             }
         }),

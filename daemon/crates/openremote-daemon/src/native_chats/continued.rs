@@ -213,6 +213,7 @@ fn payloads(
             role,
             text,
             origin: None,
+            by: None,
             images,
             media: Vec::new(),
         },

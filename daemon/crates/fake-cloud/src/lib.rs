@@ -359,6 +359,10 @@ fn router(cloud: FakeCloud) -> Router {
             "/v1/openremote/teams/{team}/shares/{id}/read",
             post(shares::read),
         )
+        .route(
+            "/v1/openremote/teams/{team}/shares/{id}/act",
+            post(shares::act),
+        )
         .merge(mcp::router())
         .layer(axum::middleware::from_fn(cors))
         .with_state(cloud)

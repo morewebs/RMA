@@ -738,6 +738,9 @@ pub struct QueuedMessage {
     /// Set when another agent sent it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// The email of the teammate who wrote it, as on [`ChatMessage`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     /// Its pictures, already in the blob store: the queue holds where they
     /// are, never their bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1489,6 +1492,10 @@ pub struct ChatMessage {
     /// worker's report): the chat shows who it came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// The email of the teammate who wrote it, in a chat its owner handed to
+    /// them. To the App it is the user's own message, so it is no `origin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     /// The pictures the user sent with it (pasted, dropped, a page's
     /// screenshot), kept in the blob store of the device that runs the
     /// chat.

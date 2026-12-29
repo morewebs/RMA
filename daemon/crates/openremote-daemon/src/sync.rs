@@ -1150,6 +1150,7 @@ mod tests {
                 role: openremote_core::MessageRole::User,
                 text: "private words".into(),
                 origin: None,
+                by: None,
                 images: Vec::new(),
                 media: Vec::new(),
             },
