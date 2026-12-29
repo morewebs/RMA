@@ -14,7 +14,8 @@ use super::{DecisionState, Supervisor, SupervisorError, lock_recovering, store_e
 use crate::models::binding::{self, Bound};
 use crate::models::sharing::Sharing;
 
-const LOCAL_ONLY: &str = "ChatGPT plan chats run locally. Turn off Cloud for this chat.";
+pub(super) const START_LOCAL: &str =
+    "Start a local chat on this ChatGPT plan, then choose Move to Cloud.";
 
 /// Whether an App goes on in a new conversation when its chat changes source.
 /// Freehand's saved sessions keep the address they began with. Codex keeps the
@@ -80,9 +81,11 @@ impl Supervisor {
                 ),
                 other => other,
             })?;
-        let plan = |found: &Connection| found.kind == ConnectionKind::Chatgpt;
-        if session.executor.is_some() && connection.as_ref().is_some_and(plan) {
-            return Err(SupervisorError::Conflict(LOCAL_ONLY.into()));
+        if connection
+            .as_ref()
+            .is_some_and(|found| found.kind == ConnectionKind::Chatgpt)
+        {
+            self.ensure_here(&session.id)?;
         }
         Ok(connection)
     }
@@ -107,24 +110,6 @@ impl Supervisor {
         .map_err(SupervisorError::Conflict)
     }
 
-    fn is_chatgpt(&self, connection_id: &str) -> bool {
-        self.with_store(|s| {
-            s.connection(connection_id)
-                .is_ok_and(|connection| connection.kind == ConnectionKind::Chatgpt)
-        })
-    }
-
-    /// Whether the chat runs on a ChatGPT connection, which stays on this
-    /// computer like the plan chats of an App account. Disconnecting removes
-    /// the connection but not the account, and a new sign-in brings the
-    /// connection back under the same id, so either one counts.
-    pub(super) fn on_chatgpt(&self, session: &Session) -> bool {
-        session
-            .endpoint_id
-            .as_deref()
-            .is_some_and(|id| self.is_chatgpt(id) || self.is_plan_account(id))
-    }
-
     /// The source and the App account of a new chat that may be on a ChatGPT
     /// plan. With sharing on it goes through the gateway, with tools. With
     /// sharing off Codex keeps its direct chat-only mode, which signs in with
@@ -144,7 +129,7 @@ impl Supervisor {
         };
         if let Some(plan) = named(&source) {
             if synced {
-                return Err(SupervisorError::Conflict(LOCAL_ONLY.into()));
+                return Err(SupervisorError::Conflict(START_LOCAL.into()));
             }
             if self.sharing_on() || account.is_some() {
                 return Ok((source, account));
@@ -202,8 +187,9 @@ impl Supervisor {
         if let Some(target) = &target {
             binding::route(&before.harness, target).map_err(SupervisorError::Conflict)?;
             if target.kind == ConnectionKind::Chatgpt {
-                if before.executor.is_some() {
-                    return Err(SupervisorError::Conflict(LOCAL_ONLY.into()));
+                // Sync lets the chat keep its source, not select a new plan remotely.
+                if moved && before.executor.is_some() {
+                    return Err(SupervisorError::Conflict(START_LOCAL.into()));
                 }
                 if !self.sharing_on() {
                     return Err(SupervisorError::Conflict(
@@ -353,12 +339,13 @@ impl Upstreams for Sources {
                 return binding::server_target(&connection, key.as_ref(), access.speaks.path())
                     .map_err(refused);
             }
-            let synced = SessionId::parse(&access.chat)
-                .and_then(|id| supervisor.session(&id).ok())
-                .is_some_and(|chat| chat.executor.is_some());
-            if synced {
-                return Err(refused(LOCAL_ONLY.into()));
-            }
+            // A chat can join Cloud while its App is running. Only the
+            // executor may continue using the local plan, never a replica.
+            let id =
+                SessionId::parse(&access.chat).ok_or_else(|| refused("Unknown chat.".into()))?;
+            supervisor
+                .ensure_here(&id)
+                .map_err(|error| refused(error.to_string()))?;
             if !supervisor.sharing_on() {
                 return Err(refused(sharing_off(&access.app).into()));
             }
@@ -433,12 +420,8 @@ mod tests {
         assert_eq!(mode("codex", id(), None, false), Ok((id(), None)));
         assert_eq!(mode("codex", None, id(), false), Ok((id(), None)));
         assert_eq!(mode("codex", None, None, false), Ok((None, None)));
-        // Its chats stay on this computer.
-        assert!(
-            mode("codex", id(), None, true)
-                .unwrap_err()
-                .contains("locally")
-        );
+        // Syncing an existing chat is not permission to start one remotely.
+        assert!(mode("codex", id(), None, true).is_err());
         let bound = supervisor
             .bind(&SessionId::new(), "codex", &plan(), Some("gpt-5.5"))
             .unwrap();
@@ -446,7 +429,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_plan_chat_stays_here_while_its_account_is_disconnected() {
+    async fn a_plan_chat_can_sync_but_only_its_executor_can_run_it() {
         let dir = tempfile::tempdir().unwrap();
         let account = "3f2b0c0e-1111-4222-8333-444455556666";
         let plans = dir.path().join("app-accounts/codex/chatgpt-plan");
@@ -455,35 +438,73 @@ mod tests {
         let supervisor = supervisor(dir.path(), true);
         let connection = Connection {
             id: account.into(),
+            account_id: Some(account.into()),
             ..plan()
         };
         let connect = || supervisor.with_store(|s| s.put_connection(connection.clone(), None));
         connect().unwrap();
         let id = SessionId::new();
-        let mut chat: Session = serde_json::from_value(serde_json::json!({
+        let chat: Session = serde_json::from_value(serde_json::json!({
             "id": id, "harness": "codex", "status": "idle",
             "endpoint_id": account, "created_at": 0, "updated_at": 0,
         }))
         .unwrap();
-        let created = EventPayload::SessionCreated {
-            session: chat.clone(),
-        };
+        let created = EventPayload::SessionCreated { session: chat };
         supervisor.emit_all(&id, vec![created]).unwrap();
 
+        // This fixture has no live provider login. The same grant should
+        // reach the same local account lookup before and after syncing.
+        let sources = Sources(Arc::downgrade(&supervisor));
+        let access = Access {
+            chat: id.to_string(),
+            connection: account.into(),
+            app: "codex".into(),
+            speaks: openremote_gateway::server::Speaks::Plan,
+            model: Default::default(),
+            others: vec![],
+        };
+        let local = sources.target(&access).await.err().unwrap();
         let me = openremote_core::DeviceId::new();
-        assert!(supervisor.sync_session(&id, me).is_err());
+        supervisor
+            .with_store(|s| s.set_this_device(Some(me)))
+            .unwrap();
+        assert!(supervisor.session(&id).unwrap().executor.is_none());
+        let synced = supervisor.sync_session(&id, me).unwrap();
+        assert_eq!(synced.executor, Some(me));
+        assert_eq!(synced.endpoint_id.as_deref(), Some(account));
+        assert!(supervisor.chat_connection(&synced).unwrap().is_some());
+        let on_cloud = sources.target(&access).await.err().unwrap();
+        assert_eq!(on_cloud.message, local.message);
         supervisor
             .with_store(|s| s.remove_connection(account))
             .unwrap();
-        assert!(supervisor.sync_session(&id, me).is_err());
-        assert!(supervisor.session(&id).unwrap().executor.is_none());
-
-        // One that is on Cloud all the same never runs on the plan again.
+        assert!(supervisor.chat_connection(&synced).is_err());
+        assert!(supervisor.sync_session(&id, me).is_ok());
         connect().unwrap();
-        assert!(supervisor.chat_connection(&chat).unwrap().is_some());
-        chat.executor = Some(me);
-        let refused = supervisor.chat_connection(&chat).unwrap_err();
-        assert!(refused.to_string().contains("locally"), "{refused}");
+        assert!(supervisor.chat_connection(&synced).unwrap().is_some());
+
+        // Direct Codex chats keep the same local account and tool policy.
+        let direct = SessionId::new();
+        let session = serde_json::from_value(serde_json::json!({
+            "id": direct, "harness": "codex", "status": "idle",
+            "app_account_id": account, "created_at": 0, "updated_at": 0,
+        }))
+        .unwrap();
+        supervisor
+            .emit_all(&direct, vec![EventPayload::SessionCreated { session }])
+            .unwrap();
+        let synced_direct = supervisor.sync_session(&direct, me).unwrap();
+        assert_eq!(synced_direct.executor, Some(me));
+        assert!(supervisor.on_plan(&synced_direct));
+
+        let phone = openremote_core::DeviceId::new();
+        supervisor
+            .with_store(|s| s.set_this_device(Some(phone)))
+            .unwrap();
+        assert!(supervisor.chat_connection(&synced).is_err());
+        assert!(supervisor.sync_session(&id, phone).is_err());
+        let replica = sources.target(&access).await.err().unwrap();
+        assert!(replica.message.contains("another device"));
     }
 
     #[tokio::test]

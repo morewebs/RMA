@@ -22,6 +22,8 @@ test('Move to Cloud sits beside Move to project and the sidebar supplies it with
   assert.match(read('./Sidebar.jsx'), /sync: rights\.sync && \(openChatActions\(row\.id\)\.sync \?\? syncing\.menuItem\(row\)\)/)
   assert.match(read('./ChatHeader.jsx'), /sync: rights\.sync && syncing\.menuItem/)
   assert.match(read('./useSyncChat.jsx'), /await syncChat\(chat\.id\)/)
+  assert.doesNotMatch(read('./useSyncChat.jsx'), /localPlan|planAccount/)
+  assert.match(read('./ChatView.jsx'), /cloudReady=\{cloudReady\}/)
 })
 
 test('a row brings its own action, and its own words where they differ', () => {

@@ -52,7 +52,7 @@ export default function ChatHeader({
   chat, app, device, gitPlace, account = null, access, web, paired = false, cloudReady, accountDisconnected,
   onRename, onRetitle = null, onNewTitle = null, onDetails, onCopy, onCopyClean, onAccount,
   onRefresh, canRefresh, refreshing,
-  localPlan, onNote, onControl, onMakeMachine, error,
+  onNote, onControl, onMakeMachine, error,
   onRevert = null, onPopOut = null, ofBot = false, noticesOnly = false,
   tools = null, toolsSlot = null, stacked = false, context = null, onContext = null,
 }) {
@@ -103,7 +103,7 @@ export default function ChatHeader({
       ...(shared ? { label: 'Sharing...' } : {}),
       onSelect: () => sharing.ask({ id: chat.id, title, executor: chat.executor, harness: chat.harness }),
     },
-    sync: rights.sync && syncing.menuItem({ id: chat.id, title, localPlan }),
+    sync: rights.sync && syncing.menuItem({ id: chat.id, title }),
     archive: rights.archive && { label: isArchived ? 'Unarchive' : 'Archive', hint: archiveKey, onSelect: archive },
     delete: rights.delete && { onSelect: () => deletion.ask({ id: chat.id, title, harness: chat.harness, status: chat.status, executor: chat.executor }) },
   }

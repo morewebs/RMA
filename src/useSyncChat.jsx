@@ -55,27 +55,19 @@ function SyncChatModal({ chat, onClose, onNote }) {
             <X size={14} weight="bold" />
           </button>
         </div>
-        {chat.localPlan ? (
-          <p className="dv-modal-hint">ChatGPT plan chats stay on this computer.</p>
-        ) : (
-          <>
-            <p className="dv-modal-hint">
-              Your other devices will get the full history of <strong className="pv">{chat.title}</strong>, including tool output.
-              The chat stays in Local and runs on this computer.
-            </p>
-            {workers && <p className="dv-modal-hint">Worker chats that can sync will move with it.</p>}
-            {isNativeChatId(chat.id) && <p className="dv-modal-hint">RMA will first import this chat from its App.</p>}
-            {!signedIn(cloud) && <p className="dv-modal-hint" role="status">Sign in to Cloud to continue.</p>}
-            {error && <p className="cv-error-line" role="alert">{error}</p>}
-          </>
-        )}
+        <p className="dv-modal-hint">
+          Your other devices will get the full history of <strong className="pv">{chat.title}</strong>, including tool output.
+          You can reply from your phone when this computer is online and allows remote control.
+        </p>
+        {workers && <p className="dv-modal-hint">Worker chats will move with it.</p>}
+        {isNativeChatId(chat.id) && <p className="dv-modal-hint">RMA will first import this chat from its App.</p>}
+        {!signedIn(cloud) && <p className="dv-modal-hint" role="status">Sign in to Cloud to continue.</p>}
+        {error && <p className="cv-error-line" role="alert">{error}</p>}
         <div className="ctx-modal-actions">
-          <button type="button" className="pn-btn" onClick={close} disabled={busy}>{chat.localPlan ? 'Close' : 'Cancel'}</button>
-          {!chat.localPlan && (
-            <button type="button" className="pn-btn" onClick={confirm} disabled={busy || !signedIn(cloud)}>
-              {busy ? 'Moving…' : 'Move to Cloud'}
-            </button>
-          )}
+          <button type="button" className="pn-btn" onClick={close} disabled={busy}>Cancel</button>
+          <button type="button" className="pn-btn" onClick={confirm} disabled={busy || !signedIn(cloud)}>
+            {busy ? 'Moving…' : 'Move to Cloud'}
+          </button>
         </div>
       </div>
     </div>,
