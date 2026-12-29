@@ -245,7 +245,16 @@ function Install-RmaMachine {
         if ($value -notmatch '^[A-Za-z0-9:/._-]+$') { Stop-Rma 1 "$name is not a plain address" }
         $lines += "set `"$name=$value`""
     }
-    $lines += "`"$program`" keep$(if ($atBoot) { ' --boot' })"
+    # Its folder must not count as in use, or RMA could not be removed. The task
+    # never hears how the program ended, so what crashed starts again from here.
+    $lines += @(
+        'cd /d "%SystemRoot%"',
+        ':start',
+        "`"$program`" keep$(if ($atBoot) { ' --boot' })",
+        'if "%errorlevel%"=="0" exit /b 0',
+        'ping -n 61 127.0.0.1 >nul',
+        "if exist `"$program`" goto start"
+    )
     # cmd reads a file in the console's code page, so a path outside ASCII
     # needs UTF-8 said first.
     $lines = @($lines[0], 'chcp 65001 >nul') + $lines[1..($lines.Count - 1)]
@@ -256,8 +265,11 @@ function Install-RmaMachine {
         [IO.File]::WriteAllText($starter, $text, (New-Object Text.UTF8Encoding $false))
         if (Test-Path -LiteralPath $portFile) { Remove-Item -LiteralPath $portFile -Force -Confirm:$false }
 
+        # conhost takes the quotes off a path with spaces, so the script is
+        # started from its own folder.
         $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') `
-            -Argument "--headless `"$env:SystemRoot\System32\cmd.exe`" /d /c `"`"$starter`"`""
+            -Argument "--headless `"$env:SystemRoot\System32\cmd.exe`" /d /c .\keep.cmd" `
+            -WorkingDirectory (Join-Path $root 'bin')
         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
             -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
             -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
