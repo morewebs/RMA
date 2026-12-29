@@ -17,6 +17,7 @@ pub mod git;
 mod observe;
 mod output;
 mod paths;
+pub mod ports;
 mod project;
 mod result;
 mod shell;

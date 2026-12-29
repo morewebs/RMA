@@ -7,6 +7,7 @@ use std::sync::{Arc, Weak};
 use axum::body::Body;
 use futures_util::StreamExt;
 use futures_util::future::BoxFuture;
+use openremote_cloud::channel::Channel;
 use openremote_cloud::rpc::{Request, Response};
 use openremote_cloud::{CloudHost, PeerContext};
 use openremote_core::DeviceId;
@@ -117,6 +118,17 @@ impl CloudHost for DaemonHost {
                 return;
             }
             crate::sync::on_note(&app, peer, note);
+        }
+    }
+
+    fn channel(&self, peer: PeerContext, header: Value, channel: Channel) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        if header["op"] == crate::features::sites::OP {
+            crate::features::sites::serve(&app, &peer, &header, channel);
+        } else {
+            channel.sender.refuse("not supported");
         }
     }
 

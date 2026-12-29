@@ -59,7 +59,7 @@ Updates in [plugins/authoring.md](plugins/authoring.md).
 
 ## The rows
 
-325 rows: 5 Sync, 267 Machine, 49 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
+326 rows: 5 Sync, 268 Machine, 49 Chat, 1 Read, 3 Machine MCP. "Sessions" and "chats" are the same thing; the API calls them
 sessions.
 
 ### Sync tier
@@ -112,6 +112,7 @@ sessions.
 | `GET /machine/terminals/{id}/output` | Machine | read a terminal's output, up to its last 1 MB, waiting up to 15 seconds for more | read a terminal that is closed: its output is kept in memory only, and goes with it or an hour after its shell ended |
 | `POST /machine/terminals/{id}/input` | Machine | type into a terminal, 256 KB at most, each numbered part once | start a shell again that ended (404) |
 | `PUT /machine/terminals/{id}/size` | Machine | set a terminal's columns and rows | anything else |
+| `GET /machine/ports` | Machine | list the ports programs on this computer listen on, with each program's name and project folder where RMA's account sees them | list RMA's own ports, or read what a program answers |
 | `GET /harnesses/{id}/models` | Machine | make this machine probe a harness for its model list (the probe starts the harness CLI briefly) | choose a model, or talk to a harness that is not installed |
 | `POST /harnesses/{id}/catalog/refresh` | Machine | refresh a plugin harness's model catalog on this machine | refresh a harness that is not installed |
 | `GET /harnesses/{id}/settings` | Machine | read an App's native configuration (providers, models, compaction, permissions) and sanitized auth metadata | read API keys, OAuth tokens, or sensitive headers (returned as redacted placeholders) |
@@ -518,6 +519,23 @@ Only the tombstone path has a test (`sync.rs`,
 from `on_note` and `append_replicated`. The browser note goes a different way: it names no session
 to refuse, its merge rules are unit tested (`browser/sync.rs`), and two daemons sharing a setting
 and a bookmark deletion are driven end to end in `tests/e2e_browser_sync.rs`.
+
+## Channels, which are not rows either
+
+Next to requests, a device of the account can open a channel: bytes both ways, for as long as both
+sides want. It arrives at `DaemonHost::channel` (`host.rs`), past `peer_gate`, so each kind checks for
+itself. There is one kind.
+
+- `port` (`features/sites/serve.rs`) connects the device to a port on this computer's own loopback
+  address, so that the owner sees a dev server that runs here. It first asks what the Machine tier asks:
+  this computer is a machine, and its trust policy lets that device drive it. It never connects to another
+  address, to RMA's own API, or to a site of a third machine that is open here. A program that
+  trusts everything on loopback trusts this too; a device that may open a terminal could reach it
+  as well. A device's first look at a port, and one after half an hour away, goes in the audit log.
+
+The other end is local only: `POST /sites` listens on the asking computer's loopback address, and is not a
+row. While a site is open, every program on that computer can reach it, as with a dev server of its
+own. It closes when the console closes it, or after half an hour without a connection.
 
 ## When a chat is handed to a teammate
 

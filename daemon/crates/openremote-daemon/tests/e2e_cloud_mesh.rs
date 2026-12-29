@@ -709,3 +709,159 @@ async fn relay_send(url: &str, credential: &str, peer: &str, payload: &[u8]) -> 
         }
     }
 }
+
+/// Says one thing on a new connection to `at`, and reads until it closes.
+async fn asked(at: u16, what: &[u8]) -> Vec<u8> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", at))
+        .await
+        .expect("the site listens here");
+    stream.write_all(what).await.unwrap();
+    let mut said = Vec::new();
+    let read = stream.read_to_end(&mut said);
+    tokio::time::timeout(std::time::Duration::from_secs(60), read)
+        .await
+        .expect("the site answers")
+        .unwrap();
+    said
+}
+
+/// A dev server on another machine's loopback address, opened on this one.
+#[tokio::test]
+async fn a_site_of_a_machine_opens_here_and_only_here() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    /// More than one channel may have on its way at once.
+    const LONG: usize = 700 * 1024;
+
+    let cloud = FakeCloud::start().await;
+    let a = start_cloud_daemon(&[], Some(config(&cloud, "desk-a"))).await;
+    let b = start_cloud_daemon(&[], Some(config(&cloud, "desk-b"))).await;
+    let id_a = sign_in(&a).await;
+    let id_b = sign_in(&b).await;
+    until("a sees b online", || sees(&a, &id_b, "online", json!(true))).await;
+
+    // Listens on IPv6 loopback only where there is one, as Vite does.
+    let site = match tokio::net::TcpListener::bind("[::1]:0").await {
+        Ok(site) => site,
+        Err(_) => tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(),
+    };
+    let port = site.local_addr().unwrap().port();
+    let serving = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = site.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut start = [0u8; 5];
+                stream.read_exact(&mut start).await.unwrap();
+                if &start == b"GET /" {
+                    let body = vec![b'x'; LONG];
+                    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {LONG}\r\n\r\n");
+                    stream.write_all(head.as_bytes()).await.unwrap();
+                    stream.write_all(&body).await.unwrap();
+                } else {
+                    // Repeats what it hears until the other side has said all.
+                    let mut rest = Vec::new();
+                    stream.read_to_end(&mut rest).await.unwrap();
+                    stream.write_all(&rest).await.unwrap();
+                }
+            });
+        }
+    });
+
+    let open = |at: &'static str, body: Value| {
+        let a = &a;
+        async move { call(a, "POST", at, Some(body)).await }
+    };
+    let wanted = json!({"machine": id_b, "port": port});
+
+    // Not a machine yet, so nobody looks at its sites.
+    let refused = open("/sites", wanted.clone()).await;
+    assert_eq!(refused.status, 403, "{}", refused.raw);
+    assert_eq!(refused.body["code"], "refused");
+    let made = call(
+        &a,
+        "POST",
+        &format!("/cloud/devices/{id_b}/kind"),
+        Some(json!({"kind": "machine"})),
+    )
+    .await;
+    assert_eq!(made.status, 200, "{}", made.raw);
+    until("b knows it is a machine", || {
+        sees(&b, &id_b, "kind", json!("machine"))
+    })
+    .await;
+
+    // The port is in use on this computer: the site itself runs here, in this
+    // test. So it gets another one.
+    let opened = open("/sites", wanted.clone()).await;
+    assert_eq!(opened.status, 200, "{}", opened.raw);
+    let at = opened.body["at"].as_u64().unwrap() as u16;
+    assert_ne!(at, port);
+    let again = open("/sites", wanted.clone()).await;
+    assert_eq!(again.body["id"], opened.body["id"], "{}", again.raw);
+
+    let page = asked(at, b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await;
+    assert!(page.starts_with(b"HTTP/1.1 200 OK"));
+    assert!(page.ends_with(&[b'x'; 1024]));
+    assert!(page.len() > LONG, "{}", page.len());
+
+    let mut two_way = tokio::net::TcpStream::connect(("127.0.0.1", at))
+        .await
+        .unwrap();
+    two_way.write_all(b"hello, and back").await.unwrap();
+    two_way.shutdown().await.unwrap();
+    let mut said = String::new();
+    two_way.read_to_string(&mut said).await.unwrap();
+    assert_eq!(said, ", and back");
+
+    // RMA's own API there is not a site, and neither is a port nobody has.
+    let own = b.addr.port();
+    let refused = open("/sites", json!({"machine": id_b, "port": own})).await;
+    assert_eq!(refused.body["code"], "refused", "{}", refused.raw);
+    let free = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let nobody = free.local_addr().unwrap().port();
+    drop(free);
+    let silent = open("/sites", json!({"machine": id_b, "port": nobody})).await;
+    assert_eq!(silent.status, 502, "{}", silent.raw);
+    assert_eq!(silent.body["code"], "silent");
+
+    // The other device sees what listens here, and cannot open a site on it.
+    let ports = call(&a, "GET", &format!("/devices/{id_b}/machine/ports"), None).await;
+    assert_eq!(ports.status, 200, "{}", ports.raw);
+    assert!(
+        ports.body["ports"].is_array()
+            && !ports.body["ports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|open| open["port"] == own),
+        "{}",
+        ports.raw
+    );
+    let theirs = json!({"machine": id_a, "port": port});
+    let denied = call(&a, "POST", &format!("/devices/{id_b}/sites"), Some(theirs)).await;
+    assert_eq!(denied.status, 403, "{}", denied.raw);
+
+    // The dev server stops: its page says so instead of an empty window.
+    serving.abort();
+    let _ = serving.await;
+    until("the page says what is wrong", || async {
+        let page = asked(at, b"GET / HTTP/1.1\r\n\r\n").await;
+        String::from_utf8_lossy(&page)
+            .contains(&format!("Nothing answers on port {port}"))
+            .then_some(())
+    })
+    .await;
+
+    let id = opened.body["id"].as_str().unwrap();
+    let closed = call(&a, "DELETE", &format!("/sites/{id}"), None).await;
+    assert_eq!(closed.body["ok"], true, "{}", closed.raw);
+    until("the port here is free again", || async {
+        tokio::net::TcpListener::bind(("127.0.0.1", at))
+            .await
+            .ok()
+            .map(|_| ())
+    })
+    .await;
+    let audit = call(&b, "GET", "/audit-events", None).await;
+    assert!(audit.raw.contains("sites.open"), "{}", audit.raw);
+}

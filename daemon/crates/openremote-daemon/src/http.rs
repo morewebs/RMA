@@ -233,7 +233,7 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/sync/plugins", Tier::Sync),
     ("GET", "/sync/plugins/{id}/archive", Tier::Sync),
     ("GET", "/notices", Tier::Sync),
-    // Machine tier (267)
+    // Machine tier (268)
     ("GET", "/capabilities", Tier::Machine),
     ("GET", "/app-usage", Tier::Machine),
     ("GET", "/machines", Tier::Machine),
@@ -273,6 +273,8 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
     ("GET", "/machine/terminals/{id}/output", Tier::Machine),
     ("POST", "/machine/terminals/{id}/input", Tier::Machine),
     ("PUT", "/machine/terminals/{id}/size", Tier::Machine),
+    // What listens there, for the sites the owner may open.
+    ("GET", "/machine/ports", Tier::Machine),
     ("GET", "/harnesses/{id}/models", Tier::Machine),
     ("POST", "/harnesses/{id}/catalog/refresh", Tier::Machine),
     ("GET", "/harnesses/{id}/settings", Tier::Machine),
@@ -641,6 +643,33 @@ const PEER_ROUTES: &[(&str, &str, Tier)] = &[
 /// What another device is told of a route that is not in [`PEER_ROUTES`].
 pub(crate) const NOT_FOR_PEERS: &str = "not available to your other devices";
 
+/// Why `peer` may not drive this computer, or none when it may.
+pub(crate) fn not_driven_by(
+    app: &App,
+    peer: Option<&openremote_core::DeviceId>,
+) -> Option<(StatusCode, Value)> {
+    // A desktop that isn't a machine only ever syncs; nobody else drives it.
+    if !app.cloud.mesh().is_some_and(|m| m.kind() == "machine") {
+        return Some((
+            StatusCode::CONFLICT,
+            json!({"error": "this computer isn't a machine", "code": "not_a_machine"}),
+        ));
+    }
+    // Per-device remote-control consent policy: a machine can disable remote
+    // control globally, allowlist specific peer devices, or deny specific peers.
+    let allowed = peer.is_none_or(|peer| {
+        crate::supervisor::lock_recovering(&app.store)
+            .trust_policy()
+            .peer_may_drive(peer)
+    });
+    (!allowed).then(|| {
+        (
+            StatusCode::FORBIDDEN,
+            json!({"error": "this computer has not consented to remote control from that device"}),
+        )
+    })
+}
+
 async fn peer_gate(
     State(app): State<Arc<App>>,
     matched: Option<axum::extract::MatchedPath>,
@@ -671,26 +700,9 @@ async fn peer_gate(
         }
         return next.run(request).await;
     }
-    // A desktop that isn't a machine only ever syncs; nobody else drives it.
-    if !app.cloud.mesh().is_some_and(|m| m.kind() == "machine") {
-        return (
-            StatusCode::CONFLICT,
-            Json(json!({"error": "this computer isn't a machine", "code": "not_a_machine"})),
-        )
-            .into_response();
-    }
-    // Per-device remote-control consent policy: a machine can disable remote
-    // control globally, allowlist specific peer devices, or deny specific peers.
-    if let Some(origin) = request.extensions().get::<crate::host::PeerOrigin>() {
-        let allowed = crate::supervisor::lock_recovering(&app.store)
-            .trust_policy()
-            .peer_may_drive(&origin.0.device_id);
-        if !allowed {
-            return error(
-                StatusCode::FORBIDDEN,
-                "this computer has not consented to remote control from that device",
-            );
-        }
+    let origin = request.extensions().get::<crate::host::PeerOrigin>();
+    if let Some((status, why)) = not_driven_by(&app, origin.map(|o| &o.0.device_id)) {
+        return (status, Json(why)).into_response();
     }
     // Private chats are invisible to peers: the same answer as none.
     if *tier == Tier::Chat && !synced_here(&app, request.uri().path(), path) {

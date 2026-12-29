@@ -104,6 +104,9 @@ pub struct App {
     pub(crate) file_manager: crate::features::files::FileManager,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(crate) terminals: openremote_machine::terminal::Terminals,
+    /// Other machines' sites that are open here, and who looks at this one's.
+    pub(crate) sites: crate::features::sites::Sites,
+    pub(crate) visits: crate::features::sites::Visits,
     /// The chats this computer shares with a team.
     pub(crate) shared_chats: Arc<crate::features::shared_chats::SharedChats>,
     pub(crate) limits: Arc<crate::limits::Limits>,
@@ -998,6 +1001,8 @@ impl App {
             file_manager: crate::features::files::FileManager::new(&options.data_dir),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             terminals: Default::default(),
+            sites: Default::default(),
+            visits: Default::default(),
             shared_chats,
             limits,
             plugin_runtime,

@@ -32,6 +32,7 @@ pub(crate) mod machine_setup;
 pub(crate) mod mcp_apps;
 pub(crate) mod recap;
 pub(crate) mod shared_chats;
+pub(crate) mod sites;
 // A phone has no shell to open.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod terminals;
@@ -59,6 +60,7 @@ const REGISTRY: &[Registration] = &[
     files::REGISTRATION,
     mcp_apps::REGISTRATION,
     shared_chats::REGISTRATION,
+    sites::REGISTRATION,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     terminals::REGISTRATION,
 ];
