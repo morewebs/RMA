@@ -106,7 +106,7 @@ test('a preset that cannot be honoured applies what it can, and says nothing abo
   assert.match(newchat, /settlePreset\(preset, \{/)
   assert.match(newchat, /if \(slots\.projectId\) setProjectId\(slots\.projectId\)/)
   assert.doesNotMatch(newchat, /setPresetNote/, 'no note is set any more')
-  assert.match(newchat, /<BoxNotice open=\{Boolean\(carryNote \?\? selectionNote\)\}/, 'the chat-level notes stay')
+  assert.match(newchat, /<BoxNotice open=\{Boolean\(shownNote\)\}/, 'the chat-level notes stay')
 })
 
 test('a preset is a line of text with the mark that says its harness, and no box', () => {

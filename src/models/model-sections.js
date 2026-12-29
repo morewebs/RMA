@@ -63,7 +63,7 @@ function modelDetail(model) {
   return model.tools === false ? "Can chat but can't edit files" : null
 }
 
-function connectionRows({ app, appName, connection, sharing, chosen, inChat }) {
+function connectionRows({ app, appName, connection, sharing, chosen, inChat, canSignIn }) {
   const problem = sourceProblem({ app, appName, connection, sharing, inChat })
   const subgroup = { id: connection.id, label: connection.name }
   const row = (model, over = {}) => ({
@@ -87,13 +87,16 @@ function connectionRows({ app, appName, connection, sharing, chosen, inChat }) {
     const stopped = use?.state === 'failed' || (isChatGpt(connection) && sharing?.on === false && use?.state !== 'unsupported')
     const broke = connection.enabled !== false && use?.enabled === true && stopped
     if (!kept && !broke) return []
+    // Signed out is the one problem this row can put right itself.
+    const signIn = canSignIn && isChatGpt(connection) && use?.state === 'failed'
+      && connectionFailure(connection)?.action === 'signin'
     // One row for the whole source: a dead server's hundred models say the
     // same thing a hundred times.
     return [{
       ...row(kept ?? { id: '' }, {
         name: kept ? modelName(kept) : connection.name,
         detail: problem,
-        disabled: true,
+        ...(signIn ? { action: true, signIn: true } : { disabled: true }),
       }),
       searchText: [connection.name, ...listed.map((model) => model.id)].join(' '),
       ...(kept ? {} : { subgroup: null }),
@@ -111,10 +114,11 @@ function connectionRows({ app, appName, connection, sharing, chosen, inChat }) {
 /// and `groups` is null, which is the plain list.
 ///
 /// `canConnect` offers "Add models"; without it (another machine, whose
-/// connections are set up there) an empty section says `emptyLine`.
+/// connections are set up there) an empty section says `emptyLine`. With
+/// `canSignIn` the row of a signed-out ChatGPT can be chosen, to sign in again.
 export function modelSections({
   app, appName = app, appModels = [], connections = null, sharing = null, selected = {}, collapsed = {},
-  canConnect = true, emptyLine = 'No models connected', inChat = false,
+  canConnect = true, emptyLine = 'No models connected', inChat = false, canSignIn = false,
 }) {
   const source = connectionOf(selected.source)
   const selectedId = source ? connectionRowId(source, selected.model ?? '') : selected.model ?? ''
@@ -126,7 +130,7 @@ export function modelSections({
   const add = (row) => { items.push(row); yours += 1 }
   for (const connection of connections) {
     const chosen = connection.id === source ? selected.model ?? null : undefined
-    connectionRows({ app, appName, connection, sharing, chosen, inChat }).forEach(add)
+    connectionRows({ app, appName, connection, sharing, chosen, inChat, canSignIn }).forEach(add)
   }
   if (source && !connections.some((entry) => entry.id === source)) {
     add({

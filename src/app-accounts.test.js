@@ -3,7 +3,7 @@ import test from 'node:test'
 import { DaemonApi } from './api/daemon.js'
 import {
   accountFieldError, asksForAccountChoice,
-  CHATGPT_PLAN, accountChoice, accountModels, accountScope, accountSupport, appPick, arrangeAccounts, chatAccountName,
+  CHATGPT_PLAN, accountChoice, signedOutAccount, accountModels, accountScope, accountSupport, appPick, arrangeAccounts, chatAccountName,
   chatAccountNotice, chatAccountState,
   codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice, savedKeyWords,
   setupAccount, setupAccountFits, signInNotes, wantedAccount, wantedAccountWords,
@@ -406,4 +406,14 @@ test('New chat asks for an account only when there is a choice or a problem', ()
   assert.equal(asks([], 'work', true), true, 'the account chosen last is gone')
   assert.equal(asks([{ ...work, status: 'disconnected' }], 'work', true), true)
   assert.equal(asks([], null, true, { lost: true }), true)
+})
+
+test('a wanted account that was signed out is named, and a lost one is not', () => {
+  const accounts = [{ id: 'a', label: 'Work', status: 'disconnected' }, { id: 'b', status: 'ready' }]
+  const find = (wanted, blocked = true) => signedOutAccount({ lost: null, ...wanted }, { blocked, accounts })
+  assert.equal(find({ id: 'a' })?.label, 'Work')
+  assert.equal(find({ id: 'b' }), null)
+  assert.equal(find({ id: 'gone' }), null)
+  assert.equal(find({ id: 'a', lost: 'machine' }), null)
+  assert.equal(find({ id: 'a' }, false), null)
 })

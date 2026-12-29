@@ -19,7 +19,7 @@ import './model-picker.css'
 /// ModelControls' own, and `startAt="effort"` opens the menu on the slider.
 export default function ModelPicker({
   app, appName, appModels, connections, sharing = null, selected, inChat = false, revealYours = false,
-  canConnect, emptyLine, onPick, onConnect, onClose, effort = null, fast = null, startAt = null, ...menu
+  canConnect, emptyLine, onPick, onConnect, onSignIn = null, onClose, effort = null, fast = null, startAt = null, ...menu
 }) {
   const rangeRef = useRef(null)
   // After the menu's own focus, which goes to its search field.
@@ -32,12 +32,16 @@ export default function ModelPicker({
   })
   const { items, groups, selectedId } = modelSections({
     app, appName, appModels, connections, sharing, selected, collapsed, canConnect, emptyLine,
-    inChat,
+    inChat, canSignIn: Boolean(canConnect && onSignIn),
   })
 
   const choose = (id) => {
     if (id === CONNECT_ROW) {
       onConnect()
+      return
+    }
+    if (items.find((item) => item.id === id)?.signIn) {
+      onSignIn()
       return
     }
     // Without sections the list is the App's own, and so is every pick. It says
@@ -68,7 +72,7 @@ export default function ModelPicker({
       controls={effort || fast ? <ModelControls effort={effort} fast={fast} rangeRef={rangeRef} /> : null}
       onChoose={choose}
       onClose={onClose}
-      renderIcon={(item) => (item.action ? <Plus size={14} aria-hidden="true" /> : null)}
+      renderIcon={(item) => (item.id === CONNECT_ROW ? <Plus size={14} aria-hidden="true" /> : null)}
     />
   )
 }

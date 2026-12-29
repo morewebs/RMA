@@ -205,6 +205,12 @@ export function wantedAccountWords(wanted, { account = null, appName, where = 't
   return says(`${start} ${appName} account isn’t on ${where}`)
 }
 
+/** The wanted account when all that is wrong with it is that it is signed out. */
+export function signedOutAccount(wanted, { blocked, accounts }) {
+  if (!blocked || wanted.lost) return null
+  return accounts.find((account) => account.id === wanted.id && account.status !== 'ready') ?? null
+}
+
 export const BORROWED_MODELS = 'This list comes from the App’s own sign-in. This account may not have every model in it.'
 
 /**
