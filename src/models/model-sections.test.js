@@ -110,7 +110,7 @@ test('a signed-out ChatGPT is a row that signs in again, never a model', () => {
     id: 'gpt', name: 'ChatGPT', kind: 'chatgpt', last_check: { ok: false, failed_step: 'key' },
     apps: { codex: { enabled: true, state: 'failed', reason: 'ChatGPT needs you to sign in again.' } },
   })
-  const row = (over) => yours(sections({ app: 'codex', appName: 'Codex', connections: [plan], ...over }))[0]
+  const row = (over) => sections({ app: 'codex', appName: 'Codex', connections: [plan], ...over }).items.find((item) => item.source === 'gpt')
   const open = row({ canSignIn: true })
   assert.equal(open.signIn, true)
   assert.ok(!open.disabled)
