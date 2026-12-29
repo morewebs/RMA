@@ -204,6 +204,9 @@ async fn run(
         drop(here);
         let _ = tokio::time::timeout(LOOK_EVERY, when.changed()).await;
     }
+    // If the next release fails, this one is what to go back to. So the keeper
+    // has to know that it works before it makes way.
+    super::online(app.clone(), kept).await;
     let Some(here) = app.upgrade() else { return };
     if let Err(e) = kept.place.change_to(&version) {
         stage(&here, Stage::Failed(release::disk(e)));

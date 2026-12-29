@@ -3,7 +3,7 @@
 //! its name, start RMA again, read its log, and move it to a newer release
 //! ([`update`]).
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use axum::extract::State;
@@ -76,22 +76,26 @@ impl ThisMachine {
     /// update that waited for chats when this computer went down.
     pub(crate) fn start(app: &Arc<App>) {
         let Some(kept) = keep::kept() else { return };
-        if kept.on_trial() {
-            let app = Arc::downgrade(app);
-            tokio::spawn(async move {
-                while let Some(app) = app.upgrade() {
-                    if app.cloud.phase() == openremote_cloud::Phase::Online {
-                        if let Err(e) = kept.online() {
-                            note(&format!("rma: could not say that it is online: {e}"));
-                        }
-                        return;
-                    }
-                    drop(app);
-                    tokio::time::sleep(Duration::from_millis(500)).await;
-                }
-            });
-        }
+        tokio::spawn(online(Arc::downgrade(app), kept));
         update::go_on(app, kept);
+    }
+}
+
+/// Waits until a release on trial is online, and tells the keeper. One that
+/// has passed its trial has nothing to wait for.
+async fn online(app: Weak<App>, kept: &'static Kept) {
+    if !kept.on_trial() {
+        return;
+    }
+    while let Some(app) = app.upgrade() {
+        if app.cloud.phase() == openremote_cloud::Phase::Online {
+            if let Err(e) = kept.online() {
+                note(&format!("rma: could not say that it is online: {e}"));
+            }
+            return;
+        }
+        drop(app);
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
 
