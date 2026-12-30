@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { ArrowDown, ArrowSquareOut, ArrowUp, CaretLeft, CaretRight, Cube, Desktop, DotsSixVertical, DotsThree, HardDrives, PencilSimple, Plus, SignIn, SignOut, Trash, User, Warning, X } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { ManagerUsage, RowLimits, UsagePlan, UsageRefresh, limitsFitRow } from './UsageDetails.jsx'
-import { accountUsage, troubleNote } from './app-usage.js'
+import { accountUsage, troubleNote, usageTrouble } from './app-usage.js'
 import PickerMenu from './PickerMenu.jsx'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
@@ -449,7 +449,7 @@ function AccountRow({ label, status, ready, existing, children, usage, app, acco
   const fits = limitsFitRow(account)
   // On the line under the name from the start, so the answer moves nothing.
   const missing = showUsage && fits && !account?.windows.length && account?.credits == null
-    ? usage.loading ? 'Checking limits…' : usage.failed ? 'Couldn’t reach this computer' : 'Limits unavailable'
+    ? usage.loading ? 'Checking limits…' : usage.failed ? 'Couldn’t reach this computer' : usageTrouble(account, usage.now) ?? 'Limits unavailable'
     : null
   const trouble = showUsage && account?.windows.length > 0 && fits ? troubleNote(account, usage.now) : null
   return (
@@ -469,7 +469,7 @@ function AccountRow({ label, status, ready, existing, children, usage, app, acco
           {trouble && <span>{trouble}</span>}
         </div>}
       </div>
-      {showUsage && fits && (account?.windows.length > 0 || (usage.loading && !account)) && <RowLimits usage={usage} account={account} />}
+      {showUsage && fits && <RowLimits usage={usage} account={account} />}
       <div className="dv-apps-account-controls">{children}</div>
       {showUsage && !fits && <ManagerUsage usage={usage} app={app} accountId={accountId} />}
     </li>

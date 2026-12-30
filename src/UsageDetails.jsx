@@ -148,12 +148,14 @@ export const limitsFitRow = (account) => !account || (account.groups.length <= 1
 
 /**
  * The limits of one account at the end of its row, a shorter one before a
- * longer one. Empty before the answer is there: on a phone it is a line of its own.
+ * longer one. Empty before the answer is there. In a narrow window it is a line
+ * of its own, which stays when there are no limits, so that no row moves.
  */
 export function RowLimits({ usage, account }) {
   const windows = account?.windows ?? []
   return (
-    <ul className="run-limits" aria-label="Limits" aria-hidden={!windows.length || undefined}>
+    <ul className="run-limits" aria-label="Limits" aria-hidden={!windows.length || undefined}
+      data-none={(!windows.length && !usage.loading) || undefined}>
       {windows.map((limit, i) => {
         const tone = quotaTone(limit.left)
         const last = windows.length === 1 ? !/^\d+h$/.test(limit.period ?? '') : i === 1
