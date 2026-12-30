@@ -9,6 +9,7 @@ pub mod extend;
 pub mod infra;
 pub mod mcp_app;
 pub mod ops;
+mod server;
 pub mod team;
 
 use std::io::Write;
@@ -639,6 +640,11 @@ pub async fn run_cli(
         let mut cmd = cli_command().bin_name(bin_name.to_string());
         let _ = write!(stdout, "{}", cmd.render_help());
         return 0;
+    }
+
+    // Not one of the commands below: it is told of only to a chat that may.
+    if args[0] == "server" {
+        return Box::pin(server::run(bin_name, &args[1..], env, stdout, stderr)).await;
     }
 
     let parsed = match parse_cli_args(bin_name, args) {

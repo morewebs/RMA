@@ -163,7 +163,7 @@ jobs:
           set -euo pipefail
           triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
           mkdir -p src-tauri/binaries
-          touch "src-tauri/binaries/openremote-daemon-$triple"
+          touch "src-tauri/binaries/openremote-daemon-$triple" "src-tauri/binaries/rma-cli-$triple"
       - name: build and verify the Play bundle
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_BASE64 }}

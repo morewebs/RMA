@@ -33,12 +33,16 @@ if [ "$universal" = 1 ]; then
   say "the daemon for Apple silicon and Intel"
   rustup target add aarch64-apple-darwin x86_64-apple-darwin > /dev/null
   for t in aarch64-apple-darwin x86_64-apple-darwin; do
-    (cd daemon && cargo build -p openremote-daemon --locked --release --target "$t")
-    cp "${CARGO_TARGET_DIR:-daemon/target}/$t/release/openremote-daemon" "src-tauri/binaries/openremote-daemon-$t"
+    (cd daemon && cargo build -p openremote-daemon -p openremote-cli --locked --release --target "$t")
+    for name in openremote-daemon rma-cli; do
+      cp "${CARGO_TARGET_DIR:-daemon/target}/$t/release/$name" "src-tauri/binaries/$name-$t"
+    done
   done
-  lipo -create -output src-tauri/binaries/openremote-daemon-universal-apple-darwin \
-    src-tauri/binaries/openremote-daemon-aarch64-apple-darwin \
-    src-tauri/binaries/openremote-daemon-x86_64-apple-darwin
+  for name in openremote-daemon rma-cli; do
+    lipo -create -output "src-tauri/binaries/$name-universal-apple-darwin" \
+      "src-tauri/binaries/$name-aarch64-apple-darwin" \
+      "src-tauri/binaries/$name-x86_64-apple-darwin"
+  done
   target=universal-apple-darwin
   args+=(--target "$target")
   bundle="$out/$target/release/bundle"

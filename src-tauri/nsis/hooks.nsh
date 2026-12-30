@@ -24,6 +24,14 @@ Var RmaLegacyHadStartMenu
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
+  ; A chat may still be running rma-cli. Windows lets a running program be
+  ; moved but not written over, so the new one always has room.
+  ${If} ${FileExists} "$INSTDIR\rma-cli.exe"
+    Delete "$INSTDIR\rma-cli.old"
+    Rename "$INSTDIR\rma-cli.exe" "$INSTDIR\rma-cli.old"
+    Delete "$INSTDIR\rma-cli.old"
+  ${EndIf}
+
   StrCpy $RmaLegacyInstallDir ""
   StrCpy $RmaLegacyMainBinary "${MAINBINARYNAME}.exe"
   StrCpy $RmaLegacyMigrated 0

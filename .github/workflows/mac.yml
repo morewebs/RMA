@@ -73,7 +73,7 @@ jobs:
         run: |
           triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
           mkdir -p binaries
-          touch "binaries/openremote-daemon-$triple"
+          touch "binaries/openremote-daemon-$triple" "binaries/rma-cli-$triple"
       - name: shell (macos)
         working-directory: src-tauri
         run: |
@@ -151,6 +151,11 @@ jobs:
           lipo -create -output rma-cli-macos-universal \
             daemon/target/aarch64-apple-darwin/release/rma-cli \
             daemon/target/x86_64-apple-darwin/release/rma-cli
+          # The app carries it too, and signs its own copy.
+          cp rma-cli-macos-universal src-tauri/binaries/rma-cli-universal-apple-darwin
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            cp "daemon/target/$t/release/rma-cli" "src-tauri/binaries/rma-cli-$t"
+          done
           lipo -create -output rma-mcp-macos-universal \
             daemon/target/aarch64-apple-darwin/release/rma-mcp \
             daemon/target/x86_64-apple-darwin/release/rma-mcp

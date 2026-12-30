@@ -58,7 +58,8 @@
       "../THIRD-PARTY_NOTICES.md"
     ],
     "externalBin": [
-      "binaries/openremote-daemon"
+      "binaries/openremote-daemon",
+      "binaries/rma-cli"
     ],
     "icon": [
       "icons/32x32.png",

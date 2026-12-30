@@ -1,5 +1,6 @@
-// Builds the daemon and stages it as the Tauri sidecar, named with the
-// host's target triple (Tauri's externalBin convention).
+// Builds the daemon and `rma-cli`, which the chats it runs find beside it,
+// and stages both as Tauri sidecars, named with the host's target triple
+// (Tauri's externalBin convention).
 //   node scripts/sync-daemon.mjs            → debug daemon
 //   OR_RELEASE=1 node scripts/sync-daemon.mjs → release daemon
 //
@@ -32,8 +33,7 @@ const triple =
         : 'x86_64-unknown-linux-gnu'
 
 const ext = process.platform === 'win32' ? '.exe' : ''
-const binary = `openremote-daemon${ext}`
-const dest = path.join(tauri, 'binaries', `openremote-daemon-${triple}${ext}`)
+const names = ['openremote-daemon', 'rma-cli']
 
 // Cargo can redirect the target directory, for example to another drive.
 // Use the same directory Cargo and Tauri use rather than copying an old
@@ -80,19 +80,26 @@ function replaceSync(from, to) {
   }
 }
 
-console.log(`building daemon (${profile})…`)
-execFileSync('cargo', ['build', '-p', 'openremote-daemon', '--locked', ...(release ? ['--release'] : [])], {
-  cwd: daemon,
-  stdio: 'inherit',
-})
-const src = path.join(targetDir(daemon), profile, binary)
-mkdirSync(path.dirname(dest), { recursive: true })
-replaceSync(src, dest)
-console.log(`staged ${dest}`)
+console.log(`building daemon and rma-cli (${profile})…`)
+execFileSync(
+  'cargo',
+  ['build', '-p', 'openremote-daemon', '-p', 'openremote-cli', '--locked', ...(release ? ['--release'] : [])],
+  { cwd: daemon, stdio: 'inherit' }
+)
+const built = path.join(targetDir(daemon), profile)
+mkdirSync(path.join(tauri, 'binaries'), { recursive: true })
+for (const name of names) {
+  const dest = path.join(tauri, 'binaries', `${name}-${triple}${ext}`)
+  replaceSync(path.join(built, `${name}${ext}`), dest)
+  console.log(`staged ${dest}`)
+}
 
-// The dev build's own sidecar copy, if a dev build has been run before.
-const devCopy = release ? null : path.join(targetDir(tauri), 'debug', binary)
-if (devCopy && devCopy !== src && existsSync(devCopy)) {
+// The dev build's own sidecar copies, if a dev build has been run before.
+const devDir = release ? null : path.join(targetDir(tauri), 'debug')
+for (const name of devDir && devDir !== built ? names : []) {
+  const src = path.join(built, `${name}${ext}`)
+  const devCopy = path.join(devDir, `${name}${ext}`)
+  if (!existsSync(devCopy)) continue
   try {
     replaceSync(src, devCopy)
     console.log(`refreshed ${devCopy} (dev sidecar)`)
@@ -103,9 +110,7 @@ if (devCopy && devCopy !== src && existsSync(devCopy)) {
     // refresh did NOT happen: exit 1 so chained commands stop here
     // instead of proceeding on a stale dev sidecar.
     console.error(`dev sidecar ${devCopy} is locked - close the app and re-run`)
-    console.error(
-      'find the locking process: PowerShell Get-Process openremote-daemon, or pgrep -f openremote-daemon'
-    )
+    console.error(`find the locking process: PowerShell Get-Process ${name}, or pgrep -f ${name}`)
     console.error(err)
     process.exitCode = 1
   }
