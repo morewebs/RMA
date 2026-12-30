@@ -12,6 +12,12 @@ use super::{Reply, SseEvent, ToolNames, Translated, Translator, UpstreamError, W
 /// and custom tools inside a namespace.
 const GROUP: &str = "client";
 
+/// Codex's group of subagent tools, and its name on the plan. OpenAI reserves
+/// Codex's name for tools whose text it seals, and refuses any other schema
+/// under it. See [`agents`].
+const CODEX_AGENTS: &str = "collaboration";
+const PLAN_AGENTS: &str = "subagents";
+
 /// Hints and limits the plan refuses. None of them changes what is asked.
 const NOT_ACCEPTED: [&str; 16] = [
     "background",
@@ -37,6 +43,7 @@ const NOT_ACCEPTED: [&str; 16] = [
 pub fn prepare(mut body: Value) -> Result<Translated, WireError> {
     refuse_stored_state(&body)?;
     agents::open_request(&mut body);
+    rename_agents(&mut body);
     let reply = Reply::new(&body, ToolNames::default());
     let Some(fields) = body.as_object_mut() else {
         return Err(WireError::invalid("The request is not a JSON object."));
@@ -79,6 +86,35 @@ pub fn prepare(mut body: Value) -> Result<Translated, WireError> {
     }
     group_tools(&mut body)?;
     Ok(Translated { body, reply })
+}
+
+/// Everywhere a request names the group: its tools, the calls so far and the
+/// chosen tool.
+fn rename_agents(body: &mut Value) {
+    fn rename(value: &mut Value, field: &str) {
+        if value[field] == CODEX_AGENTS {
+            value[field] = json!(PLAN_AGENTS);
+        }
+    }
+    fn groups(holder: &mut Value) {
+        let tools = holder.get_mut("tools").and_then(Value::as_array_mut);
+        for tool in tools.into_iter().flatten() {
+            if tool["type"] == "namespace" {
+                rename(tool, "name");
+            }
+        }
+    }
+    groups(body);
+    let input = body.get_mut("input").and_then(Value::as_array_mut);
+    for item in input.into_iter().flatten() {
+        groups(item);
+        if is_call(item) {
+            rename(item, "namespace");
+        }
+    }
+    if let Some(choice) = body.get_mut("tool_choice").filter(|c| c.is_object()) {
+        rename(choice, "namespace");
+    }
 }
 
 fn is_call(item: &Value) -> bool {
@@ -170,6 +206,9 @@ impl Stream {
 
 fn restore(item: &mut Value) {
     agents::open_call(item);
+    if is_call(item) && item["namespace"] == PLAN_AGENTS {
+        item["namespace"] = json!(CODEX_AGENTS);
+    }
     if is_call(item) && item["namespace"] == GROUP {
         if let Some(fields) = item.as_object_mut() {
             fields.remove("namespace");

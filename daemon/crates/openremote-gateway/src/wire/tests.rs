@@ -918,7 +918,10 @@ fn with_agents(payload: &str) -> Value {
         {"type":"message","role":"user","content":[{"type":"input_text","text":"go"}]},
         {"type":"agent_message","id":"amsg_1","author":"/root","recipient":"/root/a","content":[
             {"type":"input_text","text":"Payload:\n"},
-            {"type":"encrypted_content","encrypted_content":payload}]}
+            {"type":"encrypted_content","encrypted_content":payload}]},
+        {"type":"function_call","call_id":"a","name":"spawn_agent","namespace":"collaboration",
+            "arguments":"{}"},
+        {"type":"function_call_output","call_id":"a","output":"ok"}
     ]})
 }
 
@@ -932,6 +935,8 @@ fn a_plan_gets_messages_between_agents_as_ordinary_ones() {
             {"type":"input_text","text":"Read the notes"}]})
     );
     for tools in [&out["tools"], &out["input"][0]["tools"]] {
+        // OpenAI refuses a changed schema under Codex's own name.
+        assert_eq!(tools[0]["name"], "subagents");
         let fields = &tools[0]["tools"][0]["parameters"]["properties"];
         assert_eq!(fields["message"], json!({"type":"string"}));
         // The tool's own argument of that name stays.
@@ -940,6 +945,17 @@ fn a_plan_gets_messages_between_agents_as_ordinary_ones() {
             json!({"type":"boolean","default":true})
         );
     }
+    assert_eq!(out["input"][3]["namespace"], "subagents");
+}
+
+#[test]
+fn a_chosen_agent_tool_is_found_under_its_plan_name() {
+    let mut body = with_agents("Read the notes");
+    body["tool_choice"] =
+        json!({"type":"function","name":"spawn_agent","namespace":"collaboration"});
+    let out = plan::prepare(body).unwrap().body;
+    assert_eq!(out["tool_choice"], "required");
+    assert_eq!(out["tools"][0]["name"], "subagents");
 }
 
 #[test]
@@ -960,7 +976,7 @@ fn a_chat_server_gets_the_text_between_agents() {
 
 #[test]
 fn codex_is_told_that_a_call_is_not_sealed() {
-    let call = json!({"type":"function_call","name":"spawn_agent","namespace":"collaboration"});
+    let call = json!({"type":"function_call","name":"spawn_agent","namespace":"subagents"});
     let done = json!({"type":"response.output_item.done","item":call});
     let out = run(&mut plan::Stream::new(), vec![SseEvent::typed(&done)]);
     let item = &out[0].json().unwrap()["item"];
