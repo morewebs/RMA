@@ -698,3 +698,94 @@ async fn a_compaction_mid_turn_puts_the_opening_words_beside_the_next_result() {
     until_status(&again, &id, &["idle"]).await;
     assert_eq!(beside(&again), Value::Null);
 }
+
+async fn plugin_words(daemon: &TestDaemon, on: bool) {
+    let body = json!({"tab_notes": true, "plugin_instructions": on, "add_servers": false});
+    let put = call(daemon, "PUT", "/agent-context", Some(body)).await;
+    assert_eq!(put.status, 200, "{}", put.raw);
+    assert_eq!(put.body["current"]["plugin_instructions"], on);
+}
+
+/// Settings > Context: what a plugin had no chance to say while its words were
+/// off is said once they are on.
+#[tokio::test]
+async fn disabled_instructions_leave_opening_due() {
+    let daemon = start_daemon(&[]).await;
+    let folder = hook_plugin(json!(["session_start", "turn_start"]));
+    install(&daemon, folder.path()).await;
+    let ws = workspace(None);
+    let id = chat(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+
+    plugin_words(&daemon, false).await;
+    assert_eq!(prompt(&daemon, &id, "one", "hello").await, 200);
+    until_count(&daemon, &path, "turn.completed", 1).await;
+    // The plugin still hears of the turn. The agent does not hear the plugin.
+    let heard = hooks_heard(&daemon, 1).await;
+    assert_eq!(heard[0]["method"], "chat/turn_start");
+    assert_eq!(heard.len(), 1, "nobody asked for opening words");
+    let sent = received(&ws);
+    assert!(sent.contains("hello"), "{sent}");
+    assert!(!sent.contains("rma-plugin-context"), "{sent}");
+
+    plugin_words(&daemon, true).await;
+    for (turn, request) in [(2, "two"), (3, "three")] {
+        assert_eq!(prompt(&daemon, &id, request, "again").await, 200);
+        until_count(&daemon, &path, "turn.completed", turn).await;
+    }
+    let sent = received(&ws);
+    assert_eq!(sent.matches("opening words").count(), 1, "{sent}");
+}
+
+#[tokio::test]
+async fn words_that_come_after_they_were_turned_off_stay_out() {
+    let daemon = start_daemon(&[]).await;
+    let folder = hook_plugin(json!(["session_start", "turn_start"]));
+    install(&daemon, folder.path()).await;
+    let ws = workspace(None);
+    let id = chat(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    let sending = prompt(&daemon, &id, "slow", "SLOWHOOK please");
+    let turning_off = async {
+        hooks_heard(&daemon, 2).await;
+        plugin_words(&daemon, false).await;
+    };
+    let (sent, ()) = tokio::join!(sending, turning_off);
+    assert_eq!(sent, 200);
+    until_count(&daemon, &path, "turn.completed", 1).await;
+    let sent = received(&ws);
+    assert!(sent.contains("SLOWHOOK please"), "{sent}");
+    assert!(!sent.contains("rma-plugin-context"), "{sent}");
+
+    plugin_words(&daemon, true).await;
+    assert_eq!(prompt(&daemon, &id, "next", "and now").await, 200);
+    until_count(&daemon, &path, "turn.completed", 2).await;
+    let sent = received(&ws);
+    assert_eq!(sent.matches("opening words").count(), 1, "{sent}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn disable_during_hook_keeps_deny_and_output() {
+    let daemon = start_daemon(&[]).await;
+    let folder = hook_plugin(json!(["tool_start", "tool_end"]));
+    install(&daemon, folder.path()).await;
+    let ws = workspace(None);
+    let id = chat(&daemon, &ws).await;
+    let answer = tokio::task::block_in_place(|| {
+        std::thread::scope(|threads| {
+            let asking = threads.spawn(|| chat_hook(&daemon, &id, "claude", &after("SLOWBOTH")));
+            tokio::runtime::Handle::current().block_on(async {
+                hooks_heard(&daemon, 1).await;
+                plugin_words(&daemon, false).await;
+            });
+            asking.join().unwrap()
+        })
+    });
+    let said = &answer["hookSpecificOutput"];
+    assert_eq!(said["updatedToolOutput"]["stdout"], "small", "{answer}");
+    assert!(said.get("additionalContext").is_none(), "{answer}");
+
+    let stopped = chat_hook(&daemon, &id, "claude", &before("FORBID"));
+    let said = &stopped["hookSpecificOutput"];
+    assert_eq!(said["permissionDecision"], "deny", "{stopped}");
+}

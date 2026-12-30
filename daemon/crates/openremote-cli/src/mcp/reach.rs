@@ -86,12 +86,18 @@ pub fn extra_permissions(command: &mut Command) -> Result<Vec<&'static str>, Str
     Ok(needed)
 }
 
+/// What the user decides on this computer alone.
+const NOT_THROUGH_MCP: &str = "an app cannot change what RMA adds to chats or set up servers for one. The user does that in RMA";
+
 pub const NOT_FOR_APPS: &str = "an app cannot see or change which apps the user allows. The user does that in RMA, or with `rma-cli mcp-app` in a terminal";
 
 fn api_permissions(args: &mut ApiArgs) -> Result<Vec<&'static str>, String> {
     let route = args.route();
     if route.contains("mcp-apps") {
         return Err(NOT_FOR_APPS.into());
+    }
+    if route.contains("agent-context") || route.contains("machine-setup/agent") {
+        return Err(NOT_THROUGH_MCP.into());
     }
     let body = taken_in(&mut args.body, &mut args.body_file)?;
     let reads = args.meta().access == AccessKind::Read;
@@ -245,6 +251,20 @@ mod tests {
             &["api", "PUT", "/devices/abc/mcp-apps/1"],
         ] {
             assert_eq!(needs(args), Err(NOT_FOR_APPS.to_string()), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn no_app_reaches_what_rma_adds_to_chats() {
+        for args in [
+            &["api", "GET", "/agent-context"][..],
+            &["api", "PUT", "agent-context", "--body", "{}"],
+            &["api", "PUT", "/Agent-Context", "--body", "{}"],
+            &["api", "PUT", "/%61gent-context", "--body", "{}"],
+            &["api", "GET", "/machine-setup/agent/1/available"],
+            &["api", "POST", "/machine-setup/agent/1/runs", "--body", "{}"],
+        ] {
+            assert_eq!(needs(args), Err(NOT_THROUGH_MCP.to_string()), "{args:?}");
         }
     }
 

@@ -1002,12 +1002,28 @@ async fn a_chat_that_browses_is_told_of_the_tabs_once() {
     let opened = tool(daemon, &chat, "browser_tab_open", open).await;
     assert_ne!(opened["isError"], true, "{opened}");
 
+    // Settings > Context has the note off: nothing goes, though the chat has
+    // the browser in play and every chat is to hear of the tabs.
+    let every = json!({"agent_tabs": true});
+    let set = call(daemon, "POST", "/browser/settings", Some(every)).await;
+    assert!(set.status < 300, "{}", set.raw);
+    let notes = |on: bool| {
+        let body = json!({"tab_notes": on, "plugin_instructions": true, "add_servers": false});
+        call(daemon, "PUT", "/agent-context", Some(body))
+    };
+    assert_eq!(notes(false).await.status, 200);
+
     let path = format!("/sessions/{chat}/events");
-    for (turn, request) in [(1, "n-one"), (2, "n-two")] {
+    for (turn, request) in [(1, "n-off"), (2, "n-one"), (3, "n-two")] {
         let body = json!({"request_id": request, "text": "hello"});
         let route = format!("/sessions/{chat}/prompts");
         assert_eq!(call(daemon, "POST", &route, Some(body)).await.status, 200);
         until_count(daemon, &path, "turn.completed", turn).await;
+        if turn == 1 {
+            let sent = std::fs::read_to_string(ws.path().join("fixture-claude-input")).unwrap();
+            assert!(!sent.contains("openremote-browser"), "{sent}");
+            assert_eq!(notes(true).await.status, 200);
+        }
     }
     let sent = std::fs::read_to_string(ws.path().join("fixture-claude-input")).unwrap();
     assert_eq!(sent.matches("</openremote-browser>").count(), 1, "{sent}");

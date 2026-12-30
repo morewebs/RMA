@@ -146,6 +146,7 @@ impl Sources for ChatSources {
         match kind {
             Kind::BotBrief => app.bot_brief(id, told, tools),
             Kind::BotAnswers => app.bot_answers(id, told),
+            Kind::BrowserTabs if !app.supervisor.agent_context().tab_notes => None,
             Kind::BrowserTabs => app.browser.tabs_note(app.browser_in_play(id), told),
             _ => None,
         }

@@ -581,7 +581,8 @@ fn plugin_rpc() {
                 }
             }
             // Tool hooks: FORBID in a command stops it, BIG in an output is
-            // made small, and NOTE is answered with a note.
+            // made small, NOTE is answered with a note, and SLOWBOTH with both
+            // after a while.
             method @ ("chat/session_start" | "chat/tool_start" | "chat/tool_end") => {
                 keep_hook(method, params);
                 let output = params["output"].as_str().unwrap_or_default();
@@ -591,6 +592,10 @@ fn plugin_rpc() {
                     }
                     "chat/tool_start" if params["tool"]["input"].to_string().contains("FORBID") => {
                         json!({"deny": "not that one"})
+                    }
+                    "chat/tool_end" if output.contains("SLOWBOTH") => {
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                        json!({"output": "small", "context": "noted"})
                     }
                     "chat/tool_end" if output.contains("BIG") => json!({"output": "small"}),
                     "chat/tool_end" if output.contains("NOTE") => json!({"context": "noted"}),

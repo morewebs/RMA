@@ -2157,6 +2157,20 @@ impl Supervisor {
         Ok(updated)
     }
 
+    /// What RMA adds to the chats on this computer.
+    pub fn agent_context(&self) -> openremote_core::AgentContext {
+        self.with_store(|s| s.agent_context())
+    }
+
+    /// Update and persist what RMA adds to the chats on this computer.
+    pub fn set_agent_context(
+        &self,
+        value: openremote_core::AgentContext,
+    ) -> Result<(), SupervisorError> {
+        self.with_store(|s| s.set_agent_context(value))?;
+        Ok(())
+    }
+
     /// The folders of the plugins a chat in `workspace` gets that claude
     /// can load - each has Claude's own plugin.json (the install writes one
     /// where Claude parts arrived without it). A chat in a project gets

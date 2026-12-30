@@ -1747,6 +1747,30 @@ pub struct TurnSnapshot {
     pub turn_start_seq: Option<u64>,
 }
 
+/// What RMA adds to the chats on this computer beyond the user's words. A
+/// field that an older store does not have is at its default, so an update
+/// never turns `add_servers` on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentContext {
+    /// The note about the browser's open tabs.
+    pub tab_notes: bool,
+    /// The words of plugins, as a chat starts and beside its messages.
+    pub plugin_instructions: bool,
+    /// The hint how to add a server over SSH, and the routes behind it.
+    pub add_servers: bool,
+}
+
+impl Default for AgentContext {
+    fn default() -> Self {
+        Self {
+            tab_notes: true,
+            plugin_instructions: true,
+            add_servers: false,
+        }
+    }
+}
+
 /// How deeply RMA layers its own tools, plugins, and cross-App controls over
 /// a chat's coding App.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

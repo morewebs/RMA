@@ -67,8 +67,12 @@ impl DaemonTurnHooks {
         }
     }
 
-    /// The plugins whose opening words this chat's conversation lacks.
+    /// The plugins whose opening words this chat's conversation lacks. None
+    /// while the user has their words off: they are still due after that.
     fn openings(&self, id: &SessionId) -> Vec<(Active, Opening)> {
+        if !may_speak(&self.supervisor) {
+            return Vec::new();
+        }
         let Some((active, _)) = self.listening(id, manifest::SESSION_START) else {
             return Vec::new();
         };
@@ -171,6 +175,13 @@ async fn ask(
             None
         }
     }
+}
+
+/// Whether plugins may add words to chats (Settings > Context). Asked again
+/// once they have answered: the user may have turned it off meanwhile.
+fn may_speak(supervisor: &Weak<Supervisor>) -> bool {
+    let supervisor = supervisor.upgrade();
+    supervisor.is_some_and(|s| s.agent_context().plugin_instructions)
 }
 
 /// The words a reply gives under `key`.
@@ -280,6 +291,9 @@ impl TurnHooks for DaemonTurnHooks {
                     said.push(Said::beside(a, context));
                 }
             }
+            if !may_speak(&supervisor) {
+                said.clear();
+            }
             let parts = blocks(said, PLUGIN_CONTEXT);
             let texts: Vec<&str> = parts
                 .iter()
@@ -315,6 +329,7 @@ impl TurnHooks for DaemonTurnHooks {
         };
         let listening = self.listening(&id, manifest::TURN_START);
         let runtime = self.runtime.upgrade();
+        let supervisor = self.supervisor.clone();
         async move {
             let (Some(runtime), Some((_, chat))) = (runtime, listening.as_ref().or(opens.as_ref()))
             else {
@@ -337,6 +352,9 @@ impl TurnHooks for DaemonTurnHooks {
             });
             let (opened, asked) =
                 tokio::join!(open(&runtime, &chat, openings, START_TIME), join_all(asked));
+            if !may_speak(&supervisor) {
+                return Vec::new();
+            }
             blocks(
                 opened.into_iter().chain(asked.into_iter().flatten()),
                 room.budget,

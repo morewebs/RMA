@@ -900,6 +900,10 @@ fn api_routes() -> Router<Arc<App>> {
             "/integration-mode",
             get(get_integration_mode).put(put_integration_mode),
         )
+        .route(
+            "/agent-context",
+            get(get_agent_context).put(put_agent_context),
+        )
         .route("/app-usage", get(app_usage))
         .route("/fs/dirs", get(fs_dirs))
         .route("/commands", get(get_commands))
@@ -1277,6 +1281,43 @@ async fn put_integration_mode(
             "chat_app_switch": level.allows_app_switch(),
         }))
         .into_response(),
+        Err(err) => supervisor_error(err),
+    }
+}
+
+/// The whole of `AgentContext`: a console says all three, so one it does not
+/// know of is never changed behind the user's back.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentContextBody {
+    tab_notes: bool,
+    plugin_instructions: bool,
+    add_servers: bool,
+}
+
+fn agent_context_view(app: &App) -> Response {
+    Json(json!({
+        "current": app.supervisor.agent_context(),
+        "defaults": openremote_core::AgentContext::default(),
+    }))
+    .into_response()
+}
+
+async fn get_agent_context(State(app): State<Arc<App>>) -> Response {
+    agent_context_view(&app)
+}
+
+async fn put_agent_context(
+    State(app): State<Arc<App>>,
+    Json(body): Json<AgentContextBody>,
+) -> Response {
+    let value = openremote_core::AgentContext {
+        tab_notes: body.tab_notes,
+        plugin_instructions: body.plugin_instructions,
+        add_servers: body.add_servers,
+    };
+    match app.supervisor.set_agent_context(value) {
+        Ok(()) => agent_context_view(&app),
         Err(err) => supervisor_error(err),
     }
 }

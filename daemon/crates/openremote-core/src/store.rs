@@ -54,7 +54,7 @@ fn slug(name: &str) -> String {
 use crate::events::{Event, EventPayload};
 use crate::ids::{DecisionId, DeviceId, MachineId, ProjectId, RuleId, SessionId};
 use crate::model::{
-    AutomationRule, AutomationRun, AutomationRunStatus, Decision, DecisionState,
+    AgentContext, AutomationRule, AutomationRun, AutomationRunStatus, Decision, DecisionState,
     GlobalPluginRecord, InstalledPlugin, IntegrationLevel, Machine, MachineStatus,
     MarketplaceRecord, McpServerEntry, MessageRole, ModelEndpoint, Origin, ParentLink, Project,
     QueuedMessage, RUN_LONGEST_MINUTES, RUN_QUIET_MINUTES, Receipt, ReceiptStatus, Session,
@@ -191,6 +191,8 @@ struct State {
     trust_policy: TrustPolicy,
     #[serde(default)]
     integration_level: IntegrationLevel,
+    #[serde(default)]
+    agent_context: AgentContext,
     sessions: BTreeMap<SessionId, Session>,
     decisions: BTreeMap<DecisionId, Decision>,
     receipts: BTreeMap<String, Receipt>,
@@ -444,6 +446,22 @@ impl Store {
         self.state.integration_level = level;
         self.persist()?;
         Ok(level)
+    }
+
+    /// What RMA adds to the chats on this computer.
+    pub fn agent_context(&self) -> AgentContext {
+        self.state.agent_context
+    }
+
+    /// Update and persist what RMA adds to the chats on this computer. What
+    /// could not be saved does not hold either.
+    pub fn set_agent_context(&mut self, value: AgentContext) -> Result<(), StoreError> {
+        let before = std::mem::replace(&mut self.state.agent_context, value);
+        let saved = self.persist();
+        if saved.is_err() {
+            self.state.agent_context = before;
+        }
+        saved
     }
 
     /// Write an atomic owner-only backup copy (`state.json.bak`) beside `state.json`.

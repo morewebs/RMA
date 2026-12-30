@@ -3244,3 +3244,66 @@ fn an_update_from_a_device_without_sources_keeps_what_the_name_is() {
     let typed = ("Mine".to_string(), TitleSource::User);
     assert_eq!(heard(Some("Mine"), None), typed);
 }
+
+#[test]
+fn old_store_keeps_defaults() {
+    let dir = tempdir();
+    drop(Store::open(dir.clone()).unwrap());
+    let path = dir.join("state.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let kept = state.as_object_mut().unwrap().remove("agent_context");
+    assert!(kept.is_some());
+    fs::write(&path, state.to_string()).unwrap();
+    let context = Store::open(dir).unwrap().agent_context();
+    assert_eq!(context, AgentContext::default());
+    assert!(context.tab_notes && context.plugin_instructions && !context.add_servers);
+}
+
+#[test]
+fn partial_stored_context_defaults_missing_fields() {
+    let dir = tempdir();
+    drop(Store::open(dir.clone()).unwrap());
+    let path = dir.join("state.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    state["agent_context"] = serde_json::json!({ "tab_notes": false });
+    fs::write(&path, state.to_string()).unwrap();
+    assert_eq!(
+        Store::open(dir).unwrap().agent_context(),
+        AgentContext {
+            tab_notes: false,
+            ..AgentContext::default()
+        }
+    );
+}
+
+#[test]
+fn every_agent_context_is_kept_across_a_restart() {
+    let dir = tempdir();
+    for bits in 0..8_u8 {
+        let context = AgentContext {
+            tab_notes: bits & 1 != 0,
+            plugin_instructions: bits & 2 != 0,
+            add_servers: bits & 4 != 0,
+        };
+        let mut store = Store::open(dir.clone()).unwrap();
+        store.set_agent_context(context).unwrap();
+        drop(store);
+        assert_eq!(Store::open(dir.clone()).unwrap().agent_context(), context);
+    }
+}
+
+#[test]
+fn save_failure_keeps_previous_value() {
+    let dir = tempdir();
+    let mut store = Store::open(dir.clone()).unwrap();
+    // A folder with something in it can't be replaced by the state file.
+    let state = dir.join("state.json");
+    fs::remove_file(&state).unwrap();
+    fs::create_dir_all(state.join("in-the-way")).unwrap();
+    let wanted = AgentContext {
+        add_servers: true,
+        ..AgentContext::default()
+    };
+    assert!(store.set_agent_context(wanted).is_err());
+    assert_eq!(store.agent_context(), AgentContext::default());
+}

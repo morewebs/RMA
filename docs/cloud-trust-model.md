@@ -681,6 +681,8 @@ refused on every path, route and note alike, is touching a private chat.
   every read and change of a ChatGPT plan connection.
 - Moving a server saved in Dictation's settings to Models, or seeing that there is one to move
   (`/model-defaults/moves`): it lets more plugins use the saved key.
+- What RMA adds to the chats here (`/agent-context`, Settings > Context). It holds for this computer
+  alone, is never synced, and an app connected through `rma-mcp` cannot read or change it either.
 - Browser routes (`/browser/*`), daemon lifecycle routes (`/daemon/*`), `/openapi.json`, internal MCP tool routes (`/sessions/{id}/plugins/{tools,call}`, `/sessions/{id}/agents/{tools,call}`, `/sessions/{id}/bots/{tools,call}`), local secret/vault/callback/webhook/import routes (`/bots/secrets*`, `/vault/*`, `/bots/{id}/callback-token`, `/bots/callbacks/{id}`, `/bots/{id}/webhooks/*`, `/assistant-imports`), deleting a machine (`DELETE /machines/{id}`), every Cloud route (`/cloud/...`, including `/cloud/trust`), and the owner's Machine MCP routes (`/machine-mcp`, `/machine-mcp/turn-on`, `/machine-mcp/turn-off`, `/machine-mcp/settings`, `/machine-mcp/new-link`, `/machine-mcp/stop-all`, `/machine-mcp/agents/*`, `/machine-mcp/tasks/*`, `/machine-mcp/activity/*`).
 
 ## Unverified on this page

@@ -62,6 +62,7 @@ fn local_only_routes_never_appear_in_peer_routes() {
                 && !path.starts_with("/cloud")
                 && !path.starts_with("/daemon")
                 && !path.starts_with("/machine-setup")
+                && !path.starts_with("/agent-context")
                 && !path.starts_with("/sites")
                 && !path.starts_with("/browser")
                 && !path.ends_with("/accounts/{account}/key")
@@ -645,4 +646,74 @@ async fn a_limited_bots_chat_asks_no_site_and_draws_no_page_unasked() {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(shown["page_on_click"], on_click, "{shown}");
     }
+}
+
+/// Settings > Context: one whole answer at a time, and only from here.
+#[tokio::test]
+async fn put_requires_three_booleans() {
+    use axum::body::to_bytes;
+    use tower::ServiceExt;
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let store = Arc::new(std::sync::Mutex::new(
+        openremote_core::Store::open(dir.path().to_path_buf()).unwrap(),
+    ));
+    let supervisor = crate::supervisor::Supervisor::new(
+        Arc::clone(&store),
+        crate::registry::HarnessRegistry::none(),
+    );
+    let app = App::assemble(
+        crate::app::AppOptions {
+            data_dir: dir.path().to_path_buf(),
+            token: "token".into(),
+            cloud: openremote_cloud::CloudConfig::from_env(),
+        },
+        store,
+        supervisor,
+    );
+    let ask = |method: Method, body: Option<Value>| {
+        let console = router(Arc::clone(&app));
+        async move {
+            let request = Request::builder()
+                .method(method)
+                .uri("/agent-context")
+                .header("authorization", "Bearer token")
+                .header("content-type", "application/json")
+                .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
+                .unwrap();
+            let answer = console.oneshot(request).await.unwrap();
+            let status = answer.status();
+            let bytes = to_bytes(answer.into_body(), 64 * 1024).await.unwrap();
+            let said = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+            (status, said)
+        }
+    };
+    let defaults = json!({"tab_notes": true, "plugin_instructions": true, "add_servers": false});
+    let fresh = json!({"current": defaults, "defaults": defaults});
+    assert_eq!(ask(Method::GET, None).await, (StatusCode::OK, fresh));
+
+    for bad in [
+        json!({}),
+        json!({"add_servers": true}),
+        json!({"tab_notes": true, "plugin_instructions": true}),
+        json!({"tab_notes": true, "plugin_instructions": true, "add_servers": null}),
+        json!({"tab_notes": true, "plugin_instructions": true, "add_servers": "yes"}),
+        json!({"tab_notes": true, "plugin_instructions": true, "add_servers": true, "more": 1}),
+    ] {
+        let (status, _) = ask(Method::PUT, Some(bad.clone())).await;
+        assert!(status.is_client_error(), "{bad}: {status}");
+        assert_eq!(
+            app.supervisor.agent_context(),
+            openremote_core::AgentContext::default(),
+            "{bad}"
+        );
+    }
+
+    let wanted = json!({"tab_notes": false, "plugin_instructions": false, "add_servers": true});
+    let (status, said) = ask(Method::PUT, Some(wanted.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(said, json!({"current": wanted, "defaults": defaults}));
+    assert_eq!(ask(Method::GET, None).await.1, said);
+    // Nothing else moved with it.
+    assert!(!app.supervisor.integration_level().is_direct());
 }
