@@ -439,11 +439,10 @@ pub(super) async fn post_session_endpoint(
     };
     // For another device, a ChatGPT connection does not exist.
     let hidden = peer.is_some()
-        && body.endpoint_id.as_deref().is_some_and(|source| {
-            crate::supervisor::lock_recovering(&app.store)
-                .connection(source.trim())
-                .is_ok_and(|connection| connection.kind == openremote_core::ConnectionKind::Chatgpt)
-        });
+        && body
+            .endpoint_id
+            .as_deref()
+            .is_some_and(|source| app.supervisor.names_plan(source));
     if hidden {
         return error(StatusCode::NOT_FOUND, "No such model connection.");
     }

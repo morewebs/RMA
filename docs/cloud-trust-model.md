@@ -673,7 +673,10 @@ refused on every path, route and note alike, is touching a private chat.
   The transcript and worker chats sync like any other chat, including tool
   output and opaque source IDs. A trusted phone can drive the synced chat
   through the Chat tier. The executor keeps the plan credentials and runs
-  inference. Sync does not grant access to select or manage the plan itself.
+  inference. The person at this computer can also start a synced chat on the
+  plan, or change one to it. Another device cannot: every route that takes a
+  model source or an App account refuses a plan it names (`http.rs`,
+  `plan_for_peer`), and a chat it starts with a bot refuses the bot's plan.
 - Adding a model server (`POST /connections`), looking for local ones (`POST /connections/detect`), and
   every read and change of a ChatGPT plan connection.
 - Moving a server saved in Dictation's settings to Models, or seeing that there is one to move

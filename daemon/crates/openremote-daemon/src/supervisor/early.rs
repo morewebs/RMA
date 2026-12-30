@@ -142,14 +142,8 @@ impl Supervisor {
     /// The chat as it would be recorded now. None for one that can't start,
     /// and for a ChatGPT plan's, whose token is taken when it does.
     fn draft_early(&self, id: SessionId, wanted: Wanted) -> Option<Draft> {
-        let synced = wanted.executor.is_some();
         let (endpoint_id, app_account_id) = self
-            .chatgpt_mode(
-                &wanted.harness,
-                wanted.endpoint_id,
-                wanted.app_account_id,
-                synced,
-            )
+            .chatgpt_mode(&wanted.harness, wanted.endpoint_id, wanted.app_account_id)
             .ok()?;
         if app_account_id
             .as_deref()

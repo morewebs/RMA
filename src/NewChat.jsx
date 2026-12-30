@@ -1952,8 +1952,8 @@ function NewChatPage({
       planOnlyTalks ? undefined : picked.permissions ?? chosenPermission ?? undefined,
     ]
     const place = {
-      deviceId: planSelected ? null : target,
-      synced: !planSelected && (cloudMode || 'sync' in picked || 'cloud' in picked),
+      deviceId: target,
+      synced: cloudMode || 'sync' in picked || 'cloud' in picked,
       // Said in as many words, so an App whose default is a connection does
       // not take over a chat the person put on the App's own models. An
       // App account already says it.

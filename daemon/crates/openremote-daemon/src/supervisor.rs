@@ -3037,15 +3037,8 @@ impl Supervisor {
                 return self.session(&id);
             }
         }
-        if executor.is_some()
-            && app_account_id
-                .as_deref()
-                .is_some_and(|id| self.is_plan_account(id))
-        {
-            return Err(SupervisorError::Conflict(connections::START_LOCAL.into()));
-        }
         let (endpoint_id, app_account_id) =
-            self.chatgpt_mode(harness, endpoint_id, app_account_id, executor.is_some())?;
+            self.chatgpt_mode(harness, endpoint_id, app_account_id)?;
         let plan = self.plan_lease(app_account_id.as_deref()).await?;
         if let Some(plan) = &plan {
             let available = Self::plan_catalog(plan).await?;

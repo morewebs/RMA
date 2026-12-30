@@ -14,9 +14,6 @@ use super::{DecisionState, Supervisor, SupervisorError, lock_recovering, store_e
 use crate::models::binding::{self, Bound};
 use crate::models::sharing::Sharing;
 
-pub(super) const START_LOCAL: &str =
-    "Start a local chat on this ChatGPT plan, then choose Move to Cloud.";
-
 /// Whether an App goes on in a new conversation when its chat changes source.
 /// Freehand's saved sessions keep the address they began with. Codex keeps the
 /// provider's encrypted reasoning, which another provider refuses.
@@ -110,6 +107,18 @@ impl Supervisor {
         .map_err(SupervisorError::Conflict)
     }
 
+    /// Whether the id is a ChatGPT plan's, as an App account or as a model
+    /// source. Only the person at this computer may put a chat on one, so the
+    /// routes ask this about what another device names.
+    pub(crate) fn names_plan(&self, id: &str) -> bool {
+        let id = id.trim();
+        self.is_plan_account(id)
+            || self.with_store(|s| {
+                s.connection(id)
+                    .is_ok_and(|connection| connection.kind == ConnectionKind::Chatgpt)
+            })
+    }
+
     /// The source and the App account of a new chat that may be on a ChatGPT
     /// plan. With sharing on it goes through the gateway, with tools. With
     /// sharing off Codex keeps its direct chat-only mode, which signs in with
@@ -119,7 +128,6 @@ impl Supervisor {
         harness: &str,
         source: Option<String>,
         account: Option<String>,
-        synced: bool,
     ) -> Result<(Option<String>, Option<String>), SupervisorError> {
         let named = |id: &Option<String>| {
             let id = id.as_deref().map(str::trim).unwrap_or_default();
@@ -128,9 +136,6 @@ impl Supervisor {
                 .filter(|connection| connection.kind == ConnectionKind::Chatgpt)
         };
         if let Some(plan) = named(&source) {
-            if synced {
-                return Err(SupervisorError::Conflict(START_LOCAL.into()));
-            }
             if self.sharing_on() || account.is_some() {
                 return Ok((source, account));
             }
@@ -145,7 +150,7 @@ impl Supervisor {
             let source = source.trim();
             source.is_empty() || source == APP_SOURCE
         });
-        if harness == "codex" && of_the_app && !synced && self.sharing_on() {
+        if harness == "codex" && of_the_app && self.sharing_on() {
             if let Some(plan) = named(&account) {
                 return Ok((Some(plan.id), None));
             }
@@ -186,16 +191,10 @@ impl Supervisor {
             .map_err(store_error)?;
         if let Some(target) = &target {
             binding::route(&before.harness, target).map_err(SupervisorError::Conflict)?;
-            if target.kind == ConnectionKind::Chatgpt {
-                // Sync lets the chat keep its source, not select a new plan remotely.
-                if moved && before.executor.is_some() {
-                    return Err(SupervisorError::Conflict(START_LOCAL.into()));
-                }
-                if !self.sharing_on() {
-                    return Err(SupervisorError::Conflict(
-                        sharing_off(&before.harness).into(),
-                    ));
-                }
+            if target.kind == ConnectionKind::Chatgpt && !self.sharing_on() {
+                return Err(SupervisorError::Conflict(
+                    sharing_off(&before.harness).into(),
+                ));
             }
         }
         if live {
@@ -412,16 +411,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let supervisor = supervisor(dir.path(), true);
         let id = || Some(PLAN.to_string());
-        let mode = |app, source, account, synced| {
+        let mode = |app, source, account| {
             supervisor
-                .chatgpt_mode(app, source, account, synced)
+                .chatgpt_mode(app, source, account)
                 .map_err(|error| error.to_string())
         };
-        assert_eq!(mode("codex", id(), None, false), Ok((id(), None)));
-        assert_eq!(mode("codex", None, id(), false), Ok((id(), None)));
-        assert_eq!(mode("codex", None, None, false), Ok((None, None)));
-        // Syncing an existing chat is not permission to start one remotely.
-        assert!(mode("codex", id(), None, true).is_err());
+        assert_eq!(mode("codex", id(), None), Ok((id(), None)));
+        assert_eq!(mode("codex", None, id()), Ok((id(), None)));
+        assert_eq!(mode("codex", None, None), Ok((None, None)));
+        assert!(supervisor.names_plan(PLAN));
+        assert!(!supervisor.names_plan(APP_SOURCE));
         let bound = supervisor
             .bind(&SessionId::new(), "codex", &plan(), Some("gpt-5.5"))
             .unwrap();
@@ -508,13 +507,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_cloud_chat_changes_to_the_plan_on_its_own_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let supervisor = supervisor(dir.path(), true);
+        let me = openremote_core::DeviceId::new();
+        supervisor
+            .with_store(|s| s.set_this_device(Some(me)))
+            .unwrap();
+        let id = SessionId::new();
+        let session = serde_json::from_value(serde_json::json!({
+            "id": id, "harness": "codex", "status": "stopped", "executor": me,
+            "created_at": 0, "updated_at": 0,
+        }))
+        .unwrap();
+        supervisor
+            .emit_all(&id, vec![EventPayload::SessionCreated { session }])
+            .unwrap();
+        let moved = supervisor
+            .set_session_endpoint(&id, Some(PLAN), Some("gpt-5.5"))
+            .await
+            .unwrap();
+        assert_eq!(moved.endpoint_id.as_deref(), Some(PLAN));
+        assert_eq!(moved.executor, Some(me));
+    }
+
+    #[tokio::test]
     async fn with_sharing_off_codex_goes_direct_and_other_apps_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         let supervisor = supervisor(dir.path(), false);
         let id = || Some(PLAN.to_string());
-        let direct = supervisor.chatgpt_mode("codex", id(), None, false);
+        let direct = supervisor.chatgpt_mode("codex", id(), None);
         assert_eq!(direct.unwrap(), (None, id()));
-        assert!(supervisor.chatgpt_mode("pi", id(), None, false).is_err());
+        assert!(supervisor.chatgpt_mode("pi", id(), None).is_err());
         // A chat that was opened with tools says why it stopped.
         let open = supervisor.bind(&SessionId::new(), "codex", &plan(), Some("gpt-5.5"));
         assert!(open.unwrap_err().to_string().contains("no tools"));
@@ -524,7 +548,7 @@ mod tests {
         supervisor
             .with_store(|s| s.put_connection(off, None))
             .unwrap();
-        let refused = supervisor.chatgpt_mode("codex", id(), None, false);
+        let refused = supervisor.chatgpt_mode("codex", id(), None);
         assert!(refused.unwrap_err().to_string().contains("ChatGPT Work"));
     }
 }

@@ -43,9 +43,6 @@ impl Supervisor {
                 "A chat keeps its account. Start a new chat to use another one.".into(),
             ));
         }
-        if session.executor.is_some() && self.is_plan_account(account) {
-            return Err(SupervisorError::Conflict(connections::START_LOCAL.into()));
-        }
         // Signed in, as far as RMA knows. The App is asked when it starts.
         self.ready_account(harness, account).map(Some)
     }
@@ -61,12 +58,8 @@ impl Supervisor {
         };
         let label = self.check_switch_account(session, harness, account, None)?;
         // From here on as for a new chat.
-        let (endpoint_id, app_account_id) = self.chatgpt_mode(
-            harness,
-            None,
-            Some(account.to_owned()),
-            session.executor.is_some(),
-        )?;
+        let (endpoint_id, app_account_id) =
+            self.chatgpt_mode(harness, None, Some(account.to_owned()))?;
         let mut model = None;
         let mut permission_mode = None;
         if endpoint_id.is_some() {

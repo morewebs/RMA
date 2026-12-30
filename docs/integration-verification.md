@@ -11,11 +11,12 @@ tools, permissions and Fast mode and sends inference to a gateway in the daemon
 on this machine, which adds the access token and passes the request to the
 public Responses API. Codex and the commands it runs get a key for that one
 chat, never the token. With `chatgpt_sharing` off, a new chat gets the token in
-an isolated app-server process instead, and has no tools. Plan chats start
-private. Choose **Move to Cloud** from a chat's menu, then check that a
-trusted phone can read the history, send a message and resume the stopped
-chat while the computer is online as a machine. Verify the phone cannot
-select the plan account or connection for a new chat. Repeat in both modes.
+an isolated app-server process instead, and has no tools. Start a plan chat
+in Cloud mode, change an existing Cloud chat to the plan, and move a private
+plan chat with **Move to Cloud**. For each, check that a trusted phone can
+read the history, send a message and resume the stopped chat while the
+computer is online as a machine. Verify the phone cannot select the plan
+account or connection for a new chat. Repeat in both modes.
 
 The local suites cover the loopback and token contract, profile isolation,
 serialized refresh, cancellation, and pinned app-server configuration. For

@@ -1430,25 +1430,56 @@ fn given(word: Option<String>) -> Option<String> {
     word.filter(|word| !word.trim().is_empty())
 }
 
+/// Refuses another device that puts a chat on a ChatGPT plan, in the words for
+/// one that is not here: the plan is for the person at this computer to spend.
+fn plan_for_peer(app: &App, source: Option<&str>, account: Option<&str>) -> Option<Response> {
+    let plan = |id: Option<&str>| id.is_some_and(|id| app.supervisor.names_plan(id));
+    if plan(source) {
+        return Some(error(StatusCode::NOT_FOUND, "No such model connection."));
+    }
+    plan(account).then(|| {
+        error(
+            StatusCode::CONFLICT,
+            "That App account is not on this machine. Choose another one.",
+        )
+    })
+}
+
 /// Older daemons drop an account they do not know of and would go on with the
 /// existing sign-in, so a switch to an account has its own route there too.
 async fn post_session_next_account_app(
     state: State<Arc<App>>,
     id: AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
     Json(mut body): Json<NextAppBody>,
 ) -> Response {
     body.app_account_id = given(body.app_account_id);
     if body.app_account_id.is_none() {
         return error(StatusCode::BAD_REQUEST, "choose an App account");
     }
-    post_session_next_app(state, id, Json(body)).await
+    post_session_next_app(state, id, peer, Json(body)).await
 }
 
 async fn post_session_next_app(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<NextAppBody>,
 ) -> Response {
+    if peer.is_some() {
+        // A chat already on the plan may keep it and change its model.
+        let kept = SessionId::parse(&id)
+            .and_then(|id| app.supervisor.session(&id).ok())
+            .filter(|chat| body.harness.as_deref() == Some(chat.harness.as_str()))
+            .and_then(|chat| chat.endpoint_id);
+        let source = body
+            .endpoint_id
+            .as_deref()
+            .filter(|source| kept.as_deref() != Some(*source));
+        if let Some(refused) = plan_for_peer(&app, source, body.app_account_id.as_deref()) {
+            return refused;
+        }
+    }
     let payload_hash = crate::receipts::hash_payload(
         &serde_json::to_vec(&(
             "next_app",
@@ -1493,20 +1524,27 @@ struct SessionAppBody {
 async fn post_session_account_app(
     state: State<Arc<App>>,
     id: AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
     Json(mut body): Json<SessionAppBody>,
 ) -> Response {
     body.app_account_id = given(body.app_account_id);
     if body.app_account_id.is_none() {
         return error(StatusCode::BAD_REQUEST, "choose an App account");
     }
-    post_session_app(state, id, Json(body)).await
+    post_session_app(state, id, peer, Json(body)).await
 }
 
 async fn post_session_app(
     State(app): State<Arc<App>>,
     AxumPath(id): AxumPath<String>,
+    peer: Option<Extension<PeerRequest>>,
     Json(body): Json<SessionAppBody>,
 ) -> Response {
+    if peer.is_some() {
+        if let Some(refused) = plan_for_peer(&app, None, body.app_account_id.as_deref()) {
+            return refused;
+        }
+    }
     let payload_hash = crate::receipts::hash_payload(
         &serde_json::to_vec(&(
             "switch_app",
@@ -3441,6 +3479,7 @@ struct CreateSessionBody {
 async fn create_account_session(
     state: State<Arc<App>>,
     peer: Option<axum::Extension<crate::host::PeerOrigin>>,
+    asked_by_peer: Option<Extension<PeerRequest>>,
     body: Json<CreateSessionBody>,
 ) -> Response {
     if body
@@ -3450,7 +3489,7 @@ async fn create_account_session(
     {
         return error(StatusCode::BAD_REQUEST, "choose an App account");
     }
-    create_session(state, peer, body).await
+    create_session(state, peer, asked_by_peer, body).await
 }
 
 /// Start the App of a chat the user is about to begin, asked for in the words
@@ -3519,10 +3558,18 @@ fn bot_workspace(
 async fn create_session(
     State(app): State<Arc<App>>,
     peer: Option<axum::Extension<crate::host::PeerOrigin>>,
+    asked_by_peer: Option<Extension<PeerRequest>>,
     Json(body): Json<CreateSessionBody>,
 ) -> Response {
     if let Some(receipt) = app.supervisor.receipt(&body.request_id) {
         return receipt_response(&receipt);
+    }
+    let asked_by_peer = asked_by_peer.is_some() || peer.is_some();
+    if asked_by_peer {
+        let (source, account) = (body.endpoint_id.as_deref(), body.app_account_id.as_deref());
+        if let Some(refused) = plan_for_peer(&app, source, account) {
+            return refused;
+        }
     }
     let me = app.cloud.device_id();
     // A `device_id` that is present but unparseable is a broken client
@@ -3677,6 +3724,12 @@ async fn create_session(
         let bots_account = cfg
             .app_account_id
             .filter(|_| own_source && cfg.harness_id == body.harness);
+        let account = given(body.app_account_id.clone()).or(bots_account);
+        if asked_by_peer {
+            if let Some(refused) = plan_for_peer(&app, None, account.as_deref()) {
+                return refused;
+            }
+        }
         let effective_perm = caller_perm
             .or_else(|| Some(cfg.permission_mode.to_canonical_session_word().to_string()));
         app.supervisor
@@ -3689,7 +3742,7 @@ async fn create_session(
                 fast: body.fast,
                 executor,
                 endpoint_id: body.endpoint_id.clone(),
-                app_account_id: given(body.app_account_id.clone()).or(bots_account),
+                app_account_id: account,
                 bot_id: bid,
                 participant_bot_ids,
                 brief_mode: Some(openremote_bots::BriefMode::Interactive.as_str().to_string()),
@@ -6791,6 +6844,65 @@ mod bot_parity_http_tests {
         )
         .unwrap();
         assert!(!body4.contains("local-only"), "got: {body4}");
+    }
+
+    /// The person at this computer may put a Cloud chat on their ChatGPT plan.
+    /// Another device may not, on any route that takes a source or an account.
+    #[tokio::test]
+    async fn another_device_never_puts_a_chat_on_a_chatgpt_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = test_app(dir.path());
+        let plan = "3f2b0c0e-1111-4222-8333-444455556666";
+        let plans = dir.path().join("app-accounts/codex/chatgpt-plan");
+        std::fs::create_dir_all(&plans).unwrap();
+        std::fs::write(plans.join(format!("{plan}.session")), "{}").unwrap();
+        assert!(app.supervisor.names_plan(plan));
+        let create = |source: Option<&str>, account: Option<&str>| CreateSessionBody {
+            endpoint_id: source.map(String::from),
+            app_account_id: account.map(String::from),
+            ..serde_json::from_value(json!({"request_id": "new", "harness": "codex"})).unwrap()
+        };
+        for (source, account, status) in [
+            (Some(plan), None, StatusCode::NOT_FOUND),
+            (None, Some(plan), StatusCode::CONFLICT),
+        ] {
+            let peer = Some(Extension(PeerRequest));
+            let body = Json(create(source, account));
+            let refused = create_session(State(Arc::clone(&app)), None, peer, body).await;
+            assert_eq!(refused.status(), status);
+        }
+        assert!(app.supervisor.sessions().is_empty());
+
+        let status = openremote_core::SessionStatus::Stopped;
+        let chat = insert_session(&app, status, None, Vec::new(), None, &[]).to_string();
+        for (harness, source, account, status) in [
+            ("codex", Some(plan), None, StatusCode::NOT_FOUND),
+            ("claude", Some(plan), None, StatusCode::NOT_FOUND),
+            ("codex", None, Some(plan), StatusCode::CONFLICT),
+        ] {
+            let body = json!({"request_id": "next", "harness": harness, "model": "gpt",
+                "endpoint_id": source, "app_account_id": account});
+            let refused = post_session_next_app(
+                State(Arc::clone(&app)),
+                AxumPath(chat.clone()),
+                Some(Extension(PeerRequest)),
+                Json(serde_json::from_value(body).unwrap()),
+            )
+            .await;
+            assert_eq!(refused.status(), status);
+        }
+        let body = json!({"request_id": "switch", "expected_harness": "claude",
+            "harness": "codex", "app_account_id": plan});
+        let refused = post_session_app(
+            State(Arc::clone(&app)),
+            AxumPath(chat),
+            Some(Extension(PeerRequest)),
+            Json(serde_json::from_value(body).unwrap()),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::CONFLICT);
+        // Refused by the route itself, before anything was tried.
+        assert!(app.supervisor.receipt("switch").is_none());
     }
 
     #[tokio::test]
