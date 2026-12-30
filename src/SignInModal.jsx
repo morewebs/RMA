@@ -29,7 +29,8 @@ export default function SignInModal(props) {
 
 function SignInFlow(props) {
   const [attempt, setAttempt] = useState(0)
-  const [selected, setSelected] = useState(null)
+  // `method` is one that was chosen before this opened, so it is not asked again.
+  const [selected, setSelected] = useState(props.method ?? null)
   const [created, setCreated] = useState(null)
   const [agreed, setAgreed] = useState(false)
   const { thisDevice, apiFor } = useConsole()
@@ -57,7 +58,7 @@ function SignInFlow(props) {
     if (notes.length) return <SignInNotice {...props} notes={notes} onContinue={() => setAgreed(true)} />
   }
   const pinnedPlan = props.authKind === CHATGPT_PLAN
-  const choose = !pinnedPlan && (choices.length > 1 || choices.includes(CHATGPT_PLAN))
+  const choose = !props.method && !pinnedPlan && (choices.length > 1 || choices.includes(CHATGPT_PLAN))
   if (choose && !selected) {
     return <CodexMethodPicker {...props} choices={choices} onSelect={setSelected} />
   }

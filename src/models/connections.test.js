@@ -19,6 +19,7 @@ import {
   openingModel,
   planAccountName,
   readChoiceId,
+  serverRows,
   hitPlanLimit,
   modelsToCome,
   sourceRepair,
@@ -271,4 +272,19 @@ test('a model row says what its own test found', () => {
   assert.deepEqual(modelTestResult({ id: 'reply', message: 'It answered 500.' }), { state: 'failed', text: 'No reply', detail: 'It answered 500.' })
   assert.equal(modelTestResult({ id: 'tools' }).text, "Can't edit files")
   assert.equal(modelTestResult({ id: 'reach' }).text, 'Not answering')
+})
+
+test("an App's page lists the servers it can run on, and says which are off", () => {
+  const server = (id, use, more) => ({ id, name: id, kind: 'custom', base_url: `http://${id}.local/v1`, enabled: true, models: [{ id: 'm' }], apps: { codex: use }, ...more })
+  const on = { enabled: true, state: 'ready' }
+  const rows = serverRows([
+    server('main', { ...on, is_default: true }),
+    server('off', { enabled: false, state: 'ready' }),
+    server('cannot', { enabled: false, state: 'unsupported' }),
+    { ...server('elsewhere', on), apps: { opencode: on } },
+  ], { id: 'codex', name: 'Codex' })
+  assert.deepEqual(rows.map((row) => row.id), ['main', 'off'])
+  assert.match(rows[0].detail, /New chats start here$/)
+  assert.deepEqual(rows[1].status, { text: 'Off in Codex', tone: 'quiet' })
+  assert.deepEqual(serverRows(null, { id: 'codex', name: 'Codex' }), [])
 })

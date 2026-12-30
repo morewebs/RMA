@@ -38,7 +38,8 @@ const MOST_ASKS = 8
  * tells the window not to ask again. `onConnected` hears about each one added.
  * `openAt` is the connection whose page is shown first. `voice` scrolls to the
  * voice rows and adds voice servers. `part` draws one of the two alone:
- * 'models' or 'voice'. `onUseModel` starts a chat.
+ * 'models' or 'voice'. `onUseModel` starts a chat. `back` is the page that opened
+ * `openAt`, { label, onBack }, to return to instead of the list here.
  */
 export default function ModelsManager({
   deviceId = null,
@@ -54,6 +55,7 @@ export default function ModelsManager({
   voice = false,
   part = null,
   onUseModel = null,
+  back = null,
 }) {
   const {
     apiFor,
@@ -167,6 +169,10 @@ export default function ModelsManager({
   }
   const leftFrom = useRef(null)
   const leave = () => {
+    if (back) {
+      back.onBack()
+      return
+    }
     leftFrom.current = open
     show(null)
   }
@@ -299,6 +305,10 @@ export default function ModelsManager({
       if (!alive.current) return
       setSaid(`${connection.name} removed`)
       setDialog(null)
+      if (back) {
+        back.onBack()
+        return
+      }
       show(null)
       setRemoved((n) => n + 1)
       return
@@ -400,6 +410,7 @@ export default function ModelsManager({
             readOnlyNote={!here && isChatGpt(one) ? `ChatGPT can only be changed in RMA on ${machineName ?? 'that machine'}.` : null}
             canSignIn={chatgpt.available}
             signInReason={chatgpt.reason}
+            backLabel={back?.label}
             onBack={leave}
             onStart={startApp && (() => onUseModel({ harness: startApp, model: openingModel(one), source: one.id }))}
             onTest={(model) => test(one, model)}

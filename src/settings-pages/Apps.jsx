@@ -7,7 +7,7 @@ import { usePrefs, useShell } from './shell.js'
 
 /** `target` is the App a link or a search asked for: `{ id, nonce }`. */
 export default function Apps({ target }) {
-  const { web, compact, off, open } = useShell()
+  const { web, compact, off } = useShell()
   const { machineId = null, capabilities, setIntegrationMode } = useConsole()
   const { prefs, setPref, note } = usePrefs()
   return (
@@ -21,7 +21,6 @@ export default function Apps({ target }) {
           initialHarnessId={target?.id ?? null}
           selectionNonce={target?.nonce ?? 0}
           web={web}
-          onOpenModels={() => open('models')}
         />
       )}
       <div className="pn-list pn-list--tight">

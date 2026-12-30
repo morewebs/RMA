@@ -21,12 +21,12 @@ const isMap = (value) => Boolean(value) && typeof value === 'object' && !Array.i
 
 /** What "Add" offers. `key:` asks for a key alone, `preset:` starts a server's entry. */
 export function addChoices(appId, { signIn, find }) {
-  const own = 'Your own server'
+  const own = 'In its own config'
   return [
     ...(signIn ? [{ id: 'sign-in', name: 'ChatGPT', detail: 'Sign in with your plan', group: 'Sign in' }] : []),
     ...KEYED[appId].map((id) => ({ id: `key:${appId === 'freehand' ? VARIABLES[id] : id}`, name: NAMES[id], group: 'With a key' })),
     { id: 'key:', name: appId === 'freehand' ? 'Another key' : 'Another provider', group: 'With a key' },
-    ...(find ? [{ id: 'find', name: 'Find one for me', detail: 'Looks for Ollama, LM Studio and others', group: own }] : []),
+    ...(find ? [{ id: 'find', name: 'Your own server', detail: 'Ollama, LM Studio or any address', group: 'A server' }] : []),
     { id: 'preset:ollama', name: 'Ollama', group: own },
     { id: 'preset:lmstudio', name: 'LM Studio', group: own },
     ...(appId === 'freehand' ? [{ id: 'preset:openrouter', name: 'OpenRouter', group: own }] : []),

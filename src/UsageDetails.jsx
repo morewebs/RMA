@@ -143,6 +143,34 @@ function LimitRow({ limit, now, words }) {
   )
 }
 
+/** Whether an account's limits fit beside its name: one set of two at most. */
+export const limitsFitRow = (account) => !account || (account.groups.length <= 1 && account.windows.length <= 2)
+
+/**
+ * The limits of one account at the end of its row, a shorter one before a
+ * longer one. Empty before the answer is there: on a phone it is a line of its own.
+ */
+export function RowLimits({ usage, account }) {
+  const windows = account?.windows ?? []
+  return (
+    <ul className="run-limits" aria-label="Limits" aria-hidden={!windows.length || undefined}>
+      {windows.map((limit, i) => {
+        const tone = quotaTone(limit.left)
+        const last = windows.length === 1 ? !/^\d+h$/.test(limit.period ?? '') : i === 1
+        return (
+          <li key={`${limit.period}:${i}`} data-last={last || undefined}
+            title={limit.reset == null ? undefined : `Resets ${exactReset(limit.reset)}`}>
+            <span>{limit.name}</span>
+            <b data-tone={tone}>{limit.left}% left</b>
+            {limit.reset != null && <span className="run-limit-reset"><span className="usage-sr">Resets in </span>{resetWait(limit.reset, usage.now)}</span>}
+            <span className="usage-bar" aria-hidden="true"><span data-tone={tone} style={{ width: `${limit.left}%` }} /></span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /**
  * The limits of one account, in columns. `words` spells out "left" and
  * "Resets in" where nothing above the columns says so, and says why old

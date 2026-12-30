@@ -1,35 +1,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowsClockwise, CaretDown, CaretLeft, CaretRight, Desktop, DownloadSimple, Plug, SignIn, X } from '@phosphor-icons/react'
+import { ArrowsClockwise, CaretDown, CaretLeft, CaretRight, Cube, Desktop, DownloadSimple, Plug, X } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
 import { useConsole } from './state/console.jsx'
 import { HarnessMark } from './brand-marks.jsx'
 import { appsInventoryFor, harnessRows, selectedApp } from './harness-manager.js'
 import { keysStayHere } from './app-accounts.js'
 import { machinePickerItems } from './cloud.js'
-import { isMobile } from './platform.js'
+import { hasTauri, isMobile } from './platform.js'
 import BetaTag from './BetaTag.jsx'
 import { appTag } from './harness-names.js'
 import PickerMenu from './PickerMenu.jsx'
 import SignInModal from './SignInModal.jsx'
 import AppAccounts, { KeptAccounts } from './AppAccounts.jsx'
 import AppTiles from './AppTiles.jsx'
-import { ManagerUsage, UsagePlan, UsageRefresh, useAppUsage } from './UsageDetails.jsx'
-import { accountUsage, USAGE_APPS } from './app-usage.js'
+import { useAppUsage } from './UsageDetails.jsx'
+import { USAGE_APPS } from './app-usage.js'
+import { addChoices } from './app-providers.js'
 import AppSettingsPanel from './AppSettingsPanel.jsx'
-import { LinkRow, RowGroup } from './AppSettingRows.jsx'
+import { RowGroup } from './AppSettingRows.jsx'
 import Toggle from './Toggle.jsx'
 import AcpManagerSection from './AcpManagerSection.jsx'
 import ModelsManager from './models/ModelsManager.jsx'
-import { CONNECTABLE_APPS } from './models/connections.js'
+import ConnectModels from './models/ConnectModels.jsx'
+import { CONNECTABLE_APPS, serverRows } from './models/connections.js'
 import './devices.css'
 import './apps-manager.css'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 
-// The window shows one of these. Apps can lead to Models and back.
+// The window shows one of these. Models is also a line under the Apps.
 const PAGES = { apps: 'Apps', models: 'Models' }
+const ALL_MODELS = '__models__'
 
 export default function HarnessManagerModal({
   onClose,
@@ -101,7 +104,6 @@ export function AppsManager({
   onConnected = null,
   initialConnection = null,
   onUseModel = null,
-  onOpenModels = null,
   web = false,
   onClose = null,
   onBusyChange = null,
@@ -144,7 +146,8 @@ export function AppsManager({
   const backToApps = initialTab === 'apps' && showModels
   const [connectAtOnce, setConnectAtOnce] = useState(initialConnect)
   const connectSeen = useCallback(() => setConnectAtOnce(false), [])
-  const openModels = embedded ? onOpenModels : () => setTab('models')
+  // A server or plan of the chosen App, on a page of its own in its place.
+  const [source, setSource] = useState(null)
   const [picker, setPicker] = useState(null)
   const dismissPicker = useCallback(() => setPicker(null), [])
   useEffect(() => {
@@ -291,6 +294,7 @@ export function AppsManager({
   }
 
   const chooseMachine = (id) => {
+    setSource(null)
     setDeviceId(id)
     dismissPicker()
     setConfirming(null)
@@ -298,12 +302,17 @@ export function AppsManager({
   }
 
   const chooseApp = (id) => {
-    setAppId(id)
+    setSource(null)
+    if (id === ALL_MODELS) setTab('models')
+    else {
+      setAppId(id)
+      if (initialTab === 'apps') setTab('apps')
+    }
     dismissPicker()
   }
   const togglePicker = (name) => setPicker((open) => open === name ? null : name)
-  const beginSignIn = (harnessId, account = null, { newAccount } = {}) => {
-    setSignInFor({ harnessId, account, newAccount, deviceId, machineName: target?.name })
+  const beginSignIn = (harnessId, account = null, { newAccount, method } = {}) => {
+    setSignInFor({ harnessId, account, newAccount, method, deviceId, machineName: target?.name })
   }
   const confirmRow = rows.find((row) => row.id === confirming)
   const pending = !target && !devicesAnswered
@@ -313,6 +322,8 @@ export function AppsManager({
   // The Apps window lists Apps beside the details. Settings > Apps and phone
   // screens choose the App from the dropdown in the details header instead.
   const listLayout = !embedded && !screen
+  // Opened for the Apps, the window keeps its list beside Models too.
+  const besideModels = listLayout && initialTab === 'apps'
 
   const confirmDialog = confirmRow ? (
     <RuntimeConfirm
@@ -333,6 +344,7 @@ export function AppsManager({
       authKind={signInFor.account?.auth_kind}
       identityKnown={signInFor.account?.identity_known}
       newAccount={signInFor.newAccount}
+      method={signInFor.method}
       app={current?.view?.harnesses?.find((row) => row.id === signInFor.harnessId)}
       signInMethods={current?.view?.harnesses?.find((row) => row.id === signInFor.harnessId)?.sign_in_methods}
       web={web}
@@ -343,6 +355,31 @@ export function AppsManager({
       }}
     />
   ) : null
+
+  const modelsManager = (more) => (
+    <ModelsManager
+      key={`${deviceId ?? 'here'}:${more.back ? more.openAt : ''}`}
+      voice={initialTab === 'voice'}
+      onUseModel={onUseModel}
+      deviceId={deviceId}
+      machineName={target.name}
+      harnesses={current?.view?.harnesses ?? null}
+      appsError={current?.view ? null : current?.error ?? null}
+      onRetryApps={() => { setInventory(null); setRevision((n) => n + 1) }}
+      web={web}
+      onConnected={onConnected}
+      {...more}
+    />
+  )
+  // Back on the App's page, at the line that led away from it.
+  const leaveSource = (id) => {
+    setSource(null)
+    setAccountRevision((n) => n + 1)
+    requestAnimationFrame(() => {
+      const line = appPane.current?.querySelector(`[data-server="${CSS.escape(id)}"], [data-account="${CSS.escape(id)}"] [data-picker]`)
+      line?.focus({ preventScroll: true })
+    })
+  }
 
   const pane = (app || acpSelected) ? (
     <div className="dv-apps-pane">
@@ -371,11 +408,11 @@ export function AppsManager({
             updating={activeUpdate?.busy === app.id || app.updating}
           />}
         </div>
-        {app?.installed && app.canUpdate && (
+        {app?.installed && app.canUpdate && (app.updateAvailable || app.updating || activeUpdate?.busy === app.id) && (
           <div className="dv-apps-app-actions">
             <button
               type="button"
-              className={`dv-act${app.updateAvailable ? ' dv-apps-primary' : ''}`}
+              className="dv-act dv-apps-primary"
               disabled={updateBlocked || !current?.view?.machine?.id}
               onClick={() => runUpdate(app.id)}
             >
@@ -399,16 +436,19 @@ export function AppsManager({
             items={[
               ...rows.map((row) => ({ id: row.id, name: row.name, tag: appTag(row.id), detail: row.updateAvailable ? 'Update available' : row.statusLabel })),
               ...(canManageAcp ? [{ id: '__acp__', name: 'Add another App', detail: 'Over ACP' }] : []),
+              ...(screen && initialTab === 'apps' ? [{ id: ALL_MODELS, name: 'All models' }] : []),
             ]}
             selectedId={acpSelected ? '__acp__' : app.id}
             hideSearch={rows.length < 9}
-            renderIcon={(row) => row.id === '__acp__' ? <Plug size={16} aria-hidden="true" /> : <HarnessMark harness={row.id} size={16} />}
+            renderIcon={(row) => row.id === '__acp__' ? <Plug size={16} aria-hidden="true" /> : row.id === ALL_MODELS ? <Cube size={16} aria-hidden="true" /> : <HarnessMark harness={row.id} size={16} />}
             onChoose={chooseApp}
             onClose={dismissPicker}
           />
         )}
       </div>
-      <div className="dv-apps-pane-scroll" ref={appPane}>
+      {source && app && <div className="mdl-panel">{modelsManager({ openAt: source, back: { label: app.name, onBack: () => leaveSource(source) } })}</div>}
+      {/* Kept while a server is open, so nothing typed here is lost. */}
+      <div className="dv-apps-pane-scroll" ref={appPane} hidden={Boolean(source && app)}>
         {acpSelected ? <AcpManagerSection deviceId={deviceId} /> : <AppDetails
           key={scope}
           row={app}
@@ -426,9 +466,15 @@ export function AppsManager({
           deviceId={deviceId}
           apiFor={apiFor}
           machineName={target?.name}
+          web={web}
           keysHere={keysStayHere({ web, phone: isMobile, deviceId, thisDevice })}
           accountRevision={accountRevision}
-          onOpenModels={openModels}
+          methods={current?.view?.harnesses?.find((row) => row.id === app.id)?.sign_in_methods}
+          harnesses={current?.view?.harnesses ?? null}
+          here={hasTauri && !isMobile && !web && (deviceId == null || deviceId === thisDevice)}
+          onOpenServer={setSource}
+          onUpdate={() => runUpdate(app.id)}
+          updateBlocked={updateBlocked || !current?.view?.machine?.id}
           loadModels={({ fresh }) => (fresh ? refreshModels(app.id, deviceId) : modelsFor(app.id, deviceId))}
           saveSlot={saveSlot}
           onPageChange={paneToTop}
@@ -457,12 +503,7 @@ export function AppsManager({
         {/* A page inside Settings has its title already, so with one machine
             there is nothing left to say here. */}
         {!(embedded && showModels && target && targets.length <= 1) && <div className="dv-modal-head dv-apps-head">
-          {!embedded && !screen && backToApps && (
-            <button type="button" className="dv-modal-close mdl-back" onClick={() => setTab('apps')} aria-label="Back to Apps" title="Back to Apps">
-              <CaretLeft size={16} />
-            </button>
-          )}
-          {!embedded && !screen && <h2 className="dv-modal-title">{PAGES[tab]}</h2>}
+          {listLayout && <h2 className="dv-modal-title">{PAGES[besideModels ? 'apps' : tab]}</h2>}
           <div className="dv-apps-machine">
             {targets.length > 1 || !target ? (
               <button
@@ -501,7 +542,7 @@ export function AppsManager({
               />
             )}
           </div>
-          {online && checkAppUpdates && !showModels && (
+          {online && checkAppUpdates && (!showModels || besideModels) && (
             <div className="dv-apps-head-check">
               <button
                 type="button"
@@ -542,25 +583,8 @@ export function AppsManager({
               }}>Retry</button>
             )}
           </div>
-        ) : showModels ? (
-          <div className="mdl-panel">
-            <ModelsManager
-              key={deviceId ?? 'here'}
-              voice={initialTab === 'voice'}
-              part={null}
-              onUseModel={onUseModel}
-              deviceId={deviceId}
-              machineName={target.name}
-              harnesses={current?.view?.harnesses ?? null}
-              appsError={current?.view ? null : current?.error ?? null}
-              onRetryApps={() => { setInventory(null); setRevision((n) => n + 1) }}
-              web={web}
-              connectAtOnce={connectAtOnce}
-              onConnectSeen={connectSeen}
-              onConnected={onConnected}
-              openAt={initialConnection}
-            />
-          </div>
+        ) : showModels && !besideModels ? (
+          <div className="mdl-panel">{modelsManager({ connectAtOnce, onConnectSeen: connectSeen, openAt: initialConnection })}</div>
         ) : !current ? (
           <p className="dv-apps-message" role="status">Loading Apps…</p>
         ) : !pane ? (
@@ -599,7 +623,7 @@ export function AppsManager({
                     key={row.id}
                     type="button"
                     className="dv-apps-nav-item"
-                    aria-current={!acpSelected && row.id === app?.id ? 'true' : undefined}
+                    aria-current={!showModels && !acpSelected && row.id === app?.id ? 'true' : undefined}
                     onClick={() => chooseApp(row.id)}
                   >
                     <span className="dv-apps-nav-mark" aria-hidden="true"><HarnessMark harness={row.id} size={19} /></span>
@@ -614,7 +638,7 @@ export function AppsManager({
                 <button
                   type="button"
                   className="dv-apps-nav-item"
-                  aria-current={acpSelected ? 'true' : undefined}
+                  aria-current={!showModels && acpSelected ? 'true' : undefined}
                   onClick={() => chooseApp('__acp__')}
                 >
                   <span className="dv-apps-nav-mark" aria-hidden="true"><Plug size={19} /></span>
@@ -624,8 +648,14 @@ export function AppsManager({
                   </span>
                 </button>
               )}
+              {besideModels && (
+                <button type="button" className="dv-apps-nav-item dv-apps-nav-models" aria-current={showModels ? 'true' : undefined} onClick={() => chooseApp(ALL_MODELS)}>
+                  <span className="dv-apps-nav-mark" aria-hidden="true"><Cube size={19} /></span>
+                  <span className="dv-apps-nav-copy"><span>All models</span></span>
+                </button>
+              )}
             </nav>
-            {pane}
+            {showModels ? <div className="mdl-panel">{modelsManager({})}</div> : pane}
           </div>
         ) : pane}
       </div>
@@ -643,9 +673,11 @@ function AppStatus({ row, installing, updating }) {
     : installing
       ? 'Installing…'
       : managesAccounts
-        ? 'Installed'
-        : row.defaultSignin ?? row.statusLabel
-  return <p className="dv-apps-status" role="status">{status}</p>
+        ? row.version ? `Version ${row.version}` : 'Installed'
+        : row.installed && row.version ? `Version ${row.version}` : row.statusLabel
+  // With a button to update, the button says which version is waiting.
+  const waiting = !updating && !installing && row.updateAvailable && !row.canUpdate
+  return <p className="dv-apps-status" role="status">{status}{waiting && ` · ${row.latestVersion ?? 'A newer one'} is available`}</p>
 }
 
 /** Whether the App suggests the next message in its chats. Kept by RMA on that
@@ -683,52 +715,96 @@ function SuggestionSetting({ row, api, onSaved }) {
   )
 }
 
-function AppDetails({ row, installBlocked, installError, updating, updateError, onInstall, onSignIn, onSaved, deviceId, apiFor, machineName, keysHere, accountRevision, onOpenModels, loadModels, saveSlot, onPageChange }) {
+function AppDetails({
+  row, installBlocked, installError, updating, updateError, updateBlocked, onInstall, onUpdate, onSignIn, onSaved, deviceId, apiFor, machineName,
+  keysHere, here, methods, harnesses, web = false, accountRevision, onOpenServer, loadModels, saveSlot, onPageChange,
+}) {
+  const { connectionsState, refreshConnections, applyConnection } = useConsole()
   // The page of the App's own settings that is open, with the rest put away.
   const [page, setPage] = useState(null)
   const managesAccounts = row.action === 'accounts'
   const showUsage = USAGE_APPS.includes(row.id) && (managesAccounts || (row.ready && !row.usingApiKey))
-  const usage = useAppUsage(apiFor, deviceId, { enabled: showUsage, revision: accountRevision })
+  const usage = useAppUsage(apiFor, deviceId, { enabled: showUsage, revision: accountRevision, keep: true })
   const installable = row.action === 'install' || row.action === 'install-runtime'
-  const signIn = !managesAccounts && (row.canSignIn || (row.chatGptSignIn && row.installed && row.usingApiKey))
   const note = row.detailKind === 'note' ? row.detail : null
   const probe = row.detailKind === 'mono' ? row.detail : null
-  const version = row.installed && row.version
-  const showUpdateNotice = Boolean(row.installed && row.updateAvailable && !updating)
-  const explainSingleAccount = !showUsage && !row.nativeSettings && row.installed && !row.providerSetup && !note && !signIn
   // Why the installed version cannot have accounts, in the machine's own words.
   const noAccounts = row.installed && !managesAccounts ? row.accounts?.reason : null
-  const showOverview = Boolean(note || installable || signIn || row.providerSetup || explainSingleAccount || noAccounts)
   const providerSetup = <>To connect or change providers, open Kilo Code in a terminal on this machine and run <code>/connect</code>. RMA uses that setup.</>
   const openPage = (id) => {
     setPage(id)
     onPageChange()
   }
-  const modelsLink = row.installed && onOpenModels && CONNECTABLE_APPS.has(row.id)
+
+  // ---- the servers it can run on ----
+  const connectable = Boolean(row.installed) && CONNECTABLE_APPS.has(row.id)
+  const { connections, chatgptSharing } = connectionsState(deviceId)
+  useEffect(() => {
+    if (connectable) refreshConnections(deviceId).catch(() => {})
+  }, [connectable, deviceId, refreshConnections, accountRevision])
+  const apps = useMemo(() => harnesses?.map((entry) => ({ id: entry.id, name: entry.name ?? entry.id, installed: entry.available === true })) ?? null, [harnesses])
+  const servers = connectable ? serverRows(connections, row, { apps, chatgptSharing }) : []
+  const [addingServer, setAddingServer] = useState(false)
+  const [said, setSaid] = useState(null)
+  const pageRef = useRef(null)
+  // The keyboard goes on from the line a new server makes, once it is there.
+  const added = useRef(null)
+  useEffect(() => {
+    const line = added.current && !addingServer && pageRef.current?.querySelector(`[data-server="${CSS.escape(added.current)}"]`)
+    if (!line) return
+    added.current = null
+    if (document.activeElement === document.body) line.focus()
+  })
+  const serverAdded = async (connection) => {
+    setAddingServer(false)
+    setSaid(null)
+    applyConnection(deviceId, connection)
+    added.current = connection.id
+    try {
+      const use = connection.apps?.[row.id]
+      if (use && !use.enabled && use.state !== 'unsupported') {
+        const saved = await apiFor(deviceId).updateConnection(connection.id, { apps: { [row.id]: { enabled: true } } })
+        if (saved?.id) applyConnection(deviceId, saved)
+      } else if (use?.state === 'unsupported') setSaid(`${connection.name} was added, but ${row.name} can’t use it.`)
+    } catch (err) {
+      setSaid(`${connection.name} was added, but not turned on in ${row.name}. ${errorCopy(err)}`)
+    }
+    refreshConnections(deviceId).catch(() => {})
+  }
+
+  // ---- the providers in its own files, for the Apps that keep them there ----
+  const [providerSlot, setProviderSlot] = useState(null)
+  const [providerCount, setProviderCount] = useState(null)
+  const addProvider = useRef(null)
+  const canAddServer = connectable && here
+  const providers = row.nativeSettings ? {
+    count: providerCount,
+    items: providerCount === null ? [] : addChoices(row.id, { signIn: Boolean(row.installed), find: canAddServer }),
+    add: (id) => addProvider.current?.(id),
+    place: setProviderSlot,
+  } : null
+  const providerList = {
+    slot: providerSlot,
+    onCount: setProviderCount,
+    add: addProvider,
+    focusAdd: () => pageRef.current?.querySelector('.dv-apps-account-head > .dv-act')?.focus(),
+  }
+
   return (
-    <div className="dv-apps-detail">
+    <div className="dv-apps-detail" ref={pageRef}>
       <div hidden={Boolean(page)}>
-      {showUpdateNotice && (
-        <div className="dv-apps-update-banner" role="status">
-          <ArrowsClockwise size={14} aria-hidden="true" />
-          <span>
-            {row.version && row.latestVersion
-              ? `Version ${row.version} -> ${row.latestVersion} is available.`
-              : row.latestVersion
-                ? `Update to ${row.latestVersion} is available.`
-                : 'A newer version is available.'}
-          </span>
-        </div>
-      )}
       {updateError && row.installed && (
         <div className="dv-error dv-hm-error" role="alert"><pre>{updateError}</pre></div>
       )}
-      {managesAccounts ? <>
+      {row.installed ? <>
         <AppAccounts row={row} deviceId={deviceId} apiFor={apiFor} onSignIn={onSignIn} revision={accountRevision} usage={showUsage ? usage : null}
-          keysHere={keysHere} machineName={machineName} />
+          keysHere={keysHere} machineName={machineName} here={here} methods={methods}
+          servers={servers} onOpenServer={onOpenServer} onAddServer={canAddServer ? () => setAddingServer(true) : null} providers={providers} />
+        {said && <p className="dv-apps-account-help" role="status">{said}</p>}
         {note && <p className="dv-apps-account-help">{note}</p>}
+        {noAccounts && <p className="dv-apps-account-help">{noAccounts}</p>}
         {row.providerSetup && <p className="dv-apps-account-help">{providerSetup}</p>}
-      </> : showOverview ? (
+      </> : (
         <div className="dv-apps-overview">
           {note && <p>{note}</p>}
           {installError && installable && (
@@ -739,34 +815,24 @@ function AppDetails({ row, installBlocked, installError, updating, updateError, 
               <DownloadSimple size={15} />Install {row.name}
             </button>
           )}
-          {signIn && (
-            <button type="button" className="dv-act dv-apps-primary" onClick={() => onSignIn(null)}>
-              <SignIn size={15} />{row.chatGptSignIn ? 'Sign in with ChatGPT' : `Sign in to ${row.name}`}
-            </button>
-          )}
-          {row.providerSetup && (
-            <p>{providerSetup}</p>
-          )}
-          {(noAccounts || explainSingleAccount) && <p>{noAccounts ?? 'This App can’t use added accounts on this machine.'}</p>}
         </div>
-      ) : null}
-      {!managesAccounts && showUsage && (
-        <section className="dv-apps-usage" aria-label={`${row.name} usage`}>
-          <div className="dv-apps-account-head">
-            <h4>Usage</h4>
-            <UsagePlan account={accountUsage(usage.accounts, row.id)} />
-            <UsageRefresh usage={usage} app={row.id} className="dv-apps-icon-button" />
-          </div>
-          <ManagerUsage usage={usage} app={row.id} />
-        </section>
       )}
       {row.suggestions != null && <SuggestionSetting key={`${deviceId}:${row.id}`} row={row} api={apiFor(deviceId)} onSaved={onSaved} />}
-      {modelsLink && !row.nativeSettings && (
-        <RowGroup title="Models">
-          <LinkRow label={row.id === 'codex' ? 'Use a ChatGPT plan or your own server' : 'Use your own server'} onOpen={onOpenModels} />
-        </RowGroup>
-      )}
       </div>
+      {addingServer && createPortal(
+        <ConnectModels
+          api={apiFor(deviceId)}
+          deviceId={deviceId}
+          machineName={machineName}
+          serverOnly
+          connections={connections}
+          web={web}
+          refreshConnections={refreshConnections}
+          onSaved={serverAdded}
+          onClose={() => setAddingServer(false)}
+        />,
+        pageRef.current?.closest('.dv-modal-backdrop') ?? document.body,
+      )}
       {row.nativeSettings && (
         <AppSettingsPanel
           api={apiFor(deviceId)}
@@ -777,20 +843,22 @@ function AppDetails({ row, installBlocked, installError, updating, updateError, 
           onPage={openPage}
           saveSlot={saveSlot}
           loadModels={loadModels}
-          onOpenModels={modelsLink ? onOpenModels : null}
+          providers={providerList}
           onSignIn={() => onSignIn(null)}
           onSaved={onSaved}
           authRevision={accountRevision}
         />
       )}
       <div hidden={Boolean(page)}>
-      {(version || probe || row.installCommand || row.updateCommand || row.caps) && (
+      {(probe || row.installCommand || row.updateCommand || row.caps) && (
         <details className="dv-install-more">
           <summary><CaretRight size={12} aria-hidden="true" />{row.installCommand ? 'Show the command' : 'App details'}</summary>
-          {version && <div className="dv-apps-version">Version: {version}</div>}
-          {probe && probe !== version && <code className="dv-apps-code pv">{probe}</code>}
+          {probe && probe !== row.version && <code className="dv-apps-code pv">{probe}</code>}
           {row.installCommand && <code className="dv-apps-code">{row.installCommand}</code>}
           {row.installed && row.updateCommand && <code className="dv-apps-code">Update: {row.updateCommand}</code>}
+          {row.canUpdate && !row.updateAvailable && (
+            <button type="button" className="dv-act" disabled={updateBlocked || updating} onClick={onUpdate}>{updating ? 'Updating…' : 'Run the update anyway'}</button>
+          )}
           {row.caps && (
             <div className="dv-hm-caps">
               {row.caps.map((cap) => (

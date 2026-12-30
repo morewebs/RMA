@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowSquareOut, ArrowUp, CaretLeft, Desktop, DotsSixVertical, DotsThree, PencilSimple, Plus, SignIn, SignOut, Trash, User, X } from '@phosphor-icons/react'
+import { ArrowDown, ArrowSquareOut, ArrowUp, CaretLeft, CaretRight, Cube, Desktop, DotsSixVertical, DotsThree, HardDrives, PencilSimple, Plus, SignIn, SignOut, Trash, User, Warning, X } from '@phosphor-icons/react'
 import { usePhoneLayout } from './phone-layout.js'
-import { ManagerUsage, UsagePlan, UsageRefresh } from './UsageDetails.jsx'
-import { accountUsage } from './app-usage.js'
+import { ManagerUsage, RowLimits, UsagePlan, UsageRefresh, limitsFitRow } from './UsageDetails.jsx'
+import { accountUsage, troubleNote } from './app-usage.js'
 import PickerMenu from './PickerMenu.jsx'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { useBack } from './use-back.js'
-import { CHATGPT_PLAN, CHATGPT_USAGE_URL, NO_ACCOUNT_LIMITS, OWN_SIGN_IN, accountFieldError, arrangeAccounts, createNamedAppAccount, moveAccount } from './app-accounts.js'
+import {
+  CHATGPT_PLAN, CHATGPT_USAGE_URL, OWN_SIGN_IN, accountFieldError, addAccountItems, arrangeAccounts, createNamedAppAccount, moveAccount, nextAccountName, settleNewAccount,
+} from './app-accounts.js'
+import { planAccountName } from './models/connections.js'
+import { useAnchoredPicker } from './use-anchored-picker.js'
 import { hasTauri, openExternal } from './platform.js'
 import { animateMotion, motionAllowed } from './workspace-motion.js'
 
@@ -35,9 +39,23 @@ function useRowGlide(listRef, order) {
   })
 }
 
-/** `heading` stands for "Accounts" on a page that names the App itself. */
-export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision, usage, keysHere = true, machineName = null, heading = null, known = null }) {
-  const { accounts: saved, actions, error: loadError, loading, refresh } = useAppAccounts(apiFor, deviceId, row.id, {
+/**
+ * Everything an App can run on, in one list with one Add: its main account, the
+ * accounts added to it, the providers in its own files and the servers it can
+ * use. `heading` stands for "Runs on" on a page that names the App itself.
+ *
+ * `here` says that this window runs on the machine, and `methods` are its Codex
+ * sign-ins. `servers` are rows from `serverRows`, opened with `onOpenServer`,
+ * and `onAddServer` is there where one can be added. `providers` is what an App
+ * with providers brings: `count` (null until they are read), `items` for Add,
+ * `add(id)`, and `place`, which takes the element its rows go in.
+ */
+export default function AppAccounts({
+  row, deviceId, apiFor, onSignIn, revision, usage, keysHere = true, machineName = null, heading = null, known = null,
+  here = false, methods = null, servers = [], onOpenServer = null, onAddServer = null, providers = null,
+}) {
+  const managed = row.accounts?.supported === true
+  const { accounts: saved, actions, error: loadError, loading, refresh } = useAppAccounts(apiFor, deviceId, managed ? row.id : null, {
     signInRevision: revision,
     keepListWhileRefreshing: true,
     known,
@@ -62,8 +80,13 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
   const usesKeys = support.signIn === 'key'
   // A key is typed on the machine that keeps it, and nowhere else.
   const canConnect = !usesKeys || keysHere
-  const reconnect = usesKeys ? 'Change key' : 'Reconnect'
-  const where = deviceId || !hasTauri ? machineName : 'this computer'
+  const reconnect = usesKeys ? 'Change key' : 'Sign in again'
+  const menus = useAnchoredPicker('app-add')
+  const [adding, setAdding] = useState(false)
+  // The account Add has just made, until its first sign-in has ended.
+  const fresh = useRef(null)
+  // The one whose name is being typed on its row.
+  const [naming, setNaming] = useState(null)
   const accounts = arrangeAccounts(saved, chosen)
   const ids = accounts.map((account) => account.id)
   const canMove = actions.includes('reorder') && accounts.length > 1
@@ -79,9 +102,11 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
     const wanted = refocus.current
     // A closing dialog hands focus back to the row it deletes, so wait for that row to go.
     if (!wanted || ids.includes(wanted.after)) return
+    const next = (wanted.id && listRef.current?.querySelector(`[data-account="${CSS.escape(wanted.id)}"] [data-picker]`)) || addRef.current
+    // Add rests while the list is read again.
+    if (next?.disabled) return
     refocus.current = null
-    const next = wanted.id && listRef.current?.querySelector(`[data-account="${CSS.escape(wanted.id)}"] [data-picker]`)
-    ;(next || addRef.current)?.focus()
+    if (!wanted.idle || document.activeElement === document.body) next?.focus()
   })
 
   const arrange = (account, index) => {
@@ -105,7 +130,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
   }
 
   const drag = (account, index) => canDrag ? {
-    draggable: true,
+    draggable: naming !== account.id,
     onDragStart: (event) => {
       event.dataTransfer.effectAllowed = 'move'
       event.dataTransfer.setData('text/plain', account.label)
@@ -142,11 +167,8 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
 
   const save = async (label) => {
     const api = apiFor(deviceId)
-    let created
     let warning
-    if (editor.kind === 'add') {
-      created = await createNamedAppAccount(api, row.id, label)
-    } else if (editor.kind === 'delete') {
+    if (editor.kind === 'delete') {
       const answer = await api.removeAppAccount(row.id, editor.account.id)
       warning = (answer?.result ?? answer)?.warning
       // The button that opened this goes with the row.
@@ -161,40 +183,110 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
     setEditor(null)
     setAccountWarning(typeof warning === 'string' ? warning : null)
     refresh()
-    if (created) onSignIn(created, { newAccount: true })
   }
+
+  const addAccount = async (method) => {
+    if (adding) return
+    setAdding(true)
+    setAccountWarning(null)
+    try {
+      const api = apiFor(deviceId)
+      const plan = method === CHATGPT_PLAN
+      const account = await createNamedAppAccount(api, row.id, plan ? planAccountName(saved) : nextAccountName(saved, row.name))
+      if (!mounted.current) return
+      fresh.current = { id: account.id, revision }
+      onSignIn(plan ? { ...account, auth_kind: CHATGPT_PLAN } : account, { newAccount: true, method })
+    } catch (err) {
+      if (mounted.current) setAccountWarning(accountFieldError(err))
+    } finally {
+      if (mounted.current) setAdding(false)
+    }
+  }
+
+  // Its sign-in has ended. One that worked can be named on its row; one that
+  // was given up is taken away again.
+  useEffect(() => {
+    const made = fresh.current
+    if (!made || made.revision === revision) return
+    fresh.current = null
+    settleNewAccount(apiFor(deviceId), row.id, made.id).then(({ ready }) => {
+      if (!mounted.current) return
+      if (ready) setNaming(made.id)
+      else refocus.current = { after: made.id, idle: true }
+      refresh()
+    }).catch(() => {})
+    // Asked once, when the sign-in window has closed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision])
+
+  const rename = async (account, label) => {
+    setNaming(null)
+    const name = label?.trim()
+    if (!name || name === account.label) return
+    try {
+      await apiFor(deviceId).updateAppAccount(row.id, account.id, { label: name })
+    } catch (err) {
+      if (mounted.current) setAccountWarning(`The name was not saved. ${accountFieldError(err)}`)
+    }
+    if (mounted.current) refresh()
+  }
+
+  const items = [
+    ...(providers?.items ?? []),
+    ...addAccountItems(row, { support, methods, here, keysHere, server: Boolean(onAddServer) && !providers }),
+  ].map((item) => (providers ? { ...item, group: item.group ?? 'Sign in' } : item))
+  const add = (id) => {
+    menus.close()
+    if (id === 'server' || id === 'find') onAddServer()
+    else if (id === 'account' || id.startsWith('account:')) void addAccount(id.split(':')[1])
+    else providers.add(id)
+  }
+  const held = adding || loading || (managed && Boolean(loadError))
+  const trigger = menus.trigger('add')
+  // Its providers say who is signed in, so a line for the main account would
+  // only repeat them, unless there is another account to tell it from.
+  const showMain = !providers?.count || accounts.length > 0 || !row.ready
 
   return (
     <section className="dv-apps-accounts" aria-label={`${row.name} accounts`}>
       <div className="dv-apps-account-head">
-        {heading ?? <h4>Accounts</h4>}
+        {heading ?? <h4>Runs on</h4>}
         {usage && <UsageRefresh usage={usage} app={row.id} className="dv-apps-icon-button" />}
-        <button
-          type="button"
-          ref={addRef}
-          className="dv-act"
-          onClick={() => setEditor({ kind: 'add' })}
-          disabled={loading || Boolean(loadError) || !canConnect}
-        >
-          <Plus size={15} weight="bold" />Add account
-        </button>
+        {items.length > 0 && (
+          <button
+            type="button"
+            ref={addRef}
+            className="dv-act"
+            aria-label={items.length === 1 ? `Add ${items[0].name}` : `Add to ${row.name}`}
+            disabled={held}
+            {...(items.length === 1 ? { onClick: () => add(items[0].id) } : trigger)}
+          >
+            <Plus size={15} weight="bold" aria-hidden="true" />Add
+          </button>
+        )}
+        {menus.isOpen('add') && (
+          <PickerMenu label={`Add to ${row.name}`} searchPlaceholder="Search" items={items} groups={providers ? [] : null}
+            hideSearch={items.length < 9} onChoose={add} {...menus.menu} />
+        )}
       </div>
       {!canConnect && <p className="dv-apps-account-help">
         {row.name} accounts use a key, and keys never travel between computers. Add or change them in RMA on {machineName ? <span className="pv">{machineName}</span> : 'the computer that runs the App'}.
       </p>}
       <ul className="dv-apps-account-list" ref={listRef}>
-        <AccountRow label={OWN_SIGN_IN} status={row.defaultSignin} ready={row.ready} existing
+        {showMain && <AccountRow label={OWN_SIGN_IN} status={row.signedOut && !row.usingApiKey ? 'Signed out' : row.usingApiKey ? 'Using API key' : null} ready={row.ready} existing
           usage={!row.usingApiKey && usage} app={row.id}>
           {(row.canSignIn || (row.chatGptSignIn && row.usingApiKey)) && <button type="button" className="dv-act" onClick={() => onSignIn(null)}>Sign in</button>}
-        </AccountRow>
+        </AccountRow>}
+        {providers && <li className="run-providers" ref={providers.place} />}
         {accounts.map((account, index) => {
           const ready = account.status === 'ready'
           return (
-            <AccountRow key={account.id} label={account.label} status={ready ? 'Ready' : 'Needs sign-in'} ready={ready}
+            <AccountRow key={account.id} label={account.label} status={ready ? null : 'Signed out'} ready={ready}
+              naming={naming === account.id} onName={(label) => rename(account, label)}
               usage={support.usage && usage} app={row.id} accountId={account.id} authKind={account.auth_kind}
               drag={drag(account, index)} movable={canDrag} dragging={dragId === account.id}
               drop={dropLine === index ? 'before' : dropLine === accounts.length && index === accounts.length - 1 ? 'after' : undefined}>
-              {!ready && canConnect && <button type="button" className="dv-act" onClick={() => onSignIn(account)}>{usesKeys ? 'Add key' : 'Reconnect'}</button>}
+              {!ready && canConnect && <button type="button" className="dv-act" onClick={() => onSignIn(account)}>{usesKeys ? 'Add key' : 'Sign in'}</button>}
               <button
                 type="button"
                 className="dv-apps-icon-button"
@@ -217,6 +309,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
                   hideSearch
                   items={[
                     { id: 'rename', name: 'Rename', icon: PencilSimple },
+                    ...(account.auth_kind === CHATGPT_PLAN && ready && onOpenServer ? [{ id: 'models', name: 'Models', icon: Cube }] : []),
                     ...(canMove ? [
                       { id: 'up', name: 'Move up', icon: ArrowUp, disabled: index === 0 },
                       { id: 'down', name: 'Move down', icon: ArrowDown, disabled: index === accounts.length - 1 },
@@ -232,6 +325,8 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
                     menuTrigger.current?.focus()
                     closeMenu()
                     if (kind === 'reconnect') onSignIn(account)
+                    else if (kind === 'rename') setNaming(account.id)
+                    else if (kind === 'models') onOpenServer(account.id)
                     else if (kind === 'up' || kind === 'down') {
                       refocus.current = { id: account.id }
                       arrange(account, kind === 'up' ? index - 1 : index + 2)
@@ -244,11 +339,9 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
             </AccountRow>
           )
         })}
+        {servers.map((server) => <ServerRow key={server.id} server={server} onOpen={() => onOpenServer(server.id)} />)}
       </ul>
       <p className="dv-apps-account-moved" role="status">{moved}</p>
-      {accounts.length > 0 && !support.usage && <p className="dv-apps-account-help">{NO_ACCOUNT_LIMITS}</p>}
-      {accounts.length > 0 && !support.models && <p className="dv-apps-account-help">The model list comes from the App’s own sign-in. An added account may not have every model in it.</p>}
-      {!heading && <p className="dv-apps-account-help">These {row.name} sign-ins are separate from your RMA login.</p>}
       {loading && <p className="dv-apps-account-status" role="status">Loading accounts…</p>}
       {accountWarning && <p className="dv-apps-account-help" role="status">{accountWarning}</p>}
       {loadError && (
@@ -257,7 +350,7 @@ export default function AppAccounts({ row, deviceId, apiFor, onSignIn, revision,
           <button type="button" className="dv-act" onClick={refresh}>Retry</button>
         </div>
       )}
-      {editor && <AccountEditor editor={editor} appName={row.name} where={where} nextStep={usesKeys ? 'Continue to the key' : undefined} onSave={save} onClose={() => setEditor(null)} />}
+      {editor && <AccountEditor editor={editor} appName={row.name} onSave={save} onClose={() => setEditor(null)} />}
     </section>
   )
 }
@@ -305,9 +398,60 @@ export function KeptAccountList({ name, accounts, canDelete, warning, onEdit }) 
   )
 }
 
-function AccountRow({ label, status, ready, existing, children, usage, app, accountId, authKind, drag, movable, dragging, drop }) {
+/** A server the App can use. The whole line opens it. */
+function ServerRow({ server, onOpen }) {
+  return (
+    <li className="run-server">
+      <button type="button" className="as-row as-row-link" data-server={server.id} onClick={onOpen}>
+        <span className="dv-apps-account-icon" aria-hidden="true"><HardDrives size={17} /></span>
+        <span className="dv-apps-account-name">
+          <span className="pv">{server.name}</span>
+          <span className="dv-apps-account-meta"><span className="pv">{server.detail}</span></span>
+        </span>
+        <span className="as-value" data-tone={server.status.tone}>
+          {server.status.tone === 'warn' && <Warning size={14} weight="fill" aria-hidden="true" />}{server.status.text}
+        </span>
+        <CaretRight size={13} aria-hidden="true" />
+      </button>
+    </li>
+  )
+}
+
+/** The name of an account, typed where it stands. Leaving it keeps what is there. */
+function NameField({ label, onDone }) {
+  const [text, setText] = useState(label)
+  const field = useRef(null)
+  const done = useRef(false)
+  useEffect(() => {
+    field.current?.focus()
+    field.current?.select()
+  }, [])
+  const finish = (name) => {
+    if (done.current) return
+    done.current = true
+    onDone(name)
+  }
+  return <input ref={field} className="dv-as-input run-name" aria-label="Account name" value={text} spellCheck={false} autoComplete="off"
+    onChange={({ target }) => setText(target.value)} onBlur={() => finish(text)}
+    onKeyDown={(event) => {
+      if (event.key !== 'Enter' && event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      finish(event.key === 'Enter' ? text : null)
+    }} />
+}
+
+function AccountRow({ label, status, ready, existing, children, usage, app, accountId, authKind, drag, movable, dragging, drop, naming, onName }) {
   const isPlan = authKind === CHATGPT_PLAN
-  const showUsage = ready && usage && !isPlan
+  const account = usage ? accountUsage(usage.accounts, app, accountId) : null
+  // A plan has limits here only where the machine reads them.
+  const showUsage = ready && usage && (!isPlan || account?.windows.length > 0)
+  const fits = limitsFitRow(account)
+  // On the line under the name from the start, so the answer moves nothing.
+  const missing = showUsage && fits && !account?.windows.length && account?.credits == null
+    ? usage.loading ? 'Checking limits…' : usage.failed ? 'Couldn’t reach this computer' : 'Limits unavailable'
+    : null
+  const trouble = showUsage && account?.windows.length > 0 && fits ? troubleNote(account, usage.now) : null
   return (
     <li className="dv-apps-account-row" data-account={accountId} data-movable={movable || undefined}
       data-dragging={dragging || undefined} data-drop={drop} {...drag}>
@@ -316,15 +460,18 @@ function AccountRow({ label, status, ready, existing, children, usage, app, acco
         {movable && <DotsSixVertical className="dv-apps-account-grip" size={17} weight="bold" />}
       </span>
       <div className="dv-apps-account-name">
-        <span className={existing ? undefined : 'pv'}>{label}</span>
-        <div className="dv-apps-account-meta">
-          <span className={`dv-apps-account-status${ready ? ' ready' : ''}`}>{status}</span>
-          {isPlan && <span className="usage-plan">ChatGPT plan</span>}
-          {showUsage && <UsagePlan account={accountUsage(usage.accounts, app, accountId)} />}
-        </div>
+        {naming ? <NameField label={label} onDone={onName} /> : <span className={existing ? undefined : 'pv'}>{label}</span>}
+        {(status || isPlan || showUsage) && <div className="dv-apps-account-meta">
+          {status && <span className="dv-apps-account-status">{status}</span>}
+          {isPlan && <span>ChatGPT plan</span>}
+          {showUsage && <UsagePlan account={account} />}
+          {missing && <span>{missing}</span>}
+          {trouble && <span>{trouble}</span>}
+        </div>}
       </div>
+      {showUsage && fits && (account?.windows.length > 0 || (usage.loading && !account)) && <RowLimits usage={usage} account={account} />}
       <div className="dv-apps-account-controls">{children}</div>
-      {showUsage && <ManagerUsage usage={usage} app={app} accountId={accountId} />}
+      {showUsage && !fits && <ManagerUsage usage={usage} app={app} accountId={accountId} />}
     </li>
   )
 }

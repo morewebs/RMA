@@ -48,7 +48,8 @@ export function chatGptHere(harnesses, { here, web = false }) {
 }
 
 /**
- * `voice` leaves out ChatGPT, which has no voice models. With `signInAtOnce`
+ * `voice` leaves out ChatGPT, which has no voice models, and so does
+ * `serverOnly`, for a press that asked for a server. With `signInAtOnce`
  * the ChatGPT sign-in starts by itself: the press that opened this asked for it.
  * `onSaved(connection)` runs once something was added.
  */
@@ -57,9 +58,10 @@ export default function ConnectModels({
   deviceId = null,
   machineName = null,
   voice = false,
+  serverOnly = false,
   signInAtOnce = false,
   connections = null,
-  chatgpt,
+  chatgpt = { available: false, reason: null },
   web = false,
   refreshConnections,
   onSaved,
@@ -277,7 +279,7 @@ export default function ConnectModels({
     }
   }
 
-  const title = voice ? 'Add a voice server' : 'Add models'
+  const title = voice ? 'Add a voice server' : serverOnly ? 'Add your own server' : 'Add models'
   return (
     <>
       <div className="dv-modal-backdrop dv-hm-stack" onMouseDown={(event) => {
@@ -291,7 +293,7 @@ export default function ConnectModels({
           </div>
 
           <div className="mdl-connect-body">
-            {!voice && (
+            {!voice && !serverOnly && (
               <section className="mdl-add-plan" aria-label="ChatGPT plan">
                 <ModelMark maker="openai" size={22} />
                 <p>
@@ -308,7 +310,7 @@ export default function ConnectModels({
             )}
 
             <form className="mdl-add-server" noValidate onSubmit={(event) => { event.preventDefault(); submit() }}>
-              {!voice && <h3>Your own server</h3>}
+              {!voice && !serverOnly && <h3>Your own server</h3>}
               <label className="dv-host">
                 Address
                 <input

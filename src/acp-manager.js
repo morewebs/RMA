@@ -486,7 +486,7 @@ export function computeQuotaSnapshot(entry, now = Date.now()) {
   const accountId = String(entry.accountId ?? entry.account_id ?? 'default').trim() || 'default'
   const accountLabel =
     String(entry.accountLabel ?? entry.account_label ?? '').trim() ||
-    (accountId === 'existing' ? 'App’s own sign-in' : accountId === 'default' ? 'Default account' : accountId)
+    (accountId === 'existing' ? 'Main account' : accountId === 'default' ? 'Default account' : accountId)
   const windowLabel = String(entry.windowLabel ?? entry.window_label ?? 'Session window').trim() || 'Session window'
   const tone = quotaTone(remainingPct)
 

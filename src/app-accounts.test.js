@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DaemonApi } from './api/daemon.js'
 import {
-  accountFieldError, asksForAccountChoice,
+  accountFieldError, addAccountItems, asksForAccountChoice, nextAccountName, settleNewAccount,
   CHATGPT_PLAN, accountChoice, signedOutAccount, accountModels, accountScope, accountSupport, appPick, arrangeAccounts, chatAccountName,
   chatAccountNotice, chatAccountState,
   codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice, savedKeyWords,
@@ -336,7 +336,7 @@ test('New chat says in one line why an account is not the choice', () => {
   assert.equal(says({ lost: 'app' }), 'This setup’s account is for an App that isn’t on Box')
   assert.equal(says({ from: 'choice' }), 'Your last Pi account isn’t on Box')
   assert.equal(says({}, { label: 'Work', status: 'disconnected' }), 'Work is signed out')
-  assert.equal(says({ id: 'existing', from: 'choice' }), 'The App’s own sign-in is signed out')
+  assert.equal(says({ id: 'existing', from: 'choice' }), 'The main account is signed out')
 })
 
 test('a setting whose account cannot be used asks for another before it is saved', () => {
@@ -416,4 +416,42 @@ test('a wanted account that was signed out is named, and a lost one is not', () 
   assert.equal(find({ id: 'gone' }), null)
   assert.equal(find({ id: 'a', lost: 'machine' }), null)
   assert.equal(find({ id: 'a' }, false), null)
+})
+
+test('a new account gets the first free name after the main one', () => {
+  assert.equal(nextAccountName([], 'Codex'), 'Codex 2')
+  assert.equal(nextAccountName([{ label: 'Work' }, { label: 'Codex 2' }], 'Codex'), 'Codex 3')
+  assert.equal(nextAccountName([{ label: 'Codex 3' }], 'Codex'), 'Codex 2')
+})
+
+test('Add offers each way to sign in that can work here, and a server last', () => {
+  const ids = (app, options) => addAccountItems(app, options).map((item) => item.id)
+  const codex = { id: 'codex', name: 'Codex' }
+  const support = { supported: true, signIn: 'codex' }
+  const methods = ['browser_oauth', 'device_code', CHATGPT_PLAN]
+  assert.deepEqual(ids(codex, { support, methods, here: true, server: true }),
+    ['account:browser_oauth', 'account:device_code', `account:${CHATGPT_PLAN}`, 'server'])
+  assert.deepEqual(ids(codex, { support, methods }), ['account:device_code'])
+
+  const kilo = { id: 'kilo', name: 'Kilo Code' }
+  assert.deepEqual(addAccountItems(kilo, { support: { supported: true, signIn: 'key' } }), [{ id: 'account', name: 'Kilo Code key' }])
+  assert.deepEqual(ids(kilo, { support: { supported: true, signIn: 'key' }, keysHere: false }), [], 'a key is typed on its own machine')
+
+  assert.equal(addAccountItems({ id: 'claude', name: 'Claude Code' }, { support: { supported: true } })[0].name, 'Claude Code account')
+  assert.equal(addAccountItems({ id: 'pi', name: 'Pi Agent', nativeSettings: true }, { support: { supported: true } })[0].name, 'Separate account')
+  assert.deepEqual(ids({ id: 'freehand', name: 'Freehand' }, { support: { supported: false }, server: true }), ['server'])
+})
+
+test('a first sign-in that was given up leaves no account behind', async () => {
+  const removed = []
+  const api = (accounts, actions = ['delete']) => ({
+    appAccounts: async () => ({ accounts, actions }),
+    removeAppAccount: async (app, id) => { removed.push([app, id]) },
+  })
+  assert.deepEqual(await settleNewAccount(api([{ id: 'a', status: 'ready' }]), 'codex', 'a'), { ready: true })
+  assert.deepEqual(await settleNewAccount(api([]), 'codex', 'a'), { ready: false })
+  assert.deepEqual(await settleNewAccount(api([{ id: 'a', status: 'signed_out' }], []), 'codex', 'a'), { ready: false })
+  assert.deepEqual(removed, [])
+  assert.deepEqual(await settleNewAccount(api([{ id: 'a', status: 'signed_out' }, { id: 'b', status: 'signed_out' }]), 'codex', 'a'), { ready: false })
+  assert.deepEqual(removed, [['codex', 'a']])
 })

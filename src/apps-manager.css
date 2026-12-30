@@ -143,13 +143,6 @@
   font-size: 12px;
 }
 
-.dv-apps-version {
-  margin-top: 8px;
-  color: var(--text-2);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
 .dv-apps-pane-scroll {
   flex: 1;
   overflow-x: hidden;
@@ -291,13 +284,76 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  min-height: 57px;
-  padding: 8px 0;
+  gap: 4px 10px;
+  min-height: 48px;
+  padding: 4px 0;
   scroll-margin-top: 61px;
 }
 
-/* Limits stand under the name they belong to. */
+/* Two limits at the end of a row, each in the same column on every row. */
+.run-limits {
+  display: grid;
+  flex: 0 0 340px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  min-block-size: 24px;
+  margin: 0;
+  padding: 0;
+  color: var(--text-2);
+  font: 400 12px/18px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  list-style: none;
+}
+
+.run-limits > li {
+  display: grid;
+  grid-column: 1;
+  grid-row: 1;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 4px 8px;
+  white-space: nowrap;
+}
+
+.run-limits > li[data-last] { grid-column: 2; }
+.run-limits b { color: var(--text-1); font-weight: 500; }
+.run-limits [data-tone='warning'] { color: var(--attention); }
+.run-limits [data-tone='critical'] { color: var(--red); }
+.run-limit-reset { color: var(--text-3); text-align: end; }
+.run-limits .usage-bar { grid-column: 1 / -1; block-size: 2px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .run-limits > li { animation: run-limits-in var(--motion-view) ease; }
+}
+
+@keyframes run-limits-in { from { opacity: 0; } }
+
+/* One line, opened by a press on any part of it. */
+.dv-apps-account-list .as-row-link {
+  inline-size: calc(100% + 2 * var(--row-reach));
+  min-block-size: 48px;
+  margin-inline: calc(-1 * var(--row-reach));
+  padding-inline: var(--row-reach);
+  gap: 10px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.dv-apps-account-list .as-row-link:hover { background: var(--surface-hover); }
+.run-server .as-value { display: inline-flex; align-items: center; gap: 6px; }
+.run-server .as-value[data-tone='warn'] { color: var(--attention); }
+.run-providers .stg-fold-body { padding-inline-start: 34px; }
+
+.dv-as-input.run-name {
+  inline-size: min(100%, 260px);
+  margin: -5px 0 -5px -10px;
+  padding-block: 4px;
+  font-weight: 500;
+}
+
+.dv-apps-account-list .dv-apps-account-name { line-height: 18px; }
+.dv-apps-account-list .dv-apps-account-name > * { line-height: inherit; }
+
+/* Limits that do not fit a row stand under the name they belong to. */
 .dv-apps-account-row > .manager-usage {
   flex-basis: 100%;
   padding-inline-start: 34px;
@@ -305,11 +361,6 @@
 
 .is-mobile .dv-apps-account-row > .manager-usage {
   padding-inline-start: 0;
-}
-
-/* Limits that are still being read take the room of the two they mostly are. */
-.dv-apps-account-row > .manager-usage[aria-busy="true"]:has(small) {
-  min-height: 52px;
 }
 
 .dv-apps-account-meta, .manager-plan {
@@ -321,14 +372,11 @@
   color: var(--text-2);
 }
 
-.dv-apps-account-meta .manager-plan::before,
+.dv-apps-account-meta > * + *::before,
 .manager-plan > span + span::before {
   content: '·';
+  margin-inline-end: 8px;
   color: var(--text-3);
-}
-
-.manager-plan > span + span::before {
-  margin-right: 8px;
 }
 
 .dv-apps-account-name > span:first-child {
@@ -416,8 +464,10 @@
   font-size: 12px;
 }
 
-.dv-apps-account-status.ready {
-  color: var(--green);
+/* As wide as its menu button, so limits end on one edge with or without one. */
+.dv-apps-account-controls {
+  justify-content: end;
+  min-width: 32px;
 }
 
 .dv-apps-account-controls,
@@ -731,6 +781,15 @@
   container: apps / inline-size;
 }
 
+@container apps (max-width: 700px) {
+  .run-limits {
+    flex: 1 0 100%;
+    order: 1;
+    padding-inline-start: 34px;
+    box-sizing: border-box;
+  }
+}
+
 @container apps (max-width: 639px) {
   .dv-as-grid,
   .dv-as-pair {
@@ -892,15 +951,6 @@
   gap: 8px;
 }
 
-.dv-apps-update-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-block: 16px;
-  color: var(--text-1);
-  font-size: 13px;
-}
-
 @keyframes dv-spin {
   to {
     rotate: 360deg;
@@ -1060,10 +1110,8 @@
 }
 
 .dv-apps--window .dv-apps-app-mark {
-  width: 49px;
-  height: 49px;
-  border-radius: 12px;
-  background: var(--surface-control);
+  width: 40px;
+  height: 40px;
 }
 
 .dv-apps-app-title h3 {
@@ -1117,7 +1165,8 @@
   font: 400 var(--type-ui) var(--font-sans);
 }
 
-.dv-apps--window .dv-apps-account-list ~ .dv-apps-account-help {
+.dv-apps--window .dv-apps-account-list ~ .dv-apps-account-help,
+.dv-apps--window .dv-apps-accounts + .dv-apps-account-help {
   margin-top: 12px;
 }
 
@@ -1129,12 +1178,6 @@
   display: block;
   font: 400 var(--type-ui) var(--font-sans);
 }
-
-/* A slow usage response can replace a line of copy with quota meters. */
-.dv-apps--window .dv-apps-usage > .manager-usage {
-  min-height: 60px;
-}
-
 
 .dv-apps--window .dv-install-more {
   margin-top: 12px;
@@ -1721,8 +1764,4 @@
   .as-save .dv-act {
     min-block-size: var(--control-touch);
   }
-}
-
-.dv-apps--window .dv-apps-update-banner {
-  margin-block-start: 0;
 }

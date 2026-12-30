@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { CaretRight, Plus, Trash } from '@phosphor-icons/react'
+import { createPortal } from 'react-dom'
+import { CaretRight, HardDrives, Key, Plus, Trash, User } from '@phosphor-icons/react'
 import AppSelectField from './AppSelectField.jsx'
-import PickerMenu from './PickerMenu.jsx'
 import Toggle from './Toggle.jsx'
-import { addChoices, providerName, providerRows, setProviderOn } from './app-providers.js'
-import { useAnchoredPicker } from './use-anchored-picker.js'
+import { providerName, providerRows, setProviderOn } from './app-providers.js'
 import {
   OPENCODE_PACKAGES,
   PI_APIS,
@@ -42,16 +41,16 @@ function blankEntry(appId, id) {
  * has a key, how many models. A line opens to what can be changed about it.
  * `onChange` is one press and is saved at once, as `onAuth` is for sign-ins and
  * keys. `onEdit` is a server's own form, which waits for Save.
+ *
+ * The rows stand in the App's "Runs on" list, whose Add also adds here: `list`
+ * is { slot, onCount, add, focusAdd }, where `add` is a ref this fills.
  */
-export default function AppProviders({ appId, appName, settings, modelsConfig, view, busy, notice, onDismiss, onChange, onEdit, onAuth, onSignIn, onFindServer, onOpenFile }) {
+export default function AppProviders({ appId, settings, modelsConfig, view, busy, notice, onDismiss, onChange, onEdit, onAuth, onSignIn, onOpenFile, list }) {
   const entries = providersMap(appId, settings, modelsConfig)
   const rows = providerRows(appId, { settings, modelsConfig, view })
   const [open, setOpen] = useState(null)
   const [all, setAll] = useState(false)
   const [keyFor, setKeyFor] = useState(null)
-  const picker = useAnchoredPicker('app-provider')
-  const addButton = useRef(null)
-  const title = appId === 'freehand' ? 'Connections' : 'Providers'
   // One that was just added is last, and must be in view.
   const shown = all || rows.length <= SHOWN + 1 ? rows : rows.filter((row, at) => at < SHOWN || row.id === open)
 
@@ -63,11 +62,9 @@ export default function AppProviders({ appId, appName, settings, modelsConfig, v
   }
 
   const add = (choice) => {
-    picker.close()
     const [kind, name] = choice.split(':')
     const taken = new Set(rows.map((row) => row.id))
     if (kind === 'sign-in') onSignIn()
-    else if (kind === 'find') onFindServer()
     else if (kind === 'key') setKeyFor({ id: name, fixed: Boolean(name) })
     else if (kind === 'blank') {
       const id = uniqueId(taken, appId === 'freehand' ? 'connection' : 'custom')
@@ -77,6 +74,13 @@ export default function AppProviders({ appId, appName, settings, modelsConfig, v
       addEntry(preset.id, preset.config)
     }
   }
+
+  const { onCount, add: addRef } = list
+  useEffect(() => { onCount(rows.length) }, [onCount, rows.length])
+  useEffect(() => {
+    addRef.current = add
+    return () => { addRef.current = null }
+  })
 
   const removeEntry = (id) => {
     const next = { ...entries }
@@ -95,20 +99,13 @@ export default function AppProviders({ appId, appName, settings, modelsConfig, v
   }
 
   const Fields = FIELDS[appId]
-  return (
-    <section className="as-group as-providers" aria-label={title}>
-      <div className="as-group-head">
-        <h4>{title}</h4>
-        <button type="button" className="dv-act" ref={addButton} {...picker.trigger('add')}><Plus size={14} aria-hidden="true" />Add</button>
-        {picker.isOpen('add') && (
-          <PickerMenu label={`Add to ${appName}`} searchPlaceholder="Search providers" groups={[]}
-            items={addChoices(appId, { signIn: Boolean(onSignIn), find: Boolean(onFindServer) })} onChoose={add} {...picker.menu} />
-        )}
-      </div>
+  if (!list.slot) return null
+  return createPortal(
+    <div className="as-providers">
       <div className="as-card">
         {keyFor && (
           <KeyForm appId={appId} {...keyFor} busy={busy}
-            onCancel={() => { setKeyFor(null); onDismiss(); addButton.current?.focus() }}
+            onCancel={() => { setKeyFor(null); onDismiss(); list.focusAdd() }}
             onSave={async (id, secret) => {
               const saved = await onAuth({ action: 'set_api_key', provider: id, api_key: secret }, `Saved the key for ${providerName(id)}`)
               if (!saved) return
@@ -117,7 +114,7 @@ export default function AppProviders({ appId, appName, settings, modelsConfig, v
             }} />
         )}
         {keyFor && notice && <p className="dv-as-error-line" role="alert">{notice}</p>}
-        {!rows.length && !keyFor && <p className="as-note as-empty">{appId === 'opencode' ? 'OpenCode uses its own free models until you add one.' : 'None yet.'}</p>}
+        {!rows.length && !keyFor && appId === 'opencode' && <p className="as-note as-empty">OpenCode uses its own free models until you add something.</p>}
         {shown.map((row) => (
           <details className="stg-fold as-provider" key={row.id} open={open === row.id} data-off={!row.on || undefined}
             onToggle={({ currentTarget }) => {
@@ -125,6 +122,7 @@ export default function AppProviders({ appId, appName, settings, modelsConfig, v
               else setOpen((now) => (now === row.id ? null : now))
             }}>
             <summary className="stg-fold-head as-row as-row-link">
+              <span className="dv-apps-account-icon" aria-hidden="true">{row.accounts.length ? <User size={17} /> : row.entry || row.older ? <HardDrives size={17} /> : <Key size={17} />}</span>
               <span className="as-label pv">{row.name}</span>
               <span className="as-value"><span className="pv">{row.detail}</span>{row.active ? ' · In use' : ''}{row.on ? '' : ' · Off'}</span>
               <CaretRight size={13} className="stg-fold-caret" aria-hidden="true" />
@@ -173,7 +171,8 @@ export default function AppProviders({ appId, appName, settings, modelsConfig, v
       {((!keyFor && notice) || view.auth?.probe_error) && (
         <p className="dv-as-error-line" role="status">{(!keyFor && notice) || view.auth.probe_error}</p>
       )}
-    </section>
+    </div>,
+    list.slot,
   )
 }
 

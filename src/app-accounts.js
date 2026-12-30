@@ -97,7 +97,7 @@ export function chatAccountState({ accountId, support = null, accounts = [], loa
 }
 
 /** What every list calls the login the App already has, beside the added accounts. */
-export const OWN_SIGN_IN = 'App’s own sign-in'
+export const OWN_SIGN_IN = 'Main account'
 
 /** The name a chat's header gives its account, or null on the existing sign-in. */
 export function chatAccountName({ state, account }) {
@@ -200,7 +200,7 @@ export function wantedAccountWords(wanted, { account = null, appName, where = 't
   const says = (text, name = null) => ({ name, text })
   if (wanted.lost === 'app') return says(`This setup’s account is for an App that isn’t on ${where}`)
   if (wanted.lost === 'unsupported') return says(`${appName} can’t use ${whose} account on ${where}`)
-  if (!wanted.lost && !pickedAccountId(wanted.id)) return says('The App’s own sign-in is signed out')
+  if (!wanted.lost && !pickedAccountId(wanted.id)) return says('The main account is signed out')
   if (!wanted.lost && account) return says(account.status === 'ready' ? ' can’t be used from here' : ' is signed out', account.label)
   return says(`${start} ${appName} account isn’t on ${where}`)
 }
@@ -211,7 +211,7 @@ export function signedOutAccount(wanted, { blocked, accounts }) {
   return accounts.find((account) => account.id === wanted.id && account.status !== 'ready') ?? null
 }
 
-export const BORROWED_MODELS = 'This list comes from the App’s own sign-in. This account may not have every model in it.'
+export const BORROWED_MODELS = 'This list comes from the main account. This account may not have every model in it.'
 
 /**
  * The models to offer for an account, and whether they are its own. Where the
@@ -251,6 +251,53 @@ export async function createNamedAppAccount(api, appId, label) {
   const created = answer?.result ?? answer
   if (!created?.id) throw new Error('This machine did not return the new account.')
   return created
+}
+
+/** A free name for one more account, so that adding never stops to ask for one. */
+export function nextAccountName(accounts, appName) {
+  const names = new Set((accounts ?? []).map((account) => account.label))
+  let n = 2
+  while (names.has(`${appName} ${n}`)) n += 1
+  return `${appName} ${n}`
+}
+
+/**
+ * What "Add" offers for one App, the only place that asks. `methods` are the
+ * machine's Codex sign-ins, `here` says that this window runs on the machine,
+ * `keysHere` that a key typed in it stays there, and `server` that a server can
+ * be added from it. An `account` row names how it signs in, where there is a
+ * choice.
+ */
+export function addAccountItems(app, { support, methods = null, here = false, keysHere = true, server = false }) {
+  const items = []
+  if (support?.supported && support.signIn === 'codex') {
+    const choices = codexSignInChoices(methods, { browserHere: here, named: false, newAccount: true, allowNamedAccounts: true })
+    if (!choices.length) items.push({ id: 'account', name: 'ChatGPT account' })
+    if (choices.includes('browser_oauth')) items.push({ id: 'account:browser_oauth', name: 'ChatGPT account', detail: 'Opens your browser' })
+    if (choices.includes('device_code')) items.push({ id: 'account:device_code', name: 'ChatGPT account with a code', detail: 'Works from any browser' })
+    if (choices.includes(CHATGPT_PLAN)) items.push({ id: `account:${CHATGPT_PLAN}`, name: 'ChatGPT plan through RMA', detail: 'Use counts as RMA in ChatGPT' })
+  } else if (support?.supported && support.signIn === 'key') {
+    if (keysHere) items.push({ id: 'account', name: `${app.name} key` })
+  } else if (support?.supported) {
+    items.push(app.nativeSettings
+      ? { id: 'account', name: 'Separate account', detail: 'Its own sign-in, beside the main one' }
+      : { id: 'account', name: `${app.name} account` })
+  }
+  if (server) items.push({ id: 'server', name: 'Your own server', detail: 'Ollama, LM Studio or any address' })
+  return items
+}
+
+/**
+ * What is left of an account whose first sign-in has ended: `ready`, or it is
+ * taken away again, so that giving up leaves nothing behind.
+ */
+export async function settleNewAccount(api, appId, accountId) {
+  const answer = await api.appAccounts(appId)
+  const account = answer?.accounts?.find((entry) => entry.id === accountId)
+  if (!account) return { ready: false }
+  if (account.status === 'ready') return { ready: true }
+  if (answer.actions?.includes('delete')) await api.removeAppAccount(appId, accountId)
+  return { ready: false }
 }
 
 /** The list with one account moved before the row now at `index`. */

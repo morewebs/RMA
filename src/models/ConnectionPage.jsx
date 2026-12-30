@@ -47,6 +47,7 @@ export default function ConnectionPage({
   readOnlyNote = null,
   canSignIn = false,
   signInReason = null,
+  backLabel = 'All models',
   onBack,
   onStart = null,
   onTest,
@@ -88,7 +89,7 @@ export default function ConnectionPage({
 
   return (
     <div className="mdl-one">
-      <button type="button" className="mdl-back-link" onClick={onBack}><CaretLeft size={13} weight="bold" aria-hidden="true" />All models</button>
+      <button type="button" className="mdl-back-link" onClick={onBack}><CaretLeft size={13} weight="bold" aria-hidden="true" />{backLabel}</button>
       <header className="mdl-one-head">
         <div>
           <h3 className="pv" ref={headingRef} tabIndex={-1}>{connection.name}</h3>

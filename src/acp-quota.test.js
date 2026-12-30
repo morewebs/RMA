@@ -139,5 +139,5 @@ test('quota helpers compute remaining %, tones, reset countdowns, and summary co
   assert.equal(summary.items.length, 2)
   assert.equal(summary.attentionCount, 1)
   assert.equal(summary.lowestRemainingPct, 4)
-  assert.equal(summary.items[1].accountLabel, 'App’s own sign-in')
+  assert.equal(summary.items[1].accountLabel, 'Main account')
 })

@@ -47,7 +47,7 @@ function useModelList(load, wanted) {
  * window holds so that it can put the rest of the App away. `saveSlot` is where
  * the save bar goes, outside of what scrolls, so that it moves nothing.
  */
-export default function AppSettingsPanel({ api, appId, appName, installed, page, onPage, saveSlot, loadModels, onOpenModels, onSignIn, onSaved, authRevision = 0 }) {
+export default function AppSettingsPanel({ api, appId, appName, installed, page, onPage, saveSlot, loadModels, providers, onSignIn, onSaved, authRevision = 0 }) {
   const [loadError, setLoadError] = useState(null)
   const [loading, setLoading] = useState(true)
   // The file as the machine last gave it, and as it is here. The refs are for
@@ -277,9 +277,9 @@ export default function AppSettingsPanel({ api, appId, appName, installed, page,
         )}
 
         {!page && APP_PAGES[appId].map((group) => (group.kind === 'providers' ? (
-          <AppProviders key="providers" appId={appId} appName={appName} settings={draft.settings} modelsConfig={draft.models_config} view={view}
+          <AppProviders key="providers" appId={appId} settings={draft.settings} modelsConfig={draft.models_config} view={view}
             busy={authBusy} notice={authNotice} onDismiss={() => setAuthNotice(null)} onChange={change} onEdit={edit} onAuth={auth} onOpenFile={openFile}
-            onSignIn={installed ? onSignIn : null} onFindServer={installed ? onOpenModels : null} />
+            onSignIn={onSignIn} list={providers} />
         ) : (
           <RowGroup key={group.title} title={group.title} note={group.note}>
             {group.title === 'Permissions' && ignored > 0 && (

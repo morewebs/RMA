@@ -142,6 +142,29 @@ export function connectionStatus(connection, options) {
 }
 
 /**
+ * The servers one App runs on, or could, as rows of its page. Codex shows its
+ * ChatGPT plans as accounts; in another App one is a source like any server.
+ */
+export function serverRows(connections, app, { chatgptSharing = null, ...options } = {}) {
+  return (connections ?? []).filter((connection) => {
+    const use = connection.apps?.[app.id]
+    if (!use || use.state === 'unsupported' || voiceOnly(connection)) return false
+    return !isChatGpt(connection) || (app.id !== 'codex' && use.enabled === true && chatgptSharing?.on !== false)
+  }).map((connection) => {
+    const use = connection.apps[app.id]
+    const status = connection.enabled !== false && connection.last_check?.ok !== false && use.enabled !== true
+      ? { text: `Off in ${app.name}`, tone: 'quiet' }
+      : connectionStatus(connection, { chatgptSharing, ...options })
+    return {
+      id: connection.id,
+      name: connection.name,
+      detail: [connectionDetail(connection), use.enabled && use.is_default ? 'New chats start here' : null].filter(Boolean).join(' · '),
+      status,
+    }
+  })
+}
+
+/**
  * What stands in the way of using a connection, or null when nothing does:
  * { text, detail, tone, action }. `action` is a key of ACTION_WORDS.
  */

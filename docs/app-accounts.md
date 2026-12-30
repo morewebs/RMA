@@ -13,9 +13,12 @@ if one of them behaves differently.
 
 ## For users
 
-**Add one.** Open the App under Settings > Apps and choose **Add account**. Give
-it a name and sign in. The names are yours: RMA does not show the address an
-account belongs to. Two accounts of one App can't have the same name.
+**Add one.** Open the App under Settings > Apps. **Runs on** lists its accounts
+and servers. Choose **Add** there, pick an account and sign in. RMA names it, for
+example "Codex 2", and you can type another name on its row right away or later.
+The names are yours: RMA does not show the address an account belongs to. Two
+accounts of one App can't have the same name. If you cancel the first sign-in,
+the account is taken away again.
 
 **From another device.** You can also add an account to an App on another of your
 computers. The sign-in pages of Pi, OpenCode and Freehand end on an address that
@@ -25,7 +28,7 @@ address the App is waiting for. A Muse Code API key can be pasted only in RMA on
 the computer that runs Muse Code. From another device, use its page and code.
 
 **Pick one.** A new chat, an App switch, a bot and an automation can each name an
-account. **App's own sign-in** is the login the App already has on the computer.
+account. **Main account** is the login the App already has on the computer.
 It stays first, and an added account never changes it, except where the table
 below says so. An automation or preset made from a chat takes the chat's account
 along on the computer that holds it, and says so when it can't.
@@ -38,18 +41,18 @@ What you can count on:
   another account of the same App.
 - **A choice stays a choice.** If the account that you last used, or that a setup,
   bot or automation names, can't be used where it would run, RMA says so and asks
-  you to choose. It doesn't take the App's own sign-in for you.
+  you to choose. It doesn't take the main account for you.
 - **A worker follows its lead.** When the agent of a chat on an account starts a
   worker on the same App, the worker is on that account too. A worker on another
-  App uses that App's own sign-in.
+  App uses that App's main account.
 - **Your setup comes along** where the App allows it: settings, skills,
   instructions and MCP servers. Logins never do, and neither do settings that
   would send the App to another service or use another key. The sign-ins of your
   MCP servers stay behind too, so a server may ask again. Cursor and Kilo Code
-  share those with the App's own sign-in. A change you make in your own setup
+  share those with the main account. A change you make in your own setup
   reaches the account at the next chat start. What the App changed in the account
   itself stays.
-- **Reconnect** signs the same account in again. When the App can say who signed
+- **Sign in again** signs the same account in again. When the App can say who signed
   in and it is somebody else, RMA refuses. When it can't, for the App or for
   this one account, the console says so before you start. An App that signs in to the account's own folder changes the
   login under its chats, so they stop first. Continue them when you are done.
@@ -62,7 +65,7 @@ What you can count on:
   a plugin, install the plugin again first.
 - **Models and limits** are the account's own where the App can report them, also
   from another of your devices. Elsewhere, and on a machine with an older RMA, the
-  model picker says that its list comes from the App's own sign-in. RMA then sends
+  model picker says that its list comes from the main account. RMA then sends
   no model unless you pick one, so the App uses its default. Where there are no
   limits to show, the console says so.
 
@@ -110,7 +113,7 @@ An App that is not in this table has its own sign-in only.
   `.grok/config.toml` can't name a key or an address: Grok reads only MCP
   servers, plugins and permissions from it.
 - **Pi Agent** needs 0.99.0 or later. An account uses ChatGPT only. Your other
-  providers and their keys stay with the App's own sign-in.
+  providers and their keys stay with the main account.
 - **Pi and Codex** both wait for their browser sign-in on port 1455, so finish one
   before you start the other.
 - **OpenCode** needs 2.0.20 or later. An account uses the `openai` provider only,
@@ -131,7 +134,7 @@ An App that is not in this table has its own sign-in only.
   save it, to ask whose it is. A GitHub with an address of its own, such as
   GitHub Enterprise with data residency, is not supported for added accounts.
   Models of your own provider (`COPILOT_PROVIDER_...`, `providers.json`) stay with
-  the App's own sign-in. The folders you trust may stay behind too, because Copilot
+  the main account. The folders you trust may stay behind too, because Copilot
   can keep them in the same file as its login.
 - **Cursor Agent** is told to keep its login in memory, so an added account never
   reads or changes the login on the computer. Cursor reads MCP servers, skills

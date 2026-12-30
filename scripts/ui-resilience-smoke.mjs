@@ -938,7 +938,7 @@ try {
       for (const [width, height] of [[1280, 800], [816, 576], [760, 430]]) {
         await resize(width, height)
         await open()
-        await wait("document.querySelector('.dv-apps-usage .manager-usage')?.textContent === 'Checking limits…'")
+        await wait("document.querySelector('.dv-apps-accounts .dv-apps-account-meta')?.textContent === 'Checking limits…'")
         // Let the opening transition finish before measuring the layout.
         await settled(windowSelector)
         const frame = await bounds(windowSelector)
@@ -946,7 +946,7 @@ try {
         const detailsAnchor = await bounds(disclosure)
         assert.equal(frame.width, Math.min(1000, width - 48), 'the window uses the available width up to its desktop size')
         assert.ok(frame.x >= 0 && frame.y >= 0 && frame.right <= width && frame.bottom <= height)
-        await wait("document.querySelector('.dv-apps-usage .manager-usage')?.textContent.includes('RMA will try again')")
+        await wait("document.querySelector('.dv-apps-accounts .dv-apps-account-meta')?.textContent.includes('Couldn’t reach this computer')")
         assert.deepEqual(await bounds(disclosure), detailsAnchor)
         assert.equal(await evalPage("document.querySelector('.dv-apps-status').childElementCount"), 0)
         if (width !== 760) await shot(width === 1280 ? 'desktop' : 'compact')
@@ -983,7 +983,7 @@ try {
       await resize(390, 720)
       await open()
       await wait(visible('.dv-apps[data-phone-screen] .dv-apps-app-picker'))
-      await wait(visible('.dv-apps-usage .usage-bar'))
+      await wait(visible('.dv-apps-accounts .usage-bar'))
       assert.equal(await evalPage(visible('.dv-apps-nav')), false)
       await settled('.dv-apps')
       const phone = await bounds('.dv-apps')

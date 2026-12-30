@@ -1,5 +1,5 @@
 // The Apps of one machine with their accounts on the page itself: the same
-// list, limits and Add account that Apps has on this computer.
+// list, limits and Add that Apps has on this computer.
 
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -12,7 +12,7 @@ import { keysStayHere } from '../app-accounts.js'
 import { USAGE_APPS } from '../app-usage.js'
 import { HarnessMark } from '../brand-marks.jsx'
 import { errorCopy } from '../error-copy.js'
-import { isMobile } from '../platform.js'
+import { hasTauri, isMobile } from '../platform.js'
 import { useConsole } from '../state/console.jsx'
 import { useApps } from './MachineApps.jsx'
 import { Row } from './parts.jsx'
@@ -88,7 +88,7 @@ export default function MachineAccounts({ device, online, web, here = false, pho
       reload()
     }
   }
-  const beginSignIn = (id) => (account, { newAccount } = {}) => setSignIn({ id, account, newAccount })
+  const beginSignIn = (id) => (account, { newAccount, method } = {}) => setSignIn({ id, account, newAccount, method })
   const signingIn = signIn && view?.harnesses?.find((app) => app.id === signIn.id)
 
   if (!online) return <p className="mc-quiet mc-part">Its Apps show here when it is back.</p>
@@ -118,7 +118,8 @@ export default function MachineAccounts({ device, online, web, here = false, pho
                 usage={showUsage ? usage : null}
                 onSignIn={beginSignIn(row.id)}
                 keysHere={keysStayHere({ web, phone: isMobile, deviceId: target, thisDevice })}
-                machineName={device.name}
+                here={hasTauri && !isMobile && !web && (target == null || target === thisDevice)}
+                methods={view?.harnesses?.find((app) => app.id === row.id)?.sign_in_methods}
               />
             ) : (
               <section aria-label={row.name}>
@@ -164,6 +165,7 @@ export default function MachineAccounts({ device, online, web, here = false, pho
           authKind={signIn.account?.auth_kind}
           identityKnown={signIn.account?.identity_known}
           newAccount={signIn.newAccount}
+          method={signIn.method}
           app={signingIn}
           signInMethods={signingIn?.sign_in_methods}
           web={web}
