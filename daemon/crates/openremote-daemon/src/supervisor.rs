@@ -182,23 +182,69 @@ fn refuse_effort(
 /// `None` when the folder is already on it, or when the `PATH` cannot be
 /// carried as text (it is then left exactly as the chat would inherit it).
 fn path_with_cli(current: Option<&std::ffi::OsStr>, cli_dir: &std::path::Path) -> Option<String> {
-    let same = |a: &std::path::Path, b: &std::path::Path| {
-        if cfg!(windows) {
-            a.to_string_lossy()
-                .trim_end_matches(['\\', '/'])
-                .eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches(['\\', '/']))
-        } else {
-            a == b
-        }
-    };
     let mut entries: Vec<std::path::PathBuf> = current
         .map(|path| std::env::split_paths(path).collect())
         .unwrap_or_default();
-    if entries.iter().any(|entry| same(entry, cli_dir)) {
+    if entries.iter().any(|entry| same_folder(entry, cli_dir)) {
         return None;
     }
     entries.push(cli_dir.to_path_buf());
     std::env::join_paths(entries).ok()?.into_string().ok()
+}
+
+fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
+    if cfg!(windows) {
+        a.to_string_lossy()
+            .trim_end_matches(['\\', '/'])
+            .eq_ignore_ascii_case(b.to_string_lossy().trim_end_matches(['\\', '/']))
+    } else {
+        a == b
+    }
+}
+
+const CLI_NAME: &str = if cfg!(windows) {
+    "rma-cli.exe"
+} else {
+    "rma-cli"
+};
+
+/// Whether `rma-cli` in a chat's shell is the one in `cli_dir`, given the
+/// `PATH` the chat would inherit: another one may come first, of another
+/// version or another App's making.
+fn finds_our_cli(current: Option<&std::ffi::OsStr>, cli_dir: &std::path::Path) -> bool {
+    let ours = cli_dir.join(CLI_NAME);
+    if !ours.is_file() {
+        return false;
+    }
+    let with_ours = path_with_cli(current, cli_dir).map(std::ffi::OsString::from);
+    let Some(path) = with_ours.as_deref().or(current) else {
+        return false;
+    };
+    // cmd, PowerShell and Git Bash each take other endings.
+    let names: &[&str] = if cfg!(windows) {
+        &[
+            "rma-cli.exe",
+            "rma-cli.cmd",
+            "rma-cli.bat",
+            "rma-cli.com",
+            "rma-cli.ps1",
+            "rma-cli",
+        ]
+    } else {
+        &["rma-cli"]
+    };
+    let real = std::fs::canonicalize(&ours).ok();
+    for folder in std::env::split_paths(path) {
+        if same_folder(&folder, cli_dir) {
+            return true;
+        }
+        let first = names.iter().map(|name| folder.join(name));
+        if let Some(found) = first.into_iter().find(|file| file.is_file()) {
+            // A link to ours is ours.
+            return real.is_some() && std::fs::canonicalize(found).ok() == real;
+        }
+    }
+    false
 }
 
 /// Run the start of a chat's App on a task of its own and wait for it.
@@ -2118,12 +2164,7 @@ impl Supervisor {
         if let Some(controls) = self.controls.get() {
             env.push(("RMA_DAEMON_PORT".to_string(), controls.port.to_string()));
             if let Some(dir) = controls.exe.parent() {
-                let name = if cfg!(windows) {
-                    "rma-cli.exe"
-                } else {
-                    "rma-cli"
-                };
-                let sibling = dir.join(name);
+                let sibling = dir.join(CLI_NAME);
                 if sibling.is_file() {
                     env.push((
                         "RMA_CLI".to_string(),
@@ -2184,6 +2225,19 @@ impl Supervisor {
             own.then(|| chat.clone())
         });
         chat.is_some_and(|chat| !self.on_plan(&chat))
+    }
+
+    /// Whether to tell this chat how to set up a server: it may, and the
+    /// command it is told of is the one that came with this RMA.
+    pub fn offers_server_setup(&self, id: &SessionId) -> bool {
+        self.allows_server_setup(id)
+            && self
+                .controls
+                .get()
+                .and_then(|controls| controls.exe.parent())
+                .is_some_and(|dir| {
+                    finds_our_cli(openremote_harness::paths::search_path().as_deref(), dir)
+                })
     }
 
     /// The folders of the plugins a chat in `workspace` gets that claude

@@ -67,7 +67,7 @@ input. A plugin App says so with
 `daemon/crates/openremote-daemon/src/ledger/` puts every message together and
 remembers what each chat's agent has. The order is: bot brief, the owner's late
 answers to a bot, carried history, the sender's line, the message, the tabs
-note, plugin context. The sender's
+note, how to add a server, plugin context. The sender's
 line sits directly on the message, so carried history is never credited to
 another agent.
 
@@ -395,6 +395,20 @@ address without its query and fragment, cut to 80 characters, and each
 title cut to 60, to keep it short. That is not a privacy boundary:
 `browser_tabs` gives the agent the whole address. Private tabs the user has
 not handed to agents never reach the daemon, so they are never in a note.
+
+**Adding a server is one hint, and only for who asks for it.** Off by default,
+and then a chat is told nothing: no hint, no tool, no line in any help. While
+Settings > Context > Add servers is on, a chat of the user's own that runs here
+gets `<servers>rma-cli server add --help</servers>` once per conversation, and
+the command tells the rest when the agent needs it. With the blank line before
+it that is 13 tokens in cl100k_base and 14 in o200k_base; CI counts it
+(`scripts/hint-tokens.py`) and fails at 15. Bots, workers, chats on a ChatGPT
+plan and Apps used without RMA's tools get none, nor does a chat whose
+`rma-cli` is not the one beside the daemon.
+
+**The tabs note and plugins' words can be turned off** in the same place. A
+plugin's hooks still run and may still refuse a call or shorten its output;
+only the text they add stays out.
 
 **Hook context is capped per message.** Each plugin gets at most 4,000
 characters and all plugins together 8,000, or 4,000 for an App that takes its

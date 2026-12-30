@@ -12,6 +12,7 @@ const PART_NAMES = {
   carried_history: 'earlier messages',
   origin_line: 'sender lines',
   browser_tabs: 'open tabs',
+  server_setup: 'server setup',
   plugin_opening: 'plugins',
   plugin_context: 'plugins',
 }

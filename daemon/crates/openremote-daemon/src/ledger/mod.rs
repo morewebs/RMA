@@ -29,7 +29,7 @@ mod record;
 pub mod routes;
 
 pub use owed::Owed;
-pub use parts::{Due, Kind, Part, briefed_bot, inside, own_words, tags};
+pub use parts::{Due, Kind, Part, SERVER_SETUP, briefed_bot, inside, own_words, tags};
 pub use record::Reason;
 use record::Record;
 
@@ -268,6 +268,7 @@ impl Ledger {
         parts.extend(origin.map(|o| Part::once(Kind::OriginLine, origin_line(o))));
         if takes.tools {
             parts.extend(self.source(id, Kind::BrowserTabs, takes));
+            parts.extend(self.source(id, Kind::ServerSetup, takes));
         }
         parts.extend(context);
         let written = parts.iter().filter(|part| part.due.is_some());

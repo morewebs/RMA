@@ -9,6 +9,8 @@ struct Desk {
     brief: Mutex<Option<String>>,
     tabs: Mutex<Option<String>>,
     answers: Mutex<Option<String>>,
+    /// Chats may add servers.
+    servers: Mutex<bool>,
     /// The parts it heard had reached the agent.
     reached: Mutex<Vec<&'static str>>,
     /// The parts it heard had not.
@@ -23,6 +25,7 @@ impl Sources for Desk {
             Kind::BotBrief => self.brief.lock().unwrap().clone()?,
             Kind::BrowserTabs => self.tabs.lock().unwrap().clone()?,
             Kind::BotAnswers => self.answers.lock().unwrap().clone()?,
+            Kind::ServerSetup if *self.servers.lock().unwrap() => SERVER_SETUP.into(),
             _ => return None,
         };
         let mark = json!(text);
@@ -537,4 +540,37 @@ fn what_one_message_can_carry() {
     store.set_carry_transcript(&chat.id, None, false).unwrap();
     drop(store);
     assert_eq!(chat.send("hi"), "hi");
+}
+
+#[test]
+fn server_hint_is_opt_in_and_once() {
+    let chat = fixture();
+    assert!(!chat.send("one").contains("<servers>"));
+    *chat.desk.servers.lock().unwrap() = true;
+    assert_eq!(chat.send("/help"), "/help");
+    let takes = Takes {
+        tools: false,
+        argv: false,
+    };
+    let bare = chat.ledger.compose(&chat.id, "x", None, takes, vec![]);
+    assert!(!bare.text.contains("<servers>"), "its App has no tools");
+    drop(bare);
+    assert_eq!(chat.send("two"), format!("two\n\n{SERVER_SETUP}"));
+    assert_eq!(chat.send("three"), "three");
+    // The App may have dropped it, and a fresh conversation never had it.
+    chat.ledger.compacted(&chat.id);
+    assert!(chat.send("four").contains(SERVER_SETUP));
+    chat.send("/clear");
+    assert!(chat.send("five").contains(SERVER_SETUP));
+}
+
+#[test]
+fn failed_send_does_not_spend_hint() {
+    let chat = fixture();
+    *chat.desk.servers.lock().unwrap() = true;
+    let lost = chat.compose("one");
+    assert!(lost.text.contains(SERVER_SETUP));
+    drop(lost);
+    assert!(chat.send("two").contains(SERVER_SETUP));
+    assert!(!chat.send("three").contains(SERVER_SETUP));
 }

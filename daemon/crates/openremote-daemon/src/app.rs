@@ -20,7 +20,7 @@ use crate::bots::{
     HandoffDispatchResult, RunOf, ScheduledTurnRequest, WebhookTurnRequest,
 };
 use crate::http;
-use crate::ledger::{Fresh, Kind, Sources};
+use crate::ledger::{Fresh, Kind, SERVER_SETUP, Sources};
 use crate::registry::{self, HarnessRegistry};
 use crate::supervisor::{BotSessionOptions, Supervisor, SupervisorError};
 
@@ -130,8 +130,8 @@ pub struct AppOptions {
     pub cloud: openremote_cloud::CloudConfig,
 }
 
-/// The parts of a message that only the whole app can write: the bot brief
-/// and the browser's open tabs.
+/// The parts of a message that only the whole app can write: the bot brief,
+/// the browser's open tabs and how to add a server.
 struct ChatSources(Weak<App>);
 
 impl Sources for ChatSources {
@@ -148,6 +148,13 @@ impl Sources for ChatSources {
             Kind::BotAnswers => app.bot_answers(id, told),
             Kind::BrowserTabs if !app.supervisor.agent_context().tab_notes => None,
             Kind::BrowserTabs => app.browser.tabs_note(app.browser_in_play(id), told),
+            Kind::ServerSetup => {
+                let new = told.is_none() && app.supervisor.offers_server_setup(id);
+                new.then(|| Fresh {
+                    text: SERVER_SETUP.into(),
+                    mark: serde_json::json!(1),
+                })
+            }
             _ => None,
         }
     }
@@ -2257,6 +2264,53 @@ mod tests {
         app.bots.store.soft_delete_bot("ops-bot").unwrap();
         assert!(fresh(None).is_none());
 
+        drop(app);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Off by default, and then for the user's own chats alone, once each.
+    #[tokio::test]
+    async fn only_a_chat_that_may_add_servers_is_told_how() {
+        let (app, dir, id) = app_with_notes(&[]).await;
+        let bin = tempfile::tempdir().unwrap();
+        let cli = if cfg!(windows) {
+            "rma-cli.exe"
+        } else {
+            "rma-cli"
+        };
+        std::fs::write(bin.path().join(cli), "").unwrap();
+        app.supervisor
+            .set_controls(bin.path().join("openremote-daemon"), 1);
+        let worker = SessionId::new();
+        let session: openremote_core::Session = serde_json::from_value(serde_json::json!({
+            "id": worker, "harness": "claude", "status": "idle",
+            "created_at": 1, "updated_at": 1, "next_turn": 0,
+            "parent": { "chat": id, "depth": 1, "brief": "", "spawned_at": 1 },
+        }))
+        .unwrap();
+        crate::supervisor::lock_recovering(&app.store)
+            .append(
+                worker,
+                openremote_core::EventPayload::SessionCreated { session },
+            )
+            .unwrap();
+
+        let sources = ChatSources(Arc::downgrade(&app));
+        let fresh = |chat: &SessionId, told: Option<&Value>| {
+            sources.fresh(chat, &Kind::ServerSetup, told, true)
+        };
+        assert!(fresh(&id, None).is_none(), "off until someone turns it on");
+        let mut context = app.supervisor.agent_context();
+        context.add_servers = true;
+        app.supervisor.set_agent_context(context).unwrap();
+        let hint = fresh(&id, None).expect("told how");
+        assert_eq!(hint.text, SERVER_SETUP);
+        assert!(fresh(&id, Some(&hint.mark)).is_none());
+        assert!(fresh(&worker, None).is_none());
+        app.supervisor
+            .set_integration_level(openremote_core::IntegrationLevel::Direct)
+            .unwrap();
+        assert!(fresh(&id, None).is_none(), "direct is direct");
         drop(app);
         let _ = std::fs::remove_dir_all(dir);
     }

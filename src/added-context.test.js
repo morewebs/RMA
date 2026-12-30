@@ -34,6 +34,11 @@ test('what the conversation holds now is counted, in tokens, largest first', () 
   assert.equal(addedTokens(rows), 3710)
 })
 
+test('how to add a server has a name of its own', () => {
+  const now = { conversation: { parts: [{ part: 'server_setup', chars: 44 }], tool_results: 0 } }
+  assert.deepEqual(addedRows(now), [['server setup', 11]])
+})
+
 test('a daemon that does not say is not read as nothing added', () => {
   for (const answer of [null, undefined, {}, { conversation: null }, { error: 'not found' }]) {
     assert.equal(addedRows(answer), null)

@@ -153,6 +153,14 @@ jobs:
       - name: runtime MCP prompt token budget
         if: runner.os == 'Linux'
         run: cargo test --locked -p openremote-daemon --lib what_a_chat_pays -- --nocapture
+      - name: what the hint on adding servers costs, in real tokens
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/tokens"
+          "$RUNNER_TEMP/tokens/bin/pip" install --quiet tiktoken==0.14.0
+          "$RUNNER_TEMP/tokens/bin/python" scripts/hint-tokens.py
       # Every failure in one run, not only those of the first crate that has one.
       - run: cargo test --locked --no-fail-fast
 
@@ -297,7 +305,7 @@ jobs:
           exe=""
           case "$triple" in *windows-msvc) exe=".exe" ;; esac
           mkdir -p binaries
-          touch "binaries/openremote-daemon-$triple$exe"
+          touch "binaries/openremote-daemon-$triple$exe" "binaries/rma-cli-$triple$exe"
       - if: runner.os == 'Linux'
         working-directory: src-tauri
         run: cargo fmt --all --check
@@ -337,7 +345,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rm -f src-tauri/binaries/openremote-daemon-*
+          rm -f src-tauri/binaries/openremote-daemon-* src-tauri/binaries/rma-cli-*
           OR_RELEASE=1 node scripts/sync-daemon.mjs
       # The one config this build is given: the stable config with the nightly
       # overlay and the nightly version on top. It lives under target/, which
@@ -601,7 +609,7 @@ jobs:
           set -euo pipefail
           triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
           mkdir -p src-tauri/binaries
-          touch "src-tauri/binaries/openremote-daemon-$triple"
+          touch "src-tauri/binaries/openremote-daemon-$triple" "src-tauri/binaries/rma-cli-$triple"
       - name: compile native library (${{ matrix.target }})
         run: |
           set -euo pipefail
@@ -688,7 +696,7 @@ jobs:
           set -euo pipefail
           triple="$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')"
           mkdir -p src-tauri/binaries
-          touch "src-tauri/binaries/openremote-daemon-$triple"
+          touch "src-tauri/binaries/openremote-daemon-$triple" "src-tauri/binaries/rma-cli-$triple"
       # keystore.properties names the key for the gradle build
       # (gitignored); the store path is relative to the app module.
       - name: stage the release signing key

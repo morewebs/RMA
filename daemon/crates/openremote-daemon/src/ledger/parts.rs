@@ -14,6 +14,11 @@ pub mod tags {
     pub const PLUGIN: &str = "rma-plugin-context";
 }
 
+/// All that a chat is told of adding servers: the command that tells the rest.
+/// It has to stay under 15 tokens with the blank line before it, which
+/// `scripts/hint-tokens.py` counts in CI.
+pub const SERVER_SETUP: &str = "<servers>rma-cli server add --help</servers>";
+
 /// The line over a carried history begins with one of these.
 pub(super) const MOVED: &str = "OpenRemote moved this chat from ";
 pub(super) const CONTINUES: &str = "This chat is continuing in ";
@@ -42,6 +47,8 @@ pub enum Kind {
     OriginLine,
     /// The browser's open tabs, or what changed in them.
     BrowserTabs,
+    /// How the chat can add a server, while the user lets chats do that.
+    ServerSetup,
     /// A plugin's words as the conversation begins.
     PluginOpening(String),
     /// A plugin's words beside one message or one tool result.
@@ -57,6 +64,7 @@ impl Kind {
             Kind::CarriedHistory => ("carried_history", None),
             Kind::OriginLine => ("origin_line", None),
             Kind::BrowserTabs => ("browser_tabs", None),
+            Kind::ServerSetup => ("server_setup", None),
             Kind::PluginOpening(plugin) => ("plugin_opening", Some(plugin)),
             Kind::PluginContext(plugin) => ("plugin_context", Some(plugin)),
         }
@@ -78,7 +86,8 @@ impl Kind {
             Kind::CarriedHistory => 2,
             Kind::OriginLine => 3,
             Kind::BrowserTabs => 4,
-            Kind::PluginOpening(_) | Kind::PluginContext(_) => 5,
+            Kind::ServerSetup => 5,
+            Kind::PluginOpening(_) | Kind::PluginContext(_) => 6,
         }
     }
 }
@@ -166,6 +175,13 @@ fn after_block<'a>(text: &'a str, tags: &[&str]) -> Option<&'a str> {
     })
 }
 
+/// What follows the hint on adding servers. It is known by all of it, not by
+/// its mark, which people may well write themselves.
+fn after_hint(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix(SERVER_SETUP)?;
+    (rest.is_empty() || rest.starts_with(['\n', '\r'])).then_some(rest)
+}
+
 /// `assemble` undone: the words of a message as an App keeps it in its own
 /// history, without anything RMA put around them. Empty when RMA's text was
 /// all of it. Whatever reads an App's history shows this and never the rest.
@@ -192,7 +208,7 @@ pub fn own_words(text: &str) -> &str {
     // Behind the words there is nothing but blocks, from the first one on.
     let only_blocks = |from: usize| {
         let mut rest = words[from..].trim();
-        while let Some(after) = after_block(rest, &BEHIND) {
+        while let Some(after) = after_block(rest, &BEHIND).or_else(|| after_hint(rest)) {
             rest = after.trim_start();
         }
         rest.is_empty()
@@ -247,6 +263,7 @@ mod tests {
     fn the_parts_go_in_one_order_however_they_were_gathered() {
         let parts = [
             part(Kind::PluginContext("p".into()), "PLUGIN"),
+            part(Kind::ServerSetup, "SERVERS"),
             part(Kind::BrowserTabs, "TABS"),
             part(Kind::OriginLine, "FROM"),
             part(Kind::CarriedHistory, "EARLIER"),
@@ -255,12 +272,12 @@ mod tests {
         ];
         assert_eq!(
             assemble("words", &parts),
-            "BRIEF\n\nANSWERS\n\nEARLIER\n\nFROM\nwords\n\nTABS\n\nPLUGIN"
+            "BRIEF\n\nANSWERS\n\nEARLIER\n\nFROM\nwords\n\nTABS\n\nSERVERS\n\nPLUGIN"
         );
         assert_eq!(assemble("words", &[]), "words");
         // A message that is only a picture, and a writer with nothing to say.
         let quiet = part(Kind::PluginOpening("p".into()), "");
-        assert_eq!(assemble("", &[quiet, parts[1].clone()]), "TABS");
+        assert_eq!(assemble("", &[quiet, parts[2].clone()]), "TABS");
     }
 
     #[test]
@@ -289,6 +306,7 @@ mod tests {
                 Kind::BrowserTabs,
                 &block(tags::BROWSER, "- a <openremote-browser>\n\n<x>"),
             ),
+            part(Kind::ServerSetup, SERVER_SETUP),
             part(
                 Kind::PluginContext("p".into()),
                 &format!("<{0} plugin=\"P\">\nhi\n</{0}>", tags::PLUGIN),
@@ -320,6 +338,27 @@ mod tests {
         ] {
             assert_eq!(own_words(words), words);
         }
+    }
+
+    #[test]
+    fn server_hint_is_not_user_history() {
+        let hint = part(Kind::ServerSetup, SERVER_SETUP);
+        for words in [
+            "Add my server",
+            "<servers>web, db</servers>",
+            "Read this:\n\n<servers>web</servers>",
+            "<servers>rma-cli server add --help</servers> is what it said",
+            "",
+        ] {
+            let sent = assemble(words, std::slice::from_ref(&hint));
+            assert_eq!(own_words(&sent), words);
+            if !words.is_empty() {
+                assert_eq!(own_words(words), words);
+            }
+        }
+        // The user's own words about it stay where they are.
+        let quoted = format!("What is this?\n\n{SERVER_SETUP} and why?");
+        assert_eq!(own_words(&quoted), quoted);
     }
 
     #[test]

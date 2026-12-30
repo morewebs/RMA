@@ -1415,6 +1415,46 @@ fn the_cli_folder_joins_the_end_of_path_once() {
     );
 }
 
+#[test]
+fn no_hint_without_matching_cli() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = |name: &str| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    };
+    let (ours, users, empty) = (folder("ours"), folder("users"), folder("empty"));
+    let path = |folders: &[&std::path::PathBuf]| std::env::join_paths(folders).unwrap();
+    let users_path = path(&[&empty, &users]);
+
+    assert!(
+        !finds_our_cli(Some(&users_path), &ours),
+        "none came with this RMA"
+    );
+    std::fs::write(ours.join(CLI_NAME), "ours").unwrap();
+    assert!(finds_our_cli(Some(&users_path), &ours));
+    assert!(finds_our_cli(None, &ours));
+
+    // Another one of that name comes first, unless ours is before it.
+    let shadows: &[&str] = if cfg!(windows) {
+        &["rma-cli.cmd", "rma-cli.ps1", "rma-cli.exe", "rma-cli"]
+    } else {
+        &["rma-cli"]
+    };
+    for name in shadows {
+        let other = users.join(name);
+        std::fs::write(&other, "another").unwrap();
+        assert!(!finds_our_cli(Some(&users_path), &ours), "{name}");
+        assert!(finds_our_cli(Some(&path(&[&ours, &users])), &ours));
+        std::fs::remove_file(other).unwrap();
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(ours.join(CLI_NAME), users.join(CLI_NAME)).unwrap();
+        assert!(finds_our_cli(Some(&users_path), &ours), "a link to ours");
+    }
+}
+
 #[tokio::test]
 async fn recap_counts_the_local_publish_path_not_replicated_events() {
     use axum::{
