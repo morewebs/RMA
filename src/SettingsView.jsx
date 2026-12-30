@@ -36,6 +36,7 @@ import Archived from './settings-pages/Archived.jsx'
 import OutsideChats from './settings-pages/OutsideChats.jsx'
 import Apps from './settings-pages/Apps.jsx'
 import Agents from './settings-pages/Agents.jsx'
+import Context from './settings-pages/Context.jsx'
 import Browser from './settings-pages/Browser.jsx'
 import BrowserData from './settings-pages/BrowserData.jsx'
 import Diagnostics from './settings-pages/Diagnostics.jsx'
@@ -462,6 +463,8 @@ export default function SettingsView({
             >
               {pluginsControl ?? <PluginSettings onBrowse={onBrowsePlugins} />}
             </Page>
+
+            {sectionIds.has('context') && <Context />}
 
             {sectionIds.has('browser') && <Browser />}
             {sectionIds.has('browser-data') && <BrowserData />}

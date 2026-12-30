@@ -169,8 +169,8 @@ test('desktop-only settings are not listed on phone or web', () => {
 
 test('both layouts share the same destinations without exposing empty categories', () => {
   const desktop = visibleSettingGroups(false)
-  assert.deepEqual(desktop.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'island', 'focus', 'keyboard', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'browser', 'machine-mcp', 'connected-apps', 'support'])
-  assert.deepEqual(desktop.map(({ label }) => label), ['Account', 'Appearance', 'Sidebar', 'Startup & window', 'Notifications', 'Island', 'Focus timer', 'Keyboard shortcuts', 'Chats & projects', 'Apps', 'Worker chats', 'Models', 'MCP servers', 'Plugins', 'Browser', 'Other assistants', 'Connected apps', 'About'])
+  assert.deepEqual(desktop.map(({ id }) => id), ['account', 'preferences', 'sidebar', 'startup', 'notifications', 'island', 'focus', 'keyboard', 'projects', 'integrations', 'agents', 'models', 'mcp-servers', 'plugins', 'context', 'browser', 'machine-mcp', 'connected-apps', 'support'])
+  assert.deepEqual(desktop.map(({ label }) => label), ['Account', 'Appearance', 'Sidebar', 'Startup & window', 'Notifications', 'Island', 'Focus timer', 'Keyboard shortcuts', 'Chats & projects', 'Apps', 'Worker chats', 'Models', 'MCP servers', 'Plugins', 'Context', 'Browser', 'Other assistants', 'Connected apps', 'About'])
   assert.deepEqual([...new Set(desktop.map(({ rail }) => rail))], ['General', 'Chats and Apps', 'RMA'])
   assert.deepEqual(desktop.flatMap(({ sections }) => sections), SECTIONS)
   const phone = visibleSettingGroups(true)
@@ -215,6 +215,25 @@ test('only parts a person looks for together share a page, and every page is und
       assert.equal(own.length, 1, `${group.label} holds ${own.map(({ label }) => label).join(' and ')}`)
       assert.equal(own[0].label, group.label, 'the tab and its page share a name')
     }
+  }
+})
+
+test('what RMA adds to chats is found by the words for it, on the desktop alone', () => {
+  for (const [query, key] of [
+    ['context', 'context'],
+    ['ssh', 'context-add-servers'],
+    ['add servers', 'context-add-servers'],
+    ['plugin instructions', 'context-plugin-instructions'],
+    ['open tab notes', 'context-tab-notes'],
+  ]) {
+    const found = searchSettings(query, SETTINGS_ENTRIES)
+    assert.equal(found[0].section, 'context', query)
+    assert.ok(key === 'context' || found[0].key === key, query)
+  }
+  assert.ok(searchSettings('open tabs', SETTINGS_ENTRIES).some((entry) => entry.key === 'context-tab-notes'))
+  assert.ok(searchSettings('servers', SETTINGS_ENTRIES).some((entry) => entry.key === 'context-add-servers'))
+  for (const where of [visibleSections(true), visibleSections(false, { web: true })]) {
+    assert.ok(!where.some(({ id }) => id === 'context'))
   }
 })
 

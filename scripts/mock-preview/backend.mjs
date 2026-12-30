@@ -125,6 +125,8 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
   let machineProjects = {}
   let scenario, sessions, projects, agentSettings, appSettings, acpApps, pairedPhones, pairingInvite, teams, joined = []
   let recap, apps, dictation, integrationLevel
+  const AGENT_CONTEXT = { tab_notes: true, plugin_instructions: true, add_servers: false }
+  let agentContext = AGENT_CONTEXT
   let cloudSigningIn
   let usageOut = false
   let usageKind = 'usage'
@@ -439,6 +441,7 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
       freehand: { primary_path: 'config.toml', settings: { connections: {} } },
     }
     integrationLevel = 'standard'
+    agentContext = AGENT_CONTEXT
     agentSettings = { harnesses: [], tools: true, max_depth: 2, max_children: 4, max_live: 8, permissions: {}, machines: { 'hetzner-1': true, 'gpu-box': true } }
     for (const chat of sessions) {
       if (next === 'showcase') continue
@@ -783,6 +786,10 @@ export function createMockBackend({ scenario: first = 'default', ...timing } = {
         // As the daemon does: the retired level is Standard.
         if (method === 'PUT') integrationLevel = body.integration_level === 'direct' ? 'direct' : 'standard'
         return reply(res, { integration_level: integrationLevel, chat_app_switch: integrationLevel !== 'direct' })
+      }
+      if (path === '/agent-context') {
+        if (method === 'PUT') agentContext = body
+        return reply(res, { current: agentContext, defaults: AGENT_CONTEXT })
       }
       if (path === '/native-chats/search' && method === 'GET') {
         const { body: answer, status } = await mockSearch.answer(url.searchParams, { other: true })

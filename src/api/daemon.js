@@ -523,6 +523,15 @@ export class DaemonApi {
     return this.call('PUT', '/integration-mode', { integration_level })
   }
 
+  // What RMA adds to the chats on this computer: `{ current, defaults }`.
+  agentContext() {
+    return this.call('GET', '/agent-context')
+  }
+
+  setAgentContext(current) {
+    return this.call('PUT', '/agent-context', current)
+  }
+
   nativeChats(params = {}, { signal } = {}) {
     const search = new URLSearchParams(Object.entries(params).filter(([, value]) => value != null))
     return this.call('GET', '/native-chats?' + search, undefined, { signal })
