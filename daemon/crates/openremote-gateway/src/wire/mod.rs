@@ -9,6 +9,7 @@
 //! The upstream request always asks for a stream. For an App that asked for a
 //! whole answer, see [`Reply::wants_stream`] and [`collect`].
 
+mod agents;
 mod chat_in;
 mod chat_out;
 pub mod collect;
@@ -178,7 +179,7 @@ impl Part {
     /// conversation each turn, so refusing one old attachment would fail every
     /// later request. The model reads the note and can say so.
     fn note(what: &str) -> Self {
-        Self::Text(format!("[RMA could not pass on {what}]"))
+        Self::Text(note(what))
     }
 
     fn pdf(name: Option<&str>, data: String) -> Self {
@@ -197,6 +198,10 @@ impl Part {
             part => part,
         }
     }
+}
+
+fn note(what: &str) -> String {
+    format!("[RMA could not pass on {what}]")
 }
 
 fn new_id(prefix: &str) -> String {

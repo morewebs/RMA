@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::messages_to_responses::whole_event;
 use super::responses_to_chat::refuse_stored_state;
-use super::{Reply, SseEvent, ToolNames, Translated, Translator, UpstreamError, WireError};
+use super::{Reply, SseEvent, ToolNames, Translated, Translator, UpstreamError, WireError, agents};
 
 /// The group for tools the App sent on their own. The plan only takes function
 /// and custom tools inside a namespace.
@@ -36,6 +36,7 @@ const NOT_ACCEPTED: [&str; 16] = [
 /// [`super::messages_to_responses::request`].
 pub fn prepare(mut body: Value) -> Result<Translated, WireError> {
     refuse_stored_state(&body)?;
+    agents::open_request(&mut body);
     let reply = Reply::new(&body, ToolNames::default());
     let Some(fields) = body.as_object_mut() else {
         return Err(WireError::invalid("The request is not a JSON object."));
@@ -168,6 +169,7 @@ impl Stream {
 }
 
 fn restore(item: &mut Value) {
+    agents::open_call(item);
     if is_call(item) && item["namespace"] == GROUP {
         if let Some(fields) = item.as_object_mut() {
             fields.remove("namespace");

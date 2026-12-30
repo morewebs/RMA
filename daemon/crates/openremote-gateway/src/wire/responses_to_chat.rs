@@ -9,11 +9,12 @@ use super::chat_out::{self, ChatHistory};
 use super::usage::Tokens;
 use super::{
     ModelLimits, Part, Reply, SseEvent, ToolKind, ToolNames, Translated, Translator, UpstreamError,
-    WireError, new_id,
+    WireError, agents, new_id,
 };
 
-pub fn request(body: Value, model: &ModelLimits) -> Result<Translated, WireError> {
+pub fn request(mut body: Value, model: &ModelLimits) -> Result<Translated, WireError> {
     refuse_stored_state(&body)?;
+    agents::open_request(&mut body);
     let mut names = ToolNames::default();
     let mut tools = Vec::new();
     add_tools(&mut tools, &mut names, None, &body["tools"])?;
@@ -411,6 +412,7 @@ impl Stream {
         if let Some(space) = tool.namespace {
             item["namespace"] = json!(space);
         }
+        agents::open_call(&mut item);
         item[field] = json!("");
         self.emit(json!({"type":"response.output_item.added","output_index":index,"item":item}));
         self.emit(json!({"type":format!("{events}.delta"),"item_id":id,

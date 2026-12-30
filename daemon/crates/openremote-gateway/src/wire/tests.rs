@@ -904,6 +904,70 @@ fn claude_code_on_a_plan() {
     );
 }
 
+// Messages between Codex's agents
+
+/// A request from Codex after it used a subagent. `payload` is the text as
+/// Codex filed it.
+fn with_agents(payload: &str) -> Value {
+    let spawn = json!({"type":"function","name":"spawn_agent","parameters":{"type":"object",
+        "properties":{"message":{"type":"string","encrypted":true},
+            "encrypted":{"type":"boolean","default":true}}}});
+    let group = json!([{"type":"namespace","name":"collaboration","tools":[spawn]}]);
+    json!({"model":"g","stream":true,"tools":group,"input":[
+        {"type":"additional_tools","role":"developer","tools":group},
+        {"type":"message","role":"user","content":[{"type":"input_text","text":"go"}]},
+        {"type":"agent_message","id":"amsg_1","author":"/root","recipient":"/root/a","content":[
+            {"type":"input_text","text":"Payload:\n"},
+            {"type":"encrypted_content","encrypted_content":payload}]}
+    ]})
+}
+
+#[test]
+fn a_plan_gets_messages_between_agents_as_ordinary_ones() {
+    let out = plan::prepare(with_agents("Read the notes")).unwrap().body;
+    assert_eq!(
+        out["input"][2],
+        json!({"type":"message","role":"user","content":[
+            {"type":"input_text","text":"Payload:\n"},
+            {"type":"input_text","text":"Read the notes"}]})
+    );
+    for tools in [&out["tools"], &out["input"][0]["tools"]] {
+        let fields = &tools[0]["tools"][0]["parameters"]["properties"];
+        assert_eq!(fields["message"], json!({"type":"string"}));
+        // The tool's own argument of that name stays.
+        assert_eq!(
+            fields["encrypted"],
+            json!({"type":"boolean","default":true})
+        );
+    }
+}
+
+#[test]
+fn a_sealed_message_from_an_older_turn_does_not_stop_the_chat() {
+    let out = plan::prepare(with_agents("gAAAAABrNKuy8M2pfpS5")).unwrap();
+    let text = out.body["input"][2]["content"][1]["text"].as_str().unwrap();
+    assert!(text.starts_with("[RMA could not pass on"), "{text}");
+    assert!(!out.body.to_string().contains("gAAAA"));
+}
+
+#[test]
+fn a_chat_server_gets_the_text_between_agents() {
+    let out = responses_to_chat::request(with_agents("Read the notes"), &limits()).unwrap();
+    let messages = out.body["messages"].to_string();
+    assert!(messages.contains("Read the notes"), "{messages}");
+    assert!(!messages.contains("could not pass on"), "{messages}");
+}
+
+#[test]
+fn codex_is_told_that_a_call_is_not_sealed() {
+    let call = json!({"type":"function_call","name":"spawn_agent","namespace":"collaboration"});
+    let done = json!({"type":"response.output_item.done","item":call});
+    let out = run(&mut plan::Stream::new(), vec![SseEvent::typed(&done)]);
+    let item = &out[0].json().unwrap()["item"];
+    assert_eq!(item["encrypted_function_args"], json!([]));
+    assert_eq!(item["namespace"], "collaboration");
+}
+
 // Errors
 
 #[test]
