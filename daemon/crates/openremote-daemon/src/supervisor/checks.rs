@@ -15,6 +15,13 @@ const HOLD: Duration = Duration::from_millis(1500);
 /// Only files are looked at.
 const LOOK_EVERY: Duration = Duration::from_secs(15);
 
+/// How long after each silence Codex is asked again.
+const CODEX_AGAIN: [Duration; 3] = [
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(120),
+];
+
 /// The last look for Apps installed since the last check.
 #[derive(Default)]
 pub(super) struct AppLook {
@@ -32,7 +39,7 @@ const CONFIRM_BOUND: Duration = Duration::from_secs(35);
 impl Supervisor {
     /// Ask the Apps about themselves in the background, the one last used
     /// first. The registry this supervisor was built with stands until then.
-    pub(crate) fn start_app_checks(self: &Arc<Self>, found: Found) {
+    pub(crate) fn start_app_checks(self: &Arc<Self>, mut found: Found) {
         let ticket = self.check_ticket();
         let (known, complete) = {
             let registry = self.registry.read().expect("registry lock");
@@ -62,7 +69,7 @@ impl Supervisor {
             if complete {
                 tokio::time::sleep(HOLD).await;
             }
-            let checks = app_checks::run(
+            let mut checks = app_checks::run(
                 &found,
                 known,
                 recent.as_deref(),
@@ -75,10 +82,14 @@ impl Supervisor {
                 },
             )
             .await;
-            drop(checks);
+            let moved = app_checks::leave_refused_codex(&mut found, &mut checks).await;
             if let Some(supervisor) = this.upgrade() {
+                if moved {
+                    supervisor.put_registry(HarnessRegistry::build(&found, &checks), ticket);
+                }
                 supervisor.remember_checks(ticket);
                 supervisor.check_codex_login();
+                supervisor.ask_codex_later(&CODEX_AGAIN);
             }
         });
         *lock_recovering(&self.check_task) = Some(task);
@@ -86,10 +97,12 @@ impl Supervisor {
 
     /// Stop the background checks and the programs they started.
     pub(super) async fn stop_app_checks(&self) {
-        let task = lock_recovering(&self.check_task).take();
-        if let Some(task) = task {
-            task.abort();
-            let _ = task.await;
+        for task in [&self.check_task, &self.codex_again] {
+            let task = lock_recovering(task).take();
+            if let Some(task) = task {
+                task.abort();
+                let _ = task.await;
+            }
         }
     }
 
@@ -290,6 +303,8 @@ impl Supervisor {
     /// Ask every App about itself again, for a user who changed something
     /// outside RMA.
     pub(crate) async fn check_apps(&self) {
+        // What the user changed may be that a Codex can start now.
+        openremote_codex::try_all_again();
         self.check_again(false).await;
     }
 
@@ -297,11 +312,69 @@ impl Supervisor {
         let ticket = self.check_ticket();
         let (mut found, known) = self.look();
         found.start_wsl = start_wsl;
-        let fresh = HarnessRegistry::probe_found(&found, known).await;
+        let mut checks = app_checks::run(&found, known, None, usize::MAX, None, |_| {}).await;
+        app_checks::leave_refused_codex(&mut found, &mut checks).await;
+        let fresh = HarnessRegistry::build(&found, &checks);
         if self.put_registry(fresh, ticket) {
             self.remember_checks(ticket);
             self.check_codex_login();
+            self.ask_codex_later(&CODEX_AGAIN);
         }
+    }
+
+    /// Ask a Codex that gave no answer again, behind the user, until it has.
+    /// The check that just ended replaces an earlier one's plan to do so.
+    fn ask_codex_later(&self, waits: &'static [Duration]) {
+        let mut again = lock_recovering(&self.codex_again);
+        if let Some(earlier) = again.take() {
+            earlier.abort();
+        }
+        if self.is_leaving() || !self.codex_is_silent() {
+            return;
+        }
+        let this = self.this.clone();
+        *again = Some(tokio::spawn(async move {
+            for wait in waits {
+                tokio::time::sleep(*wait).await;
+                let Some(supervisor) = this.upgrade() else {
+                    return;
+                };
+                if supervisor.is_leaving() || !supervisor.codex_is_silent() {
+                    return;
+                }
+                let stamp = supervisor.registry.read().expect("registry lock").stamp;
+                let (found, _) = supervisor.look();
+                if !found.codex.is_available() {
+                    return;
+                }
+                let facts = app_checks::ask_codex_alone(&found).await;
+                if supervisor.put_codex_answer(&found, facts, stamp) {
+                    supervisor.remember_checks(stamp);
+                }
+            }
+        }));
+    }
+
+    fn codex_is_silent(&self) -> bool {
+        self.registry
+            .read()
+            .expect("registry lock")
+            .codex_is_silent()
+    }
+
+    /// Add what Codex alone said to the check it was missing from. A check
+    /// that ended meanwhile knows more, and one still running is not outdated
+    /// by this.
+    fn put_codex_answer(&self, found: &Found, facts: app_checks::AppFacts, stamp: u64) -> bool {
+        let mut checks = {
+            let registry = self.registry.read().expect("registry lock");
+            if registry.stamp != stamp {
+                return false;
+            }
+            registry.checks().clone()
+        };
+        checks.learn_codex(facts);
+        self.put_registry(HarnessRegistry::build(found, &checks), stamp)
     }
 
     /// What is on this machine now, and what the Apps last said.
@@ -369,6 +442,82 @@ mod tests {
         let later = supervisor.check_ticket();
         supervisor.put_registry(there(), later);
         assert!(offered());
+    }
+
+    /// A Codex that is a file and nothing more, and its silence.
+    fn silent_codex(dir: &tempfile::TempDir) -> (Found, app_checks::AppFacts) {
+        let program = dir.path().join("codex-file");
+        std::fs::write(&program, b"").unwrap();
+        let facts = app_checks::AppFacts {
+            program: program.display().to_string(),
+            asked: true,
+            ..Default::default()
+        };
+        let overrides = std::collections::HashMap::from([("codex".to_string(), program)]);
+        let mut found = Found::look(&overrides, &[], &[]);
+        // As if it had been found, not given.
+        found.overrides.clear();
+        (found, facts)
+    }
+
+    #[tokio::test]
+    async fn a_late_codex_answer_joins_its_own_check_and_no_newer_one() {
+        let (dir, supervisor) = supervisor();
+        let (found, silence) = silent_codex(&dir);
+        let first = supervisor.check_ticket();
+        let mut checks = Checks::default();
+        checks.learn_codex(silence.clone());
+        supervisor.put_registry(HarnessRegistry::build(&found, &checks), first);
+        assert!(supervisor.codex_is_silent());
+
+        let answer = app_checks::AppFacts {
+            version: Some("1.0.0".into()),
+            accounts: Some(true),
+            ..silence.clone()
+        };
+        // A check that is still running may put its own answers in later.
+        let running = supervisor.check_ticket();
+        assert!(supervisor.put_codex_answer(&found, answer.clone(), first));
+        assert!(!supervisor.codex_is_silent());
+        assert!(supervisor.put_registry(HarnessRegistry::build(&found, &checks), running));
+        // The answer to the earlier one says nothing about this one.
+        assert!(!supervisor.put_codex_answer(&found, answer, first));
+        assert!(supervisor.codex_is_silent());
+    }
+
+    #[tokio::test]
+    async fn codex_is_asked_again_only_while_it_is_silent_and_rma_stays() {
+        const NEVER: [Duration; 1] = [Duration::from_secs(3600)];
+        let (dir, supervisor) = supervisor();
+        let planned = || lock_recovering(&supervisor.codex_again).is_some();
+        supervisor.ask_codex_later(&NEVER);
+        assert!(!planned(), "nobody asked it yet");
+
+        let (found, silence) = silent_codex(&dir);
+        let mut checks = Checks::default();
+        checks.learn_codex(silence.clone());
+        let ticket = supervisor.check_ticket();
+        supervisor.put_registry(HarnessRegistry::build(&found, &checks), ticket);
+        supervisor.ask_codex_later(&NEVER);
+        assert!(planned());
+
+        let answer = app_checks::AppFacts {
+            version: Some("1.0.0".into()),
+            accounts: Some(false),
+            ..silence.clone()
+        };
+        assert!(supervisor.put_codex_answer(&found, answer, ticket));
+        supervisor.ask_codex_later(&NEVER);
+        assert!(!planned(), "a no is an answer");
+
+        let ticket = supervisor.check_ticket();
+        supervisor.put_registry(HarnessRegistry::build(&found, &checks), ticket);
+        supervisor.ask_codex_later(&NEVER);
+        assert!(planned());
+        supervisor.shutdown_all().await;
+        assert!(!planned());
+        supervisor.ask_codex_later(&NEVER);
+        assert!(!planned());
     }
 
     #[tokio::test]

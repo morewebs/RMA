@@ -35,6 +35,11 @@ const FILE: &str = "app-checks.json";
 /// longer than a version that is only shown.
 const PICK_BOUND: Duration = Duration::from_secs(30);
 
+/// How long Codex may take to say what it can sign in with: beside the other
+/// Apps, and when it is asked again alone.
+const CODEX_BOUND: Duration = Duration::from_secs(8);
+const CODEX_ALONE: Duration = Duration::from_secs(30);
+
 /// How long WSL may take to answer: while it is up, and when it has to boot.
 const WSL_UP: Duration = Duration::from_secs(4);
 const WSL_BOOT: Duration = Duration::from_secs(30);
@@ -63,6 +68,10 @@ pub struct AppFacts {
     pub using_api_key: bool,
     /// Codex: whether it can sign in to accounts RMA keeps apart.
     pub accounts: Option<bool>,
+    /// Codex: whether it was asked since RMA started. What the last run
+    /// remembered is not an answer it failed to give now.
+    #[serde(skip)]
+    pub(crate) asked: bool,
     /// A plugin's driver: whether it said its App can be used, and if not why.
     pub usable: bool,
     pub problem: Option<String>,
@@ -88,6 +97,9 @@ pub struct Checks {
     apps: BTreeMap<String, AppFacts>,
     opencode: Option<OpencodePick>,
     freehand_in_wsl: Option<WslLook>,
+    /// The Codex programs the system would not start, when another took their
+    /// place: the next start goes straight to that one.
+    codex_refused: Vec<PathBuf>,
     /// By App, the saved login its service refused for good. The App goes on
     /// calling itself signed in with it.
     refused_logins: BTreeMap<String, String>,
@@ -169,7 +181,14 @@ impl Checks {
     /// Take in one answer; false when it had nothing to say.
     fn learn(&mut self, answer: Learned) -> bool {
         match answer {
-            Learned::App(key, facts) => {
+            Learned::App(key, mut facts) => {
+                // A Codex too busy to answer is still the one that did before.
+                if key == "codex" {
+                    if let Some(known) = self.facts(&key, &facts.program) {
+                        facts.version = facts.version.or_else(|| known.version.clone());
+                        facts.accounts = facts.accounts.or(known.accounts);
+                    }
+                }
                 self.apps.insert(key, facts);
             }
             Learned::Opencode(pick, mut facts) => {
@@ -194,6 +213,18 @@ impl Checks {
             Learned::Nothing => return false,
         }
         true
+    }
+
+    /// Pass over what the last run could not start, before Apps are looked for.
+    pub fn pass_over_refused(&self) {
+        for program in &self.codex_refused {
+            openremote_codex::cannot_start(program);
+        }
+    }
+
+    /// Take in what Codex alone said ([`ask_codex_alone`]).
+    pub(crate) fn learn_codex(&mut self, facts: AppFacts) {
+        self.learn(Learned::App("codex".into(), facts));
     }
 
     /// The facts for `key`, when they are about this very program.
@@ -474,22 +505,13 @@ async fn ask_program(id: &'static str, resolution: &Resolution, fixture: bool) -
             );
         }
         "codex" => {
+            facts.asked = true;
             (facts.version, facts.signed_in, facts.accounts) = tokio::join!(
                 probe_version(resolution),
                 probe_signed_in(resolution, &["login", "status"]),
-                probe_codex_device_login(resolution, fixture),
+                probe_codex_device_login(resolution, fixture, CODEX_BOUND),
             );
-            if !fixture {
-                facts.login = openremote_codex::own_home()
-                    .and_then(|home| openremote_codex::login_mark(&home));
-            }
-            // Its "not logged in" is also what it says when its config needs
-            // no login, so Codex itself is asked before the user is.
-            if facts.signed_in == Some(false) && !fixture {
-                if let Ok(signed_in) = openremote_codex::signed_in(resolution).await {
-                    facts.signed_in = signed_in;
-                }
-            }
+            settle_codex_login(resolution, fixture, &mut facts).await;
         }
         "grok" => {
             facts.version = probe_version(resolution).await;
@@ -523,6 +545,69 @@ async fn ask_program(id: &'static str, resolution: &Resolution, fixture: bool) -
         _ => facts.version = probe_version(resolution).await,
     }
     Learned::App(id.to_string(), facts)
+}
+
+async fn settle_codex_login(resolution: &Resolution, fixture: bool, facts: &mut AppFacts) {
+    if fixture {
+        return;
+    }
+    facts.login = openremote_codex::own_home().and_then(|home| openremote_codex::login_mark(&home));
+    // Its "not logged in" is also what it says when its config needs no
+    // login, so Codex itself is asked before the user is.
+    if facts.signed_in == Some(false) {
+        if let Ok(signed_in) = openremote_codex::signed_in(resolution).await {
+            facts.signed_in = signed_in;
+        }
+    }
+}
+
+/// Ask a Codex that gave no answer once more: one question at a time, each
+/// with far longer than the first time. The first start of a new Codex can
+/// take that long while the system scans it.
+pub(crate) async fn ask_codex_alone(found: &Found) -> AppFacts {
+    let codex = &found.codex;
+    let fixture = found.is_fixture("codex");
+    let mut facts = AppFacts {
+        program: program(codex),
+        asked: true,
+        ..AppFacts::default()
+    };
+    facts.accounts = probe_codex_device_login(codex, fixture, CODEX_ALONE).await;
+    // Still silent: the other questions would only wait as long again.
+    if facts.accounts.is_none() {
+        return facts;
+    }
+    facts.version = probe_version_within(codex, CODEX_ALONE)
+        .await
+        .ok()
+        .flatten();
+    facts.signed_in = probe_signed_in(codex, &["login", "status"]).await;
+    settle_codex_login(codex, fixture, &mut facts).await;
+    facts
+}
+
+/// Go on to the next Codex while the system will not start the one found, and
+/// ask that one. True when `found` and `checks` are about another Codex now.
+pub(crate) async fn leave_refused_codex(found: &mut Found, checks: &mut Checks) -> bool {
+    let mut moved = false;
+    while let Resolution::Executable(path) = &found.codex {
+        if found.is_fixture("codex") || !openremote_codex::that_cannot_start().contains(path) {
+            break;
+        }
+        found.codex = openremote_codex::resolve_codex(None);
+        moved = true;
+        if found.codex.is_available() {
+            let facts = ask_codex_alone(found).await;
+            checks.learn_codex(facts);
+        }
+    }
+    // With no other Codex the next start tries them all once more.
+    checks.codex_refused = if found.codex.is_available() {
+        openremote_codex::that_cannot_start()
+    } else {
+        Vec::new()
+    };
+    moved
 }
 
 /// Which OpenCode to run and its version. Whether it is signed in is asked
@@ -680,6 +765,38 @@ mod tests {
         assert!(back.facts("plugin:b@m:b", "p").is_none());
         // Another program's facts are not this one's.
         assert!(back.facts("claude", "elsewhere").is_none());
+    }
+
+    #[test]
+    fn a_silent_codex_keeps_what_it_said_before() {
+        let said = |program: &str, version: Option<&str>, accounts| AppFacts {
+            program: program.into(),
+            version: version.map(str::to_owned),
+            accounts,
+            asked: true,
+            ..AppFacts::default()
+        };
+        let mut checks = Checks::default();
+        checks.learn_codex(said("p", Some("1.0.0"), Some(true)));
+        checks.learn_codex(said("p", None, None));
+        let kept = checks.facts("codex", "p").unwrap();
+        assert_eq!(kept.version.as_deref(), Some("1.0.0"));
+        assert_eq!(kept.accounts, Some(true));
+        // A real answer counts, also when it is a no.
+        checks.learn_codex(said("p", Some("0.9.0"), Some(false)));
+        let now = checks.facts("codex", "p").unwrap();
+        assert_eq!(now.version.as_deref(), Some("0.9.0"));
+        assert_eq!(now.accounts, Some(false));
+        // Another Codex has to speak for itself.
+        checks.learn_codex(said("q", None, None));
+        let other = checks.facts("codex", "q").unwrap();
+        assert_eq!((other.version.as_deref(), other.accounts), (None, None));
+
+        // After a restart it was not asked yet.
+        let dir = tempfile::tempdir().unwrap();
+        checks.remember(dir.path()).unwrap();
+        let back = Checks::remembered(dir.path());
+        assert!(!back.facts("codex", "q").unwrap().asked);
     }
 
     #[test]

@@ -38,6 +38,14 @@ export function useApps(deviceId, online) {
     const timer = setTimeout(() => setRevision((n) => n + 1), 2500)
     return () => clearTimeout(timer)
   }, [installing, answer])
+  // An App that has not answered its machine yet, or was silent, may by now.
+  const checks = rows?.map((row) => row.accounts?.check) ?? []
+  const wait = !online ? null : checks.includes('pending') ? 2500 : checks.includes('unanswered') ? 10_000 : null
+  useEffect(() => {
+    if (!wait) return undefined
+    const timer = setTimeout(() => setRevision((n) => n + 1), wait)
+    return () => clearTimeout(timer)
+  }, [wait, answer])
   return { target, rows, revision, view: answer?.view ?? null, error: answer?.error ?? null, reload: useCallback(() => setRevision((n) => n + 1), []) }
 }
 

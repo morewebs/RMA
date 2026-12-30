@@ -46,6 +46,12 @@ pub fn main_codex() {
 /// challenge, playing the role of the provider's browser flow.
 pub fn login_fixture(argv: &[String]) {
     if argv.iter().any(|arg| arg == "--help") {
+        // A Codex that cannot answer, for as long as this file is there.
+        if std::env::var_os("FIXTURE_CODEX_HELP_FAILS")
+            .is_some_and(|file| std::path::Path::new(&file).exists())
+        {
+            std::process::exit(1);
+        }
         println!("Usage: codex login\n    --device-auth");
         return;
     }

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use openremote_core::Harness;
-use openremote_core::model::PermissionWord;
+use openremote_core::model::{AccountCheck, HarnessAccounts, PermissionWord};
 use openremote_harness::{
     DriverError, DriverEvent, ModelDescriptor, Prompt, Resolution, SessionSettings, SpawnOptions,
 };
@@ -690,6 +690,9 @@ impl RegistryEntry {
     }
 }
 
+/// Said where the only Codex is one the system will not start for RMA.
+const CODEX_REFUSED: &str = "This computer doesn’t let RMA run the Codex that is on it, such as the one in the ChatGPT app. Install Codex here to use it in RMA. Your sign-in stays.";
+
 pub struct HarnessRegistry {
     entries: Vec<RegistryEntry>,
     /// The overrides this registry was probed with - an install re-probes
@@ -701,8 +704,10 @@ pub struct HarnessRegistry {
     /// Apps never asked about themselves: which program they are, whether
     /// they run, or the version their features hang on is still a guess.
     unconfirmed: HashSet<String>,
-    /// Codex was not asked yet whether it takes managed accounts.
+    /// Codex has not said whether it takes managed accounts.
     accounts_unknown: bool,
+    /// Codex was asked about itself since RMA started.
+    codex_asked: bool,
     /// What the rows were filled in from.
     checks: Checks,
     /// When the check behind this began (see `Supervisor::put_registry`).
@@ -909,6 +914,7 @@ impl HarnessRegistry {
             node_version: None,
             unconfirmed: HashSet::new(),
             accounts_unknown: false,
+            codex_asked: false,
             checks: Checks::default(),
             stamp: 0,
         }
@@ -998,7 +1004,9 @@ impl HarnessRegistry {
                 .filter(|_| resolution.is_available())
                 .cloned()
         };
-        let codex_accounts = facts("codex", &found.codex).and_then(|codex| codex.accounts);
+        let codex = facts("codex", &found.codex);
+        let codex_asked = codex.as_ref().is_some_and(|codex| codex.asked);
+        let codex_accounts = codex.and_then(|codex| codex.accounts);
         let node = facts(NODE, &found.node);
         if found.node.is_available() && node.is_none() {
             unconfirmed.insert(NODE.to_string());
@@ -1042,6 +1050,13 @@ impl HarnessRegistry {
         push("agy", "Antigravity", &found.agy);
         push(crate::kilo::ID, crate::kilo::NAME, &found.kilo);
         push("muse", "Muse Code", &found.muse);
+        // There, and of no use: without this the row would only say "Not
+        // installed" to somebody who has the ChatGPT app.
+        if !found.codex.is_available() && !openremote_codex::that_cannot_start().is_empty() {
+            for entry in entries.iter_mut().filter(|e| e.harness.id == "codex") {
+                entry.harness.problem = Some(CODEX_REFUSED.into());
+            }
+        }
         {
             let path = freehand.display_path();
             let facts = path
@@ -1216,6 +1231,7 @@ impl HarnessRegistry {
             node_version: node.and_then(|node| node.version),
             unconfirmed,
             accounts_unknown: found.codex.is_available() && codex_accounts.is_none(),
+            codex_asked,
             checks: checks.clone(),
             stamp: 0,
         };
@@ -1234,9 +1250,21 @@ impl HarnessRegistry {
                 .map(|app| {
                     let reason = self.no_accounts(app.as_ref(), harness);
                     // A Codex nobody asked yet is not promised to a console.
-                    let supported =
-                        reason.is_none() && (app.id() != "codex" || harness.app_accounts_supported);
-                    apps::describe(app.as_ref(), supported, reason)
+                    // One that was asked and said nothing is offered: only a
+                    // known no takes its sign-ins away.
+                    let check = (app.id() == "codex"
+                        && reason.is_none()
+                        && !harness.app_accounts_supported)
+                        .then_some(if self.codex_asked {
+                            AccountCheck::Unanswered
+                        } else {
+                            AccountCheck::Pending
+                        });
+                    let supported = reason.is_none() && check != Some(AccountCheck::Pending);
+                    HarnessAccounts {
+                        check,
+                        ..apps::describe(app.as_ref(), supported, reason)
+                    }
                 });
             self.entries[index].harness.app_accounts = described;
         }
@@ -1255,6 +1283,19 @@ impl HarnessRegistry {
     /// waits for the answer.
     pub fn unconfirmed(&self, id: &str) -> bool {
         self.unconfirmed.contains(id)
+    }
+
+    /// Whether Codex was asked about itself and left something unanswered. A
+    /// Codex given by path, a test's, says what it says.
+    pub(crate) fn codex_is_silent(&self) -> bool {
+        self.codex_asked
+            && !self.overrides.contains_key("codex")
+            && (self.accounts_unknown
+                || self.entries.iter().any(|entry| {
+                    entry.harness.id == "codex"
+                        && entry.harness.available
+                        && entry.harness.version.is_none()
+                }))
     }
 
     /// Whether nothing the user could notice is missing from the rows. A
@@ -1620,25 +1661,64 @@ pub(crate) async fn probe_signed_in(resolution: &Resolution, args: &[&str]) -> O
     parse_signed_in(&probe_words(resolution, args).await?)
 }
 
-/// `None` when Codex did not answer, which is not a no.
+/// `None` when Codex did not answer, which is not a no. Neither is a run that
+/// failed: an old Codex prints its help as well as a new one.
 pub(crate) async fn probe_codex_device_login(
     resolution: &Resolution,
     fixture: bool,
+    limit: std::time::Duration,
 ) -> Option<bool> {
     if fixture {
         return Some(false);
     }
-    let help = probe_words(resolution, &["login", "--help"]).await?;
-    Some(help.split_whitespace().any(|word| word == "--device-auth"))
+    let silence = match probe_output(resolution, &["login", "--help"], limit).await {
+        Ok(output) if output.status.success() => {
+            let help = both_streams(&output);
+            return Some(help.split_whitespace().any(|word| word == "--device-auth"));
+        }
+        Ok(output) => format!("it ended with {}", output.status),
+        Err(err) => {
+            if let (std::io::ErrorKind::PermissionDenied, Resolution::Executable(path)) =
+                (err.kind(), resolution)
+            {
+                openremote_codex::cannot_start(path);
+            }
+            err.to_string()
+        }
+    };
+    eprintln!(
+        "openremote-daemon: Codex did not say whether it can have accounts: {silence} ({})",
+        app_checks::program(resolution)
+    );
+    None
 }
 
 async fn probe_words(resolution: &Resolution, args: &[&str]) -> Option<String> {
+    let limit = std::time::Duration::from_secs(8);
+    let output = probe_output(resolution, args, limit).await.ok()?;
+    Some(both_streams(&output))
+}
+
+fn both_streams(output: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+/// One bounded run of the CLI. No answer in time is an error as well.
+async fn probe_output(
+    resolution: &Resolution,
+    args: &[&str],
+    limit: std::time::Duration,
+) -> std::io::Result<std::process::Output> {
     let (program, mut argv): (PathBuf, Vec<std::ffi::OsString>) = match resolution {
         Resolution::Executable(path) => (path.clone(), Vec::new()),
         Resolution::NodeScript { node, script } => {
             (node.clone(), vec![script.as_os_str().to_os_string()])
         }
-        Resolution::Unavailable => return None,
+        Resolution::Unavailable => return Err(std::io::ErrorKind::NotFound.into()),
     };
     argv.extend(args.iter().map(|arg| (*arg).into()));
     let mut command = openremote_harness::paths::app_command(&program);
@@ -1653,15 +1733,13 @@ async fn probe_words(resolution: &Resolution, args: &[&str]) -> Option<String> {
     #[cfg(windows)]
     command.creation_flags(openremote_harness::creation_flags());
     let probe = command.output();
-    let output = tokio::time::timeout(std::time::Duration::from_secs(8), probe)
-        .await
-        .ok()?
-        .ok()?;
-    Some(format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    ))
+    match tokio::time::timeout(limit, probe).await {
+        Ok(output) => output,
+        Err(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("no answer in {} seconds", limit.as_secs()),
+        )),
+    }
 }
 
 /// The harness's own status words. Anything else - a fixture's usage
@@ -2169,6 +2247,48 @@ mod tests {
                 assert!(registry.account_app(id).is_none());
             }
         }
+    }
+
+    #[test]
+    fn only_a_known_no_takes_codex_accounts_away() {
+        // Whether it takes accounts, as far as it said, and whether it was asked.
+        let row = |takes: Option<bool>, asked: bool| {
+            let mut registry = HarnessRegistry::found("codex", None);
+            registry.entries[0].harness.app_accounts_supported = takes == Some(true);
+            registry.accounts_unknown = takes.is_none();
+            registry.codex_asked = asked;
+            let registry = registry.offered_for_test();
+            let app = apps::adapter("codex").unwrap();
+            let allowed = registry.may_have_accounts(app.as_ref()).is_ok();
+            let told = registry.harnesses().remove(0).app_accounts.unwrap();
+            (serde_json::to_value(told).unwrap(), allowed)
+        };
+        let (pending, _) = row(None, false);
+        assert_eq!(pending["supported"], false);
+        assert_eq!(pending["check"], "pending");
+        let (silent, allowed) = row(None, true);
+        assert_eq!(silent["supported"], true);
+        assert_eq!(silent["check"], "unanswered");
+        assert!(allowed);
+        let (yes, allowed) = row(Some(true), true);
+        assert_eq!(yes["supported"], true);
+        assert!(yes.get("check").is_none() && allowed);
+        let (no, allowed) = row(Some(false), true);
+        assert_eq!(no["supported"], false);
+        assert_eq!(no["reason"], "Update Codex to add accounts.");
+        assert!(no.get("check").is_none() && !allowed);
+    }
+
+    #[tokio::test]
+    async fn a_codex_that_cannot_start_has_not_said_no() {
+        let limit = std::time::Duration::from_secs(30);
+        let ask = async |program: PathBuf| {
+            probe_codex_device_login(&Resolution::Executable(program), false, limit).await
+        };
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(ask(dir.path().join("codex")).await, None);
+        // This test program prints a help without the flag.
+        assert_eq!(ask(std::env::current_exe().unwrap()).await, Some(false));
     }
 
     #[test]

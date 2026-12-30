@@ -38,6 +38,8 @@ export function accountSupport(row) {
     identityChecked: told.identity_checked === true,
     models: told.models === true,
     usage: told.usage === true,
+    // `pending` until the App was asked, `unanswered` when it said nothing.
+    ...(told.check === 'pending' || told.check === 'unanswered' ? { check: told.check } : null),
   }
   if (support.signIn === 'key') {
     support.key = {
@@ -285,6 +287,16 @@ export function addAccountItems(app, { support, methods = null, here = false, ke
   }
   if (server) items.push({ id: 'server', name: 'Your own server', detail: 'Ollama, LM Studio or any address' })
   return items
+}
+
+/**
+ * What the Add button says. A server alone is named on it: the button then goes
+ * straight to the server form, which nobody expects of a plain "Add".
+ */
+export function addButton(app, items, { pending = false } = {}) {
+  if (pending) return { text: 'Add', label: `Checking ${app.name}` }
+  if (items.length === 1 && items[0].id === 'server') return { text: 'Add server', label: 'Add your own server' }
+  return { text: 'Add', label: items.length === 1 ? `Add ${items[0].name}` : `Add to ${app.name}` }
 }
 
 /**

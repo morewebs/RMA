@@ -119,6 +119,7 @@ export default function MachineAccounts({ device, online, web, here = false, pho
                 onSignIn={beginSignIn(row.id)}
                 keysHere={keysStayHere({ web, phone: isMobile, deviceId: target, thisDevice })}
                 here={hasTauri && !isMobile && !web && (target == null || target === thisDevice)}
+                onChecked={reload}
                 methods={view?.harnesses?.find((app) => app.id === row.id)?.sign_in_methods}
               />
             ) : (

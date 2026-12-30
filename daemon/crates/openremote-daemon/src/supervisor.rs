@@ -326,6 +326,8 @@ pub struct Supervisor {
     /// Apps found gone, with the last check that had begun by then.
     evicted: StdMutex<Vec<(u64, String)>>,
     check_task: StdMutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Asks a Codex that gave no answer again, later.
+    codex_again: StdMutex<Option<tokio::task::JoinHandle<()>>>,
     /// Live sign-in relays, one per harness: the console polls their view
     /// and feeds the human's answers through.
     signins: StdMutex<HashMap<String, Arc<crate::signin::SignInRun>>>,
@@ -761,6 +763,7 @@ impl Supervisor {
             check_wanted: StdMutex::new(None),
             evicted: StdMutex::new(Vec::new()),
             check_task: StdMutex::new(None),
+            codex_again: StdMutex::new(None),
             signins: StdMutex::new(HashMap::new()),
             app_accounts: crate::app_accounts::Stores::open(&data_dir),
             usage_cache: AsyncMutex::new(None),

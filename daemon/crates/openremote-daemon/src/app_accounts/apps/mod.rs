@@ -322,6 +322,7 @@ pub(crate) fn describe(
         identity_checked: app.identity_checked(),
         models: app.reports_models(),
         usage: app.reports_usage(),
+        check: None,
     }
 }
 

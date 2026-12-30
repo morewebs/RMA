@@ -592,6 +592,13 @@
     height: 44px;
   }
 }
+.dv-apps-silent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
 .dv-apps-account-help {
   margin: 12px 0 0;
   color: var(--text-2);
@@ -1167,6 +1174,10 @@
 
 .dv-apps--window .dv-apps-account-head h4 {
   font: 600 var(--type-section) var(--font-sans);
+}
+
+.dv-apps--window .dv-apps-silent {
+  margin-top: 12px;
 }
 
 .dv-apps--window .dv-apps-account-help {

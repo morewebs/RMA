@@ -9,7 +9,7 @@ import { errorCopy } from './error-copy.js'
 import { useAppAccounts } from './use-app-accounts.js'
 import { useBack } from './use-back.js'
 import {
-  CHATGPT_PLAN, CHATGPT_USAGE_URL, OWN_SIGN_IN, accountFieldError, addAccountItems, arrangeAccounts, createNamedAppAccount, moveAccount, nextAccountName, settleNewAccount,
+  CHATGPT_PLAN, CHATGPT_USAGE_URL, OWN_SIGN_IN, accountFieldError, addAccountItems, addButton, arrangeAccounts, createNamedAppAccount, moveAccount, nextAccountName, settleNewAccount,
 } from './app-accounts.js'
 import { planAccountName } from './models/connections.js'
 import { useAnchoredPicker } from './use-anchored-picker.js'
@@ -48,11 +48,13 @@ function useRowGlide(listRef, order) {
  * sign-ins. `servers` are rows from `serverRows`, opened with `onOpenServer`,
  * and `onAddServer` is there where one can be added. `providers` is what an App
  * with providers brings: `count` (null until they are read), `items` for Add,
- * `add(id)`, and `place`, which takes the element its rows go in.
+ * `add(id)`, and `place`, which takes the element its rows go in. `onChecked`
+ * reads the row again after the App was asked about itself once more.
  */
 export default function AppAccounts({
   row, deviceId, apiFor, onSignIn, revision, usage, keysHere = true, machineName = null, heading = null, known = null,
   here = false, methods = null, servers = [], onOpenServer = null, onAddServer = null, providers = null,
+  onChecked = null,
 }) {
   const managed = row.accounts?.supported === true
   const { accounts: saved, actions, error: loadError, loading, refresh } = useAppAccounts(apiFor, deviceId, managed ? row.id : null, {
@@ -241,7 +243,10 @@ export default function AppAccounts({
     else if (id === 'account' || id.startsWith('account:')) void addAccount(id.split(':')[1])
     else providers.add(id)
   }
-  const held = adding || loading || (managed && Boolean(loadError))
+  // Until the App has said what it can do, Add would only know the servers.
+  const pending = support.check === 'pending'
+  const held = pending || adding || loading || (managed && Boolean(loadError))
+  const button = addButton(row, items, { pending })
   const trigger = menus.trigger('add')
   // Its providers say who is signed in, so a line for the main account would
   // only repeat them, unless there is another account to tell it from.
@@ -252,16 +257,17 @@ export default function AppAccounts({
       <div className="dv-apps-account-head">
         {heading ?? <h4>Runs on</h4>}
         {usage && <UsageRefresh usage={usage} app={row.id} className="dv-apps-icon-button" />}
-        {items.length > 0 && (
+        {(items.length > 0 || pending) && (
           <button
             type="button"
             ref={addRef}
             className="dv-act"
-            aria-label={items.length === 1 ? `Add ${items[0].name}` : `Add to ${row.name}`}
+            aria-label={button.label}
+            title={pending ? button.label : undefined}
             disabled={held}
             {...(items.length === 1 ? { onClick: () => add(items[0].id) } : trigger)}
           >
-            <Plus size={15} weight="bold" aria-hidden="true" />Add
+            <Plus size={15} weight="bold" aria-hidden="true" />{button.text}
           </button>
         )}
         {menus.isOpen('add') && (
@@ -344,6 +350,7 @@ export default function AppAccounts({
       <p className="dv-apps-account-moved" role="status">{moved}</p>
       {loading && <p className="dv-apps-account-status" role="status">Loading accounts…</p>}
       {accountWarning && <p className="dv-apps-account-help" role="status">{accountWarning}</p>}
+      {support.check === 'unanswered' && <SilentApp name={row.name} api={here ? apiFor(deviceId) : null} onChecked={onChecked} />}
       {loadError && (
         <div className="dv-apps-account-error">
           <p className="dv-error" role="alert">{errorCopy(loadError)}</p>
@@ -352,6 +359,30 @@ export default function AppAccounts({
       )}
       {editor && <AccountEditor editor={editor} appName={row.name} onSave={save} onClose={() => setEditor(null)} />}
     </section>
+  )
+}
+
+/** The App did not answer RMA. `api` is there where it can be asked again. */
+function SilentApp({ name, api, onChecked }) {
+  const [asking, setAsking] = useState(false)
+  const [failed, setFailed] = useState(null)
+  const ask = async () => {
+    setAsking(true)
+    setFailed(null)
+    try {
+      await api.checkApps()
+      onChecked?.()
+    } catch (err) {
+      setFailed(errorCopy(err))
+    } finally {
+      setAsking(false)
+    }
+  }
+  return (
+    <div className="dv-apps-silent">
+      <p className="dv-apps-account-help" role="status">{failed ?? `${name} didn’t answer RMA’s check, so signing in may not work.`}</p>
+      {api && <button type="button" className="dv-act" disabled={asking} onClick={ask}>{asking ? 'Checking…' : 'Try again'}</button>}
+    </div>
   )
 }
 

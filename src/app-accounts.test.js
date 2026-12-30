@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DaemonApi } from './api/daemon.js'
 import {
-  accountFieldError, addAccountItems, asksForAccountChoice, nextAccountName, settleNewAccount,
+  accountFieldError, addAccountItems, addButton, asksForAccountChoice, nextAccountName, settleNewAccount,
   CHATGPT_PLAN, accountChoice, signedOutAccount, accountModels, accountScope, accountSupport, appPick, arrangeAccounts, chatAccountName,
   chatAccountNotice, chatAccountState,
   codexSignInChoices, keysStayHere, moveAccount, pickedAccountId, relayAppAccountSignIn, savedAccountChoice, savedKeyWords,
@@ -440,6 +440,34 @@ test('Add offers each way to sign in that can work here, and a server last', () 
   assert.equal(addAccountItems({ id: 'claude', name: 'Claude Code' }, { support: { supported: true } })[0].name, 'Claude Code account')
   assert.equal(addAccountItems({ id: 'pi', name: 'Pi Agent', nativeSettings: true }, { support: { supported: true } })[0].name, 'Separate account')
   assert.deepEqual(ids({ id: 'freehand', name: 'Freehand' }, { support: { supported: false }, server: true }), ['server'])
+})
+
+test('an App that gave no answer still offers its sign-ins, and one not asked yet waits', () => {
+  const codex = { id: 'codex', name: 'Codex' }
+  const methods = ['device_code', 'browser_oauth', CHATGPT_PLAN]
+  const told = (app_accounts) => accountSupport({ id: 'codex', app_accounts: { sign_in: 'codex', ...app_accounts } })
+  const add = (support) => {
+    const items = addAccountItems(codex, { support, methods, here: true, server: true })
+    return [items.map((item) => item.id), addButton(codex, items, { pending: support.check === 'pending' })]
+  }
+
+  const silent = told({ supported: true, check: 'unanswered' })
+  assert.equal(silent.check, 'unanswered')
+  assert.deepEqual(add(silent), [
+    ['account:browser_oauth', 'account:device_code', `account:${CHATGPT_PLAN}`, 'server'],
+    { text: 'Add', label: 'Add to Codex' },
+  ])
+
+  const pending = told({ supported: false, check: 'pending' })
+  assert.deepEqual(add(pending)[1], { text: 'Add', label: 'Checking Codex' })
+
+  const old = told({ supported: false, reason: 'Update Codex to add accounts.' })
+  assert.equal(old.reason, 'Update Codex to add accounts.')
+  assert.deepEqual(add(old), [['server'], { text: 'Add server', label: 'Add your own server' }])
+
+  // A machine from before this says nothing of a check, or something newer.
+  assert.equal(told({ supported: true }).check, undefined)
+  assert.equal(told({ supported: true, check: 'later' }).check, undefined)
 })
 
 test('a first sign-in that was given up leaves no account behind', async () => {

@@ -7,9 +7,45 @@
 //! 0.148.0`). Both are the same program on the same `~/.codex`.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use openremote_harness::Resolution;
-use openremote_harness::paths::{first_file, home_dir, local_app_data, npm_packages, under, which};
+use openremote_harness::paths::{home_dir, local_app_data, npm_packages, under, which, which_all};
+
+/// Programs the system would not start for RMA. Windows can let a user read
+/// the Codex in the ChatGPT app's package and still deny running it, which
+/// only trying shows.
+static CANNOT_START: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn refused() -> MutexGuard<'static, Vec<PathBuf>> {
+    CANNOT_START.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The system refused to start `program`: another Codex is used from now on.
+pub fn cannot_start(program: &Path) {
+    let mut refused = refused();
+    if !refused.iter().any(|known| known == program) {
+        refused.push(program.to_path_buf());
+    }
+}
+
+/// The programs that were refused.
+pub fn that_cannot_start() -> Vec<PathBuf> {
+    refused().clone()
+}
+
+/// Give every refused program another chance.
+pub fn try_all_again() {
+    refused().clear();
+}
+
+/// The first of `candidates` that is a file and was not refused.
+fn first_startable(candidates: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
+    let refused = that_cannot_start();
+    candidates
+        .into_iter()
+        .find(|exe| exe.is_file() && !refused.contains(exe))
+}
 
 pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
     // An override is authoritative: an injected daemon never leaks to the
@@ -25,10 +61,10 @@ pub(crate) fn resolve_impl(override_path: Option<PathBuf>) -> Resolution {
         return Resolution::Executable(exe);
     }
     let name = if cfg!(windows) { "codex.exe" } else { "codex" };
-    if let Some(exe) = which(name) {
+    if let Some(exe) = first_startable(which_all(name)) {
         return Resolution::Executable(exe);
     }
-    if let Some(exe) = first_file(installer_candidates(
+    if let Some(exe) = first_startable(installer_candidates(
         cfg!(windows),
         home_dir().as_deref(),
         local_app_data().as_deref(),
@@ -63,7 +99,7 @@ fn desktop_app() -> Option<PathBuf> {
 
 #[cfg(target_os = "macos")]
 fn desktop_app() -> Option<PathBuf> {
-    first_file(mac_candidates(Path::new("/Applications/ChatGPT.app")))
+    first_startable(mac_candidates(Path::new("/Applications/ChatGPT.app")))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -74,9 +110,11 @@ fn desktop_app() -> Option<PathBuf> {
 /// Windows may show a package's file and still refuse to open it.
 #[cfg(windows)]
 fn first_readable(candidates: Vec<PathBuf>) -> Option<PathBuf> {
-    candidates
-        .into_iter()
-        .find(|exe| std::fs::File::open(exe).is_ok())
+    first_startable(
+        candidates
+            .into_iter()
+            .filter(|exe| std::fs::File::open(exe).is_ok()),
+    )
 }
 
 /// The app's package family in the Microsoft Store.
@@ -214,6 +252,28 @@ mod tests {
         );
         assert!(desktop_copies(Some(&local.join("nothing"))).is_empty());
         std::fs::remove_dir_all(&local).unwrap();
+    }
+
+    #[test]
+    fn a_codex_that_may_not_start_is_passed_over() {
+        let dir = std::env::temp_dir().join(format!("or-codex-refused-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [app, cli] = ["app", "cli"].map(|name| dir.join(name));
+        for exe in [&app, &cli] {
+            std::fs::write(exe, b"").unwrap();
+        }
+        let pick = || first_startable([dir.join("missing"), app.clone(), cli.clone()]);
+        assert_eq!(pick().as_ref(), Some(&app));
+        cannot_start(&app);
+        cannot_start(&app);
+        let known = that_cannot_start();
+        assert_eq!(known.iter().filter(|exe| **exe == app).count(), 1);
+        assert_eq!(pick().as_ref(), Some(&cli));
+        cannot_start(&cli);
+        assert_eq!(pick(), None);
+        try_all_again();
+        assert_eq!(pick().as_ref(), Some(&app));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

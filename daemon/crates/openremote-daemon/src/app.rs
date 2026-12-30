@@ -895,8 +895,9 @@ impl App {
         // Which Apps are here is a look at files; the rest of their rows is
         // what they said last time. Asking them again can take seconds, so
         // it happens behind the user, never in front of them.
-        let found = Found::look(&registry::env_overrides(), &plugins, &acp);
         let mut known = Checks::remembered(&options.data_dir);
+        known.pass_over_refused();
+        let found = Found::look(&registry::env_overrides(), &plugins, &acp);
         known.has_accounts = crate::app_accounts::any(&options.data_dir, "codex");
         let supervisor = Supervisor::new(store.clone(), HarnessRegistry::build(&found, &known));
         let app = Self::assemble(options, store, supervisor);

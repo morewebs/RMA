@@ -237,6 +237,15 @@ export function AppsManager({
     return () => clearTimeout(timer)
   }, [deviceId, current, serverInstalling, serverUpdating])
 
+  // The machine asks an App that is still to answer by itself, so its row is
+  // read again until it has.
+  const appCheck = online ? app?.accounts?.check : null
+  useEffect(() => {
+    if (!appCheck) return
+    const timer = setTimeout(() => setRevision((n) => n + 1), appCheck === 'pending' ? 2500 : 10_000)
+    return () => clearTimeout(timer)
+  }, [appCheck, current])
+
   const install = async (harnessId, options) => {
     const machineId = current?.view?.machine?.id
     if (!machineId || installBlocked) return
@@ -799,7 +808,7 @@ function AppDetails({
       {row.installed ? <>
         <AppAccounts row={row} deviceId={deviceId} apiFor={apiFor} onSignIn={onSignIn} revision={accountRevision} usage={showUsage ? usage : null}
           keysHere={keysHere} machineName={machineName} here={here} methods={methods}
-          servers={servers} onOpenServer={onOpenServer} onAddServer={canAddServer ? () => setAddingServer(true) : null} providers={providers} />
+          servers={servers} onOpenServer={onOpenServer} onAddServer={canAddServer ? () => setAddingServer(true) : null} providers={providers} onChecked={onSaved} />
         {said && <p className="dv-apps-account-help" role="status">{said}</p>}
         {note && <p className="dv-apps-account-help">{note}</p>}
         {noAccounts && <p className="dv-apps-account-help">{noAccounts}</p>}
@@ -873,7 +882,7 @@ function AppDetails({
         </details>
       )}
       {/* Last, so that nothing moves when the machine has some. */}
-      {!managesAccounts && <KeptAccounts row={row} deviceId={deviceId} apiFor={apiFor} revision={accountRevision} />}
+      {!managesAccounts && row.accounts?.check !== 'pending' && <KeptAccounts row={row} deviceId={deviceId} apiFor={apiFor} revision={accountRevision} />}
       </div>
     </div>
   )

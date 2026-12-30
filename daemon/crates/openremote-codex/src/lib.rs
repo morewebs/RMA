@@ -31,11 +31,12 @@ pub use managed_account::{
     configure_managed_account, login_mark, managed_identity, managed_identity_from_auth, own_home,
 };
 pub use openremote_harness::{DriverError, DriverEvent, Resolution, SpawnOptions};
-pub use resolve::from_desktop_app;
+pub use resolve::{cannot_start, from_desktop_app, that_cannot_start, try_all_again};
 
 /// Find Codex. `override` wins (tests point it at the fixture agent);
 /// otherwise the one in the ChatGPT desktop app, then `codex` on PATH (the
 /// npm `codex.js` through node on Windows - the `.cmd` shim is unspawnable).
+/// One the system refused to start is passed over ([`cannot_start`]).
 pub fn resolve_codex(override_path: Option<&Path>) -> Resolution {
     resolve::resolve_impl(override_path.map(std::path::PathBuf::from))
 }

@@ -1229,14 +1229,16 @@ async fn check_harnesses(State(app): State<Arc<App>>) -> StatusCode {
 fn advertise_sign_in_methods(harnesses: &mut Value, allow_browser: bool) {
     for row in harnesses.as_array_mut().into_iter().flatten() {
         if row["id"] == "codex" && row["available"] == true {
-            // The managed-account probe checks for the CLI's --device-auth flag.
+            // Also for a Codex that was asked and gave no answer: signing in
+            // says what is wrong, where a missing choice would not.
+            let accounts = row["app_accounts"]["supported"] == true;
             let mut methods = Vec::new();
-            if row["app_accounts_supported"] == true {
+            if accounts {
                 methods.push(CodexSignInMethod::DeviceCode);
             }
             if allow_browser {
                 methods.push(CodexSignInMethod::BrowserOauth);
-                if row["app_accounts_supported"] == true && desktop_plan_supported() {
+                if accounts && desktop_plan_supported() {
                     methods.push(CodexSignInMethod::ChatgptPlan);
                 }
             }
