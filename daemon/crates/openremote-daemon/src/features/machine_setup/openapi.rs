@@ -51,6 +51,27 @@ pub(super) fn paths() -> Value {
         })
     };
     let gone = || refusal("No longer being set up");
+    let chat = || {
+        json!({
+            "name": "chat", "in": "path", "required": true,
+            "schema": { "type": "string", "format": "uuid" }
+        })
+    };
+    let of_a_chat = || {
+        answer(
+            "The run",
+            json!({
+                "type": "object", "required": ["id", "host", "state"],
+                "properties": {
+                    "id": { "type": "string", "format": "uuid" },
+                    "host": { "type": "string" },
+                    "state": { "type": "string" },
+                    "problem": { "type": "string" },
+                    "device_id": { "type": "string", "format": "uuid" }
+                }
+            }),
+        )
+    };
     json!({
         "/machine-setup": {
             "get": operation(
@@ -108,6 +129,53 @@ pub(super) fn paths() -> Value {
                         "description": "The Apps to install on each"
                     }
                 })
+            )
+        },
+        "/machine-setup/agent/{chat}/available": {
+            "parameters": [chat()],
+            "get": operation(
+                "chatMayAddServers",
+                "Whether this chat may set up servers now (Settings > Context)",
+                answer("It may", json!({
+                    "type": "object", "properties": { "available": { "const": true } }
+                })),
+                json!({ "404": refusal("It may not") })
+            )
+        },
+        "/machine-setup/agent/{chat}/runs": {
+            "parameters": [chat()],
+            "post": with_body(
+                operation(
+                    "startServerForChat",
+                    "Set up one host for a chat. Asked again while it is under way, the same run",
+                    of_a_chat(),
+                    json!({
+                        "400": refusal("Not an SSH address or not Apps"),
+                        "401": refusal("This computer is not signed in to the account"),
+                        "404": refusal("This chat may not"),
+                        "409": refusal("Somebody else is setting that host up")
+                    })
+                ),
+                &["host"],
+                json!({
+                    "host": { "type": "string" },
+                    "apps": {
+                        "type": "array", "maxItems": super::MAX_APPS,
+                        "items": { "type": "string" }
+                    }
+                })
+            )
+        },
+        "/machine-setup/agent/{chat}/runs/{id}": {
+            "parameters": [chat(), {
+                "name": "id", "in": "path", "required": true,
+                "schema": { "type": "string", "format": "uuid" }
+            }],
+            "get": operation(
+                "readServerForChat",
+                "How the setup this chat started is going",
+                of_a_chat(),
+                json!({ "404": refusal("Gone, not this chat's, or this chat may not") })
             )
         },
         "/machine-setup/runs/{id}/trust": on_a_run(with_body(

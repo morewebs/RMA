@@ -2171,6 +2171,21 @@ impl Supervisor {
         Ok(())
     }
 
+    /// Whether this chat may set up a server over SSH now: the user turned it
+    /// on, and it is a chat of theirs that runs here with RMA's tools. Asked
+    /// at every step, so a chat that remembers how cannot go on once it is off.
+    pub fn allows_server_setup(&self, id: &SessionId) -> bool {
+        let chat = self.with_store(|s| {
+            if !s.agent_context().add_servers || s.integration_level().is_direct() {
+                return None;
+            }
+            let chat = s.session(id).ok()?;
+            let own = chat.bot_id.is_none() && chat.parent.is_none() && s.executes_here(chat);
+            own.then(|| chat.clone())
+        });
+        chat.is_some_and(|chat| !self.on_plan(&chat))
+    }
+
     /// The folders of the plugins a chat in `workspace` gets that claude
     /// can load - each has Claude's own plugin.json (the install writes one
     /// where Claude parts arrived without it). A chat in a project gets

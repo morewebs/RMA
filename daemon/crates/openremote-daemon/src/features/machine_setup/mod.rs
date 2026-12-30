@@ -2,9 +2,14 @@
 //!
 //! Three things hold everywhere in here. Nothing of the user's SSH setup is
 //! read before they ask for their hosts ([`hosts`]). Nothing connects before
-//! they say on which ([`start`]). And only this computer's own console may ask
-//! for either: no route here is one of `PEER_ROUTES`, so no other device, no
-//! plugin and no agent reaches it.
+//! they say on which ([`start`]), or tell a chat to ([`agent`]). And only this
+//! computer may ask for either: no route here is one of `PEER_ROUTES`, so no
+//! other device reaches it.
+//!
+//! A chat has routes of its own, which are there only while the user lets
+//! chats add servers (Settings > Context). It can start one host and read how
+//! that is going. Confirming a new host's key, and stopping, stay with the
+//! console.
 //!
 //! Each host goes at its own pace ([`flow`]), and goes on when the window that
 //! started it is closed.
@@ -17,7 +22,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use openremote_core::DeviceId;
+use openremote_core::{DeviceId, SessionId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -29,6 +34,7 @@ use crate::app::App;
 use crate::http::error;
 
 mod account;
+mod agent;
 mod flow;
 mod hosts;
 mod openapi;
@@ -64,6 +70,7 @@ fn routes(setup: Arc<Setup>) -> Router<Arc<App>> {
         .route("/machine-setup/runs/{id}/retry", post(retry))
         .route("/machine-setup/runs/{id}/joined", post(joined))
         .route("/machine-setup/runs/{id}/cancel", post(cancel))
+        .merge(agent::routes())
         .layer(Extension(setup))
 }
 
@@ -77,6 +84,13 @@ enum Step {
     Apps,
     Ready,
     Failed,
+}
+
+impl Step {
+    /// Nothing more happens to it by itself or on the user's word.
+    fn ended(self) -> bool {
+        matches!(self, Step::Ready | Step::Failed)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -109,6 +123,9 @@ struct Run {
     device_id: Option<DeviceId>,
     /// The App being installed.
     app: Option<String>,
+    /// The chat that started it, which alone may read how it goes.
+    #[serde(skip)]
+    chat: Option<SessionId>,
     #[serde(skip)]
     key: Option<ssh::HostKey>,
     /// The user said yes to `key`.
@@ -135,6 +152,7 @@ impl Run {
             key_type: None,
             device_id: None,
             app: None,
+            chat: None,
             key: None,
             trusted: false,
             turn: Uuid::new_v4(),
@@ -158,10 +176,12 @@ impl Run {
 }
 
 type FindSsh = Box<dyn Fn() -> Option<PathBuf> + Send + Sync>;
+type FindAccount = Box<dyn Fn(&App) -> Arc<dyn account::Account> + Send + Sync>;
 
 struct Setup {
     folder: Option<hosts::SshFolder>,
     program: FindSsh,
+    account: FindAccount,
     runs: Mutex<Vec<Run>>,
     gate: Arc<Semaphore>,
 }
@@ -171,6 +191,7 @@ impl Setup {
         Self {
             folder: folder.map(hosts::SshFolder::new),
             program,
+            account: Box::new(|app| Arc::new(account::Mine(Arc::clone(&app.cloud)))),
             runs: Mutex::new(Vec::new()),
             gate: Arc::new(Semaphore::new(AT_ONCE)),
         }
@@ -250,32 +271,46 @@ async fn start(
     Extension(setup): Extension<Arc<Setup>>,
     Json(body): Json<StartBody>,
 ) -> Response {
+    let account = (setup.account)(&app);
+    match checked(account.as_ref(), body.hosts, &body.apps) {
+        Ok(hosts) => begin(&setup, &account, hosts, &body.apps),
+        Err(refused) => return *refused,
+    }
+    done()
+}
+
+/// The hosts to set up, each once, if all of it may begin.
+fn checked(
+    account: &dyn account::Account,
+    said: Vec<String>,
+    apps: &[String],
+) -> Result<Vec<String>, Box<Response>> {
+    let refuse = |status, why: &str| Err(Box::new(error(status, why)));
     let mut hosts: Vec<String> = Vec::new();
-    for host in body.hosts {
+    for host in said {
         if ssh::Target::read(&host).is_none() {
-            return error(StatusCode::BAD_REQUEST, "that is not an SSH address");
+            return refuse(StatusCode::BAD_REQUEST, "that is not an SSH address");
         }
         if !hosts.contains(&host) {
             hosts.push(host);
         }
     }
     if hosts.is_empty() || hosts.len() > MAX_HOSTS {
-        return error(
+        return refuse(
             StatusCode::BAD_REQUEST,
             &format!("choose between 1 and {MAX_HOSTS} machines"),
         );
     }
-    if body.apps.len() > MAX_APPS || !body.apps.iter().all(|id| is_app(id)) {
-        return error(StatusCode::BAD_REQUEST, "that is not a list of Apps");
+    if apps.len() > MAX_APPS || !apps.iter().all(|id| is_app(id)) {
+        return refuse(StatusCode::BAD_REQUEST, "that is not a list of Apps");
     }
-    if !app.cloud.can_manage_account() {
-        return error(
+    if !account.may_add() {
+        return refuse(
             StatusCode::UNAUTHORIZED,
             "sign in to RMA Cloud again to add a machine",
         );
     }
-    begin(&setup, &mine(&app), hosts, &body.apps);
-    done()
+    Ok(hosts)
 }
 
 fn begin(
@@ -286,7 +321,9 @@ fn begin(
 ) {
     let mut runs = setup.runs();
     runs.retain_mut(|run| {
-        let keep = run.state != Step::Ready && !hosts.contains(&run.host);
+        // The chat that started one has yet to read that it is ready.
+        let over = run.state == Step::Ready && run.chat.is_none();
+        let keep = !over && !hosts.contains(&run.host);
         if !keep {
             run.stop();
         }
@@ -308,10 +345,6 @@ fn with_run(setup: &Setup, id: Uuid, act: impl FnOnce(&mut Run) -> Response) -> 
     }
 }
 
-fn mine(app: &App) -> Arc<dyn account::Account> {
-    Arc::new(account::Mine(Arc::clone(&app.cloud)))
-}
-
 #[derive(Deserialize)]
 struct TrustBody {
     fingerprint: String,
@@ -324,7 +357,7 @@ async fn trust(
     AxumPath(id): AxumPath<Uuid>,
     Json(body): Json<TrustBody>,
 ) -> Response {
-    confirm(&setup, &mine(&app), id, &body.fingerprint)
+    confirm(&setup, &(setup.account)(&app), id, &body.fingerprint)
 }
 
 fn confirm(
@@ -361,7 +394,7 @@ async fn retry(
     Extension(setup): Extension<Arc<Setup>>,
     AxumPath(id): AxumPath<Uuid>,
 ) -> Response {
-    let account = mine(&app);
+    let account = (setup.account)(&app);
     with_run(&setup, id, |run| {
         if run.state != Step::Failed {
             return error(StatusCode::CONFLICT, "it is still under way");
@@ -384,7 +417,7 @@ async fn joined(
     AxumPath(id): AxumPath<Uuid>,
     Json(body): Json<JoinedBody>,
 ) -> Response {
-    let account = mine(&app);
+    let account = (setup.account)(&app);
     with_run(&setup, id, |run| {
         if run.state != Step::Failed {
             return error(StatusCode::CONFLICT, "it is still under way");

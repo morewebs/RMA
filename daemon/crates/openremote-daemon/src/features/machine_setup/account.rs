@@ -24,6 +24,8 @@ pub(super) enum Seen {
 }
 
 pub(super) trait Account: Send + Sync {
+    /// Signed in, and allowed to add a machine.
+    fn may_add(&self) -> bool;
     /// A code that adds one machine, once.
     fn code(&self, platform: &'static str) -> BoxFuture<'_, Result<String, String>>;
     /// Where the installers are, and what they need to know to join here.
@@ -73,6 +75,10 @@ impl Mine {
 }
 
 impl Account for Mine {
+    fn may_add(&self) -> bool {
+        self.0.can_manage_account()
+    }
+
     fn code(&self, platform: &'static str) -> BoxFuture<'_, Result<String, String>> {
         Box::pin(async move {
             let token = self.0.account_token().await.map_err(|e| e.to_string())?;

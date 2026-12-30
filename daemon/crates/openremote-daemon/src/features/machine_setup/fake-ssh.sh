@@ -36,6 +36,11 @@ case "$host" in
     refused.example) echo 'me@h: Permission denied (publickey).' >&2; exit 255 ;;
     away.example) echo 'ssh: connect to host h port 22: Connection timed out' >&2; exit 255 ;;
     slow.example) exec sleep 60 ;;
+    moved.example)
+        echo '@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @' >&2
+        echo 'Host key verification failed.' >&2
+        exit 255
+        ;;
 esac
 case "$command" in
     uname*)

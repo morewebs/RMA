@@ -330,9 +330,19 @@ mod with_a_host {
     use super::*;
 
     #[derive(Default)]
-    struct Fake(Mutex<Vec<String>>);
+    struct Fake(Mutex<Vec<String>>, std::sync::atomic::AtomicBool);
+
+    impl Fake {
+        /// Whether a machine that joined has yet to come online.
+        fn away(&self, away: bool) {
+            self.1.store(away, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
 
     impl Account for Fake {
+        fn may_add(&self) -> bool {
+            true
+        }
         fn code(&self, platform: &'static str) -> BoxFuture<'_, Result<String, String>> {
             self.0.lock().unwrap().push(format!("code {platform}"));
             Box::pin(async { Ok("mwe_code".into()) })
@@ -344,7 +354,11 @@ mod with_a_host {
             }
         }
         fn seen(&self, _: DeviceId) -> Seen {
-            Seen::Online
+            if self.1.load(std::sync::atomic::Ordering::SeqCst) {
+                Seen::Offline
+            } else {
+                Seen::Online
+            }
         }
         fn install<'a>(&'a self, _: DeviceId, app: &'a str) -> BoxFuture<'a, Result<(), String>> {
             self.0.lock().unwrap().push(format!("install {app}"));
@@ -365,11 +379,13 @@ mod with_a_host {
             env!("CARGO_MANIFEST_DIR"),
             "/src/features/machine_setup/fake-ssh.sh"
         );
-        let setup = Setup::new(
+        let mut setup = Setup::new(
             Some(home.path().join(".ssh")),
             Box::new(move || Some(ssh.into())),
         );
         let fake = Arc::new(Fake::default());
+        let account = Arc::clone(&fake) as Arc<dyn Account>;
+        setup.account = Box::new(move |_| Arc::clone(&account));
         Bench {
             home,
             setup: Arc::new(setup),
@@ -484,5 +500,244 @@ mod with_a_host {
         // A new start takes the finished one off.
         bench.begin(&["refused.example"]);
         assert_eq!(bench.setup.runs().len(), 1);
+    }
+    /// A daemon with two chats of the user's, a bot's chat and a worker, on
+    /// the routes a chat has.
+    struct Chats {
+        bench: Bench,
+        app: Arc<App>,
+        one: SessionId,
+        two: SessionId,
+        bots: SessionId,
+        worker: SessionId,
+    }
+
+    impl Chats {
+        fn new() -> Self {
+            let bench = bench();
+            let dir = bench.home.path().join("data");
+            let store = openremote_core::Store::open(dir.clone()).unwrap();
+            let store = Arc::new(Mutex::new(store));
+            let one = SessionId::new();
+            let add = |id: SessionId, more: Value| {
+                let mut chat = json!({
+                    "id": id, "harness": "claude", "status": "idle",
+                    "created_at": 1, "updated_at": 1, "next_turn": 0,
+                });
+                for (name, value) in more.as_object().unwrap() {
+                    chat[name] = value.clone();
+                }
+                let session = serde_json::from_value(chat).unwrap();
+                let created = openremote_core::EventPayload::SessionCreated { session };
+                store.lock().unwrap().append(id, created).unwrap();
+                id
+            };
+            add(one, json!({}));
+            let two = add(SessionId::new(), json!({}));
+            let bots = add(SessionId::new(), json!({ "bot_id": "helper" }));
+            let parent = json!({ "chat": one, "depth": 1, "brief": "", "spawned_at": 1 });
+            let worker = add(SessionId::new(), json!({ "parent": parent }));
+            let supervisor = crate::supervisor::Supervisor::new(
+                Arc::clone(&store),
+                crate::registry::HarnessRegistry::none(),
+            );
+            let options = crate::app::AppOptions {
+                data_dir: dir,
+                token: "token".into(),
+                cloud: openremote_cloud::CloudConfig::from_env(),
+            };
+            let app = App::assemble(options, store, supervisor);
+            Self {
+                bench,
+                app,
+                one,
+                two,
+                bots,
+                worker,
+            }
+        }
+
+        fn allow(&self, add_servers: bool) {
+            let mut said = self.app.supervisor.agent_context();
+            said.add_servers = add_servers;
+            self.app.supervisor.set_agent_context(said).unwrap();
+        }
+
+        async fn ask(&self, chat: SessionId, path: &str, body: Option<Value>) -> (u16, Value) {
+            use axum::body::{Body, to_bytes};
+            use tower::ServiceExt;
+            let request = axum::http::Request::builder()
+                .method(if body.is_some() { "POST" } else { "GET" })
+                .uri(format!("/machine-setup/agent/{chat}/{path}"))
+                .header("content-type", "application/json")
+                .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
+                .unwrap();
+            let routes = routes(Arc::clone(&self.bench.setup)).with_state(Arc::clone(&self.app));
+            let answer = routes.oneshot(request).await.unwrap();
+            let status = answer.status().as_u16();
+            let bytes = to_bytes(answer.into_body(), 10_000).await.unwrap();
+            (status, serde_json::from_slice(&bytes).unwrap_or_default())
+        }
+
+        async fn add(&self, chat: SessionId, host: &str) -> (u16, Value) {
+            self.ask(
+                chat,
+                "runs",
+                Some(json!({ "host": host, "apps": ["claude"] })),
+            )
+            .await
+        }
+
+        async fn read(&self, chat: SessionId, run: &Value) -> (u16, Value) {
+            let path = format!("runs/{}", run["id"].as_str().unwrap());
+            self.ask(chat, &path, None).await
+        }
+
+        /// What the account was asked: a code is one connection that worked.
+        fn asked(&self) -> Vec<String> {
+            self.bench.fake.0.lock().unwrap().clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn off_starts_nothing() {
+        let chats = Chats::new();
+        assert_eq!(chats.ask(chats.one, "available", None).await.0, 404);
+        assert_eq!(chats.add(chats.one, "web.example").await.0, 404);
+        assert!(chats.bench.setup.runs().is_empty());
+
+        chats.allow(true);
+        let said = chats.ask(chats.one, "available", None).await;
+        assert_eq!(said, (200, json!({ "available": true })));
+        // On is for the user's own chats, and for those alone.
+        for chat in [chats.bots, chats.worker, SessionId::new()] {
+            assert_eq!(chats.ask(chat, "available", None).await.0, 404);
+            assert_eq!(chats.add(chat, "web.example").await.0, 404);
+        }
+        for bad in [
+            json!({ "host": "-oProxyCommand=x" }),
+            json!({ "host": "web.example", "apps": ["../x"] }),
+        ] {
+            let said = chats.ask(chats.one, "runs", Some(bad.clone())).await;
+            assert_eq!(said.0, 400, "{bad}");
+        }
+        chats
+            .app
+            .supervisor
+            .set_integration_level(openremote_core::IntegrationLevel::Direct)
+            .unwrap();
+        assert_eq!(chats.add(chats.one, "web.example").await.0, 404);
+        assert!(chats.bench.setup.runs().is_empty());
+        assert!(chats.asked().is_empty());
+    }
+
+    /// The whole way of it: on, added, ready, reset, and the same command again.
+    #[tokio::test]
+    async fn reset_blocks_a_remembered_command() {
+        let chats = Chats::new();
+        chats.allow(true);
+        let (status, run) = chats.add(chats.one, "web.example").await;
+        assert_eq!(status, 200, "{run}");
+        chats.bench.settled("web.example").await;
+        let (_, ready) = chats.read(chats.one, &run).await;
+        assert_eq!(ready["state"], "ready", "{ready}");
+        let before = chats.asked();
+
+        let defaults = openremote_core::AgentContext::default();
+        chats.app.supervisor.set_agent_context(defaults).unwrap();
+        assert_eq!(chats.add(chats.one, "web.example").await.0, 404);
+        assert_eq!(chats.read(chats.one, &run).await.0, 404);
+        assert_eq!(chats.asked(), before, "no second connection");
+        assert_eq!(chats.bench.setup.runs().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn same_host_cannot_replace_a_run() {
+        let chats = Chats::new();
+        chats.allow(true);
+        let (_, first) = chats.add(chats.one, "slow.example").await;
+        // Asked again, it is the same one.
+        let again = chats.add(chats.one, "slow.example").await;
+        assert_eq!((again.0, &again.1["id"]), (200, &first["id"]));
+        let other_apps = json!({ "host": "slow.example" });
+        assert_eq!(chats.ask(chats.one, "runs", Some(other_apps)).await.0, 409);
+        assert_eq!(chats.add(chats.two, "slow.example").await.0, 409);
+        assert_eq!(chats.bench.setup.runs().len(), 1);
+
+        // The user's own is not theirs to replace either, also while it waits
+        // for the user's word on a key.
+        chats.bench.begin(&["new.example"]);
+        chats.bench.settled("new.example").await;
+        assert_eq!(chats.add(chats.one, "new.example").await.0, 409);
+
+        // One that ended makes room.
+        let (_, failed) = chats.add(chats.one, "away.example").await;
+        chats.bench.settled("away.example").await;
+        let (status, again) = chats.add(chats.two, "away.example").await;
+        assert_eq!(status, 200);
+        assert_ne!(again["id"], failed["id"]);
+        assert_eq!(chats.read(chats.one, &failed).await.0, 404);
+    }
+
+    #[tokio::test]
+    async fn status_belongs_to_its_chat() {
+        let chats = Chats::new();
+        chats.allow(true);
+        let (_, run) = chats.add(chats.one, "web.example").await;
+        chats.bench.settled("web.example").await;
+        assert_eq!(chats.read(chats.two, &run).await.0, 404);
+        let (_, said) = chats.read(chats.one, &run).await;
+        let mut names: Vec<_> = said.as_object().unwrap().keys().cloned().collect();
+        names.sort();
+        assert_eq!(names, ["device_id", "host", "id", "state"]);
+
+        // What the user starts next leaves the chat its answer.
+        chats.bench.begin(&["refused.example"]);
+        assert_eq!(chats.read(chats.one, &run).await.1["state"], "ready");
+        let users = chats.bench.settled("refused.example").await.id;
+        let users = json!({ "id": users });
+        assert_eq!(chats.read(chats.one, &users).await.0, 404);
+
+        for (host, state, problem) in [
+            ("refused.example", "failed", json!("refused")),
+            ("moved.example", "failed", json!("key_changed")),
+            ("new.example", "confirm_host", Value::Null),
+        ] {
+            let (status, run) = chats.add(chats.one, host).await;
+            assert_eq!(status, 200, "{run}");
+            chats.bench.settled(host).await;
+            let (_, said) = chats.read(chats.one, &run).await;
+            assert_eq!(said["state"], state, "{said}");
+            assert_eq!(said["problem"], problem, "{said}");
+            assert!(said.get("fingerprint").is_none(), "{said}");
+            assert!(said.get("detail").is_none(), "{said}");
+        }
+
+        let (_, slow) = chats.add(chats.one, "slow.example").await;
+        let id = Uuid::parse_str(slow["id"].as_str().unwrap()).unwrap();
+        let _ = cancel(Extension(Arc::clone(&chats.bench.setup)), AxumPath(id)).await;
+        assert_eq!(chats.read(chats.one, &slow).await.0, 404, "gone");
+    }
+
+    #[tokio::test]
+    async fn ready_requires_online_and_apps() {
+        let chats = Chats::new();
+        chats.allow(true);
+        chats.bench.fake.away(true);
+        let (_, run) = chats.add(chats.one, "web.example").await;
+        let state = async || chats.read(chats.one, &run).await.1["state"].clone();
+        for _ in 0..400 {
+            if state().await == "joining" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(state().await, "joining", "joined is not ready");
+        assert_eq!(chats.asked(), ["code linux"]);
+
+        chats.bench.fake.away(false);
+        chats.bench.settled("web.example").await;
+        assert_eq!(state().await, "ready");
+        assert_eq!(chats.asked(), ["code linux", "install claude"]);
     }
 }

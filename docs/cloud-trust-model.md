@@ -683,6 +683,12 @@ refused on every path, route and note alike, is touching a private chat.
   (`/model-defaults/moves`): it lets more plugins use the saved key.
 - What RMA adds to the chats here (`/agent-context`, Settings > Context). It holds for this computer
   alone, is never synced, and an app connected through `rma-mcp` cannot read or change it either.
+- Setting up a machine over SSH (`/machine-setup/*`). A chat on this computer has three routes of it
+  (`/machine-setup/agent/{chat}/*`), which answer 404 unless the user turned on **Add servers** in
+  Settings > Context. They start one host and read how that chat's own run is going: the state, a
+  problem by name and the new device's id, never what the host said, its key or a code to join with. A
+  new host's key is confirmed in the console. The chat's id in the path says whose run it is and is no
+  credential, so this is what RMA offers a chat, not a wall around an agent with a shell.
 - Browser routes (`/browser/*`), daemon lifecycle routes (`/daemon/*`), `/openapi.json`, internal MCP tool routes (`/sessions/{id}/plugins/{tools,call}`, `/sessions/{id}/agents/{tools,call}`, `/sessions/{id}/bots/{tools,call}`), local secret/vault/callback/webhook/import routes (`/bots/secrets*`, `/vault/*`, `/bots/{id}/callback-token`, `/bots/callbacks/{id}`, `/bots/{id}/webhooks/*`, `/assistant-imports`), deleting a machine (`DELETE /machines/{id}`), every Cloud route (`/cloud/...`, including `/cloud/trust`), and the owner's Machine MCP routes (`/machine-mcp`, `/machine-mcp/turn-on`, `/machine-mcp/turn-off`, `/machine-mcp/settings`, `/machine-mcp/new-link`, `/machine-mcp/stop-all`, `/machine-mcp/agents/*`, `/machine-mcp/tasks/*`, `/machine-mcp/activity/*`).
 
 ## Unverified on this page
