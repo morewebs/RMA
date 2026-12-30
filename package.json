@@ -62,7 +62,7 @@
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
-    "fast-xml-parser": "^5.12.1",
+    "fast-xml-parser": "^5.12.2",
     "fflate": "^0.8.3",
     "katex": "^0.19.1",
     "pdfjs-dist": "^6.5.438",
