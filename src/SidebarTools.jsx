@@ -24,7 +24,7 @@ export function ToolIcon({ id }) {
 
 export default function SidebarTools({
   active, onSelect, tools = DEFAULT_SHORTCUTS, onBrowser, browserOpen, paired, web = false, children,
-  label = 'Workspace tools', more = [], moreOpen = false, onMore = null,
+  label = 'Workspace tools', more = [], moreOpen = false, onMore = null, onUnpin = null,
 }) {
   const phone = usePhoneLayout()
   if (paired) return children
@@ -32,7 +32,7 @@ export default function SidebarTools({
   const browser = isMobile ? 'browser' : 'browser pane'
   const visible = tools.filter(id => (id !== 'browser' || onBrowser) && shortcutShown(id, { web }))
   const hidden = onMore ? more.flatMap(({ items }) => items.map(({ id }) => id)) : []
-  if (!visible.length && !hidden.length) return null
+  if (!visible.length && !onMore) return null
   return (
     <div className="sb-tools" role="group" aria-label={label}>
       {visible.map(id => {
@@ -46,6 +46,7 @@ export default function SidebarTools({
             aria-current={!toggle && selected ? 'page' : undefined}
             aria-pressed={toggle ? !!browserOpen : undefined}
             title={toggle ? `${browserOpen ? 'Close' : 'Open'} ${browser}` : undefined}
+            onContextMenu={onUnpin && ((event) => onUnpin(event, id))}
             onClick={toggle ? onBrowser : () => onSelect(id)}>
             <Icon size={18} aria-hidden="true" />
             {(phone && PHONE_NAMES[id]) || SHORTCUTS[id]}
@@ -56,7 +57,7 @@ export default function SidebarTools({
       })}
       {/* The way to everything without a row here. A place that is open but has
           no row of its own is shown as being in here, and so is news. */}
-      {hidden.length > 0 && (
+      {onMore && (
         <button type="button" className={`side-tile sb-tool-tile${hidden.includes(current) ? ' on' : ''}`}
           aria-haspopup="menu" aria-expanded={moreOpen} onClick={onMore}>
           <DotsThree size={18} weight="bold" aria-hidden="true" />

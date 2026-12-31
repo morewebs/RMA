@@ -63,10 +63,10 @@ export function splitShortcuts(tools) {
 }
 
 // Where the shortcuts that belong to no search group stand in More.
-const MORE = { Work: { before: ['bots'], after: ['browser'] } }
-// These have a row or none: Settings is where a hidden one comes back.
-// Plugins shares the row of Skills.
-const NEVER_IN_MORE = new Set(['automations', 'machines', 'plugins'])
+const MORE = {
+  Work: { before: ['bots'], after: ['browser'] },
+  Setup: { before: [], after: ['machines'] },
+}
 
 /**
  * What More offers: the other destinations without a row of their own
@@ -80,24 +80,16 @@ export function moreTools({ shown = [], offered = () => true } = {}) {
     return {
       label,
       items: [...new Set([...place.before, ...items.map(({ id }) => id), ...place.after])]
-        .filter(id => !NEVER_IN_MORE.has(id) && !shown.includes(id) && offered(id))
+        .filter(id => id !== 'plugins' && !shown.includes(id) && offered(id))
         .map(id => ({ id, label: SHORTCUTS[id] ?? names[id] })),
     }
   }).filter(({ items }) => items.length > 0)
 }
 
-/**
- * A menu of one is a detour: the last place without a row stands where More
- * would, and there is no More.
- */
-export function withLoneTool(tools, more) {
-  const left = more.flatMap(({ items }) => items)
-  return left.length === 1 ? { tools: [...tools, left[0].id], more: [] } : { tools, more }
+export function toggleShortcut(tools, id) {
+  return tools.includes(id) ? tools.filter(tool => tool !== id) : [...tools, id]
 }
 
-// The web console routes only the feature views whose manifest says `web`,
-// so it never offers or draws a tile for one it could not open. A view whose
-// built-in plugin is off has no tile either, and keeps its place for later.
 export function shortcutShown(id, { web = false } = {}) {
   const feature = featureById(id)
   return !feature || (featureOn(id) && (!web || feature.web))

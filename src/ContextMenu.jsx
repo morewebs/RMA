@@ -58,6 +58,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
   const [open, setOpen] = useState(null)
   const [subCursor, setSubCursor] = useState(-1)
   const sub = open == null ? null : (items[open]?.submenu ?? null)
+  const persistentSub = sub?.some(item => item.keepOpen)
   const subActions = (sub ?? []).map((item, i) => ({ item, i })).filter(({ item }) => item.onSelect && !item.disabled)
 
   useEffect(() => {
@@ -120,7 +121,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
     const el = ref.current
     if (!el || phone) return
     const list = subRef.current
-    const fit = () => {
+    const fit = ({ keepList = false } = {}) => {
       const viewport = window.visualViewport
       const width = viewport?.width ?? window.innerWidth
       const height = viewport?.height ?? window.innerHeight
@@ -138,7 +139,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
       el.style.top = `${attached?.visualTop ?? at.top}px`
       menuEdge(el, trigger, y)
       const row = rows.current[open]
-      if (!list || !row) return
+      if (!list || !row || keepList) return
       list.style.maxHeight = `${Math.max(0, height - 16)}px`
       const subAt = submenuPlace({
         menu: el.getBoundingClientRect(),
@@ -153,7 +154,12 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
       list.dataset.edge = subAt.left < at.left ? 'right' : 'left'
     }
     fit()
-    const observer = new ResizeObserver(fit)
+    // Toggling a shortcut changes the parent menu and moves its trigger.
+    // Keep the checklist under the pointer until it closes. Viewport changes
+    // and explicit scrolling still refit both menus.
+    const observer = new ResizeObserver(entries => {
+      fit({ keepList: persistentSub && entries.every(entry => entry.target === el) })
+    })
     observer.observe(el)
     if (list) observer.observe(list)
     // Scrolling the parent list must keep a submenu beside its own row.
@@ -168,7 +174,7 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
       window.visualViewport?.removeEventListener('resize', fit)
       window.visualViewport?.removeEventListener('scroll', fit)
     }
-  }, [x, y, anchor, anchorSide, anchorAlign, open, page, phone])
+  }, [x, y, anchor, anchorSide, anchorAlign, open, page, phone, persistentSub])
 
   const run = (item) => {
     if (item.disabled) return

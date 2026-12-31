@@ -2,7 +2,7 @@ import SearchResetButton from './SearchResetButton.jsx'
 import MotionFold from './MotionFold.jsx'
 import { followSelection, rowPositions, settleRows } from './surface-motion.js'
 import ComponentBoundary, { RenderPart } from './ComponentBoundary.jsx'
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { cloneElement, Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   ArrowDown,
   ArrowLeft,
@@ -43,7 +43,7 @@ import NeedsYouDock from './NeedsYouDock.jsx'
 import MachinesBadge from './MachinesBadge.jsx'
 import SidebarFooter from './SidebarFooter.jsx'
 import SidebarTools, { ToolIcon } from './SidebarTools.jsx'
-import { moreTools, shortcutShown, splitShortcuts, withLoneTool } from './sidebar-tools.js'
+import { moreTools, shortcutShown, splitShortcuts, toggleShortcut } from './sidebar-tools.js'
 import { savePrefs } from './settings.js'
 import { useCutTitle } from './useCutTitle.jsx'
 import { visibleToolsForMode } from './integration-mode.js'
@@ -2031,35 +2031,47 @@ export default function Sidebar({
   // Bots stays above the list; the other tools scroll away with it.
   const usable = visibleToolsForMode(tools, capabilities)
   // A phone keeps every tool together, so its chats start higher up.
-  const { fixed, scrolling: chosen } = phone ? { fixed: [], scrolling: usable } : splitShortcuts(usable)
-  const { tools: scrolling, more } = withLoneTool(chosen, moreTools({
-    shown: usable,
-    offered: (id) => (id !== 'browser' || onBrowser) && shortcutShown(id, { web }) && visibleToolsForMode([id], capabilities).length > 0,
-  }))
-  const keepTool = (id) => {
-    const next = [...(tools ?? []), id]
+  const { fixed, scrolling } = phone ? { fixed: [], scrolling: usable } : splitShortcuts(usable)
+  const offered = (id) => (id !== 'browser' || onBrowser) && (id !== 'machines' || machineShortcut || mode === 'cloud')
+    && shortcutShown(id, { web }) && visibleToolsForMode([id], capabilities).length > 0
+  const more = moreTools({ shown: usable, offered })
+  const toggleTool = (id) => {
+    const next = toggleShortcut(tools ?? [], id)
     if (savePrefs({ sidebar_tools: next })) onToolsChange(next)
     else setCopyNote('Could not save the sidebar on this device.')
   }
+  const unpinMenu = onToolsChange && ((event, id) => {
+    event.preventDefault()
+    setMenu({ x: event.clientX, y: event.clientY, label: 'Sidebar shortcut', items: [
+      { label: 'Unpin from sidebar', icon: <PushPinSlash size={14} />, onSelect: () => toggleTool(id) },
+    ] })
+  })
+  const machineMenu = unpinMenu && (event => unpinMenu(event, 'machines'))
   const openTool = (id) => {
+    if (id === 'machines' && machineShortcut) return setMenu({ scopePicker: true, anchor: menu.anchor })
     if (id === 'browser') return onBrowser()
     return onSelect(id)
   }
   const openMore = (e) => {
     if (menu?.more) return setMenu(null)
-    const pinnable = more.flatMap(({ items }) => items)
-    return setMenu({ more: true, anchor: e.currentTarget, label: 'More tools', items: [
-      ...more.flatMap(({ label, items }) => [
-        { header: label },
-        ...items.map((item) => ({ label: item.label, icon: <ToolIcon id={item.id} />, onSelect: () => openTool(item.id) })),
-      ]),
-      ...(onToolsChange ? [{ divider: true }, {
-        label: 'Pin to sidebar',
-        icon: <PushPin size={14} />,
-        submenu: pinnable.map((item) => ({ label: item.label, icon: <ToolIcon id={item.id} />, onSelect: () => keepTool(item.id) })),
-      }] : []),
-    ] })
+    setMenu({ more: true, anchor: e.currentTarget, label: 'More tools' })
   }
+  // The submenu is addressed by index, including on the phone's Back page.
+  // Keep it first as groups appear and disappear, and read checks live.
+  const moreItems = () => [
+    ...(onToolsChange ? [{
+      label: 'Customize sidebar',
+      icon: <PushPin size={14} />,
+      submenu: moreTools({ offered }).flatMap(({ items }) => items.map(({ id, label }) => ({
+        label, icon: <ToolIcon id={id} />, checked: usable.includes(id), many: true, keepOpen: true,
+        onSelect: () => toggleTool(id),
+      }))),
+    }] : []),
+    ...more.flatMap(({ label, items }) => [
+      { header: label },
+      ...items.map((item) => ({ label: item.label, icon: <ToolIcon id={item.id} />, onSelect: () => openTool(item.id) })),
+    ]),
+  ]
   if (botSlot) {
     return <aside className={`sidebar${open ? '' : ' collapsed'}`} aria-label="Bots" inert={!open} ref={botSlot} />
   }
@@ -2119,7 +2131,7 @@ export default function Sidebar({
           </div>
         )}
         {phone && modeSwitch}
-        <SidebarTools active={navigationHighlight} onSelect={onSelect} tools={fixed} label="Bots" paired={paired} web={web} />
+        <SidebarTools active={navigationHighlight} onSelect={onSelect} tools={fixed} onUnpin={unpinMenu} label="Bots" paired={paired} web={web} />
       </div>
 
       {/* Not inside the list: the row that went is gone from whichever group
@@ -2162,13 +2174,14 @@ export default function Sidebar({
         // The edge under the rows above is drawn only while something is beneath it.
         onScroll={({ currentTarget }) => currentTarget.parentElement.toggleAttribute('data-scrolled', currentTarget.scrollTop > 0)}>
         <SidebarTools active={navigationHighlight} onSelect={onSelect}
-          tools={scrolling} more={more} moreOpen={menu?.more === true} onMore={openMore}
+          tools={scrolling} more={more} moreOpen={menu?.more === true} onMore={onToolsChange || more.length ? openMore : null} onUnpin={unpinMenu}
           onBrowser={onBrowser} browserOpen={browserOpen} paired={paired} web={web}>
-          {machineShortcut ?? <div className={`machines-reveal${mode === 'cloud' ? '' : ' closed'}`}>
+          {machineShortcut ? cloneElement(machineShortcut, { onContextMenu: machineMenu }) : <div className={`machines-reveal${mode === 'cloud' ? '' : ' closed'}`}>
             <div className="machines-clip">
               <button type="button"
                 className={`side-tile sb-tool-tile${navigationHighlight === 'machines' ? ' on' : ''}`}
                 aria-current={navigationHighlight === 'machines' ? 'page' : undefined}
+                onContextMenu={machineMenu}
                 onClick={() => onSelect('machines')}
               >
                 <Desktop size={18} />
@@ -2398,12 +2411,14 @@ export default function Sidebar({
         onNewChat={phone ? () => onSelect('new') : null}
       />
       {cutTitle.tip}
-      {menu && (
+      {menu?.scopePicker && machineShortcut ? cloneElement(machineShortcut, {
+        moreAnchor: menu.anchor, onDismiss: () => setMenu(null),
+      }) : menu && (
         // The menu's own rows, held from the moment it opened: see the
         // onContextMenu above for why they are not rebuilt here.
         // A button's menu starts at the button and opens over the page beside
         // the list, so it does not cover what it acts on.
-        <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} anchorAlign="left" items={menu.organizing ? organizationItems(menu.organizing) : menu.items} compact={Boolean(menu.projectId || menu.chatId)} label={menu.label ?? (menu.projectId ? 'Project actions' : menu.chatId ? 'Conversation actions' : undefined)} onClose={() => setMenu(null)} />
+        <ContextMenu x={menu.x} y={menu.y} anchor={menu.anchor} anchorAlign="left" items={menu.more ? moreItems() : menu.organizing ? organizationItems(menu.organizing) : menu.items} compact={Boolean(menu.projectId || menu.chatId)} label={menu.label ?? (menu.projectId ? 'Project actions' : menu.chatId ? 'Conversation actions' : undefined)} onClose={() => setMenu(null)} />
       )}
       {moving && (
         // The project picker the app already has, opened where the row's menu

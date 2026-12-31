@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { featureViews } from '../vite.features.js'
-import { DEFAULT_SHORTCUTS, SHORTCUTS, SIDEBAR_TOOL_GROUPS, isSidebarTool, moreTools, moveSidebarShortcut, sidebarShortcuts, splitShortcuts, withLoneTool } from './sidebar-tools.js'
+import { DEFAULT_SHORTCUTS, SHORTCUTS, SIDEBAR_TOOL_GROUPS, isSidebarTool, moreTools, moveSidebarShortcut, sidebarShortcuts, splitShortcuts, toggleShortcut } from './sidebar-tools.js'
 import { currentView } from './moved-views.js'
 
 test('secondary tools live in Work or Setup and every destination is unique', () => {
@@ -39,9 +39,18 @@ test('Bots stays above the list and the other tools scroll, each in the order ch
   assert.deepEqual(splitShortcuts(['machines', 'board']), { fixed: [], scrolling: ['machines', 'board'] }, 'Bots taken out stays out')
 })
 
+test('toggling shortcuts preserves the saved order, including tools unavailable in this mode', () => {
+  const chosen = ['issues', 'machines', 'board']
+  const remaining = toggleShortcut(chosen, 'issues')
+  assert.deepEqual(remaining, ['machines', 'board'])
+  assert.deepEqual(toggleShortcut(remaining, 'issues'), ['machines', 'board', 'issues'])
+  assert.deepEqual(toggleShortcut(['board'], 'board'), [])
+  assert.deepEqual(toggleShortcut([], 'bots'), ['bots'])
+})
+
 test('More holds the other destinations without a row, once, in the groups search uses', () => {
   const ids = (options) => moreTools(options).map(({ label, items }) => [label, items.map(({ id }) => id)])
-  const places = Object.keys(SHORTCUTS).filter((id) => id !== 'automations' && id !== 'machines')
+  const places = Object.keys(SHORTCUTS)
   const all = ids({})
   assert.deepEqual(all.map(([label]) => label), ['Work', 'Setup'])
   const listed = all.flatMap(([, items]) => items)
@@ -49,17 +58,9 @@ test('More holds the other destinations without a row, once, in the groups searc
   for (const id of places) assert.ok(listed.includes(id), `${id} can be reached`)
   assert.ok(!listed.includes('plugins'), 'Skills & Plugins is one row')
   for (const id of places) assert.ok(!ids({ shown: [id] }).flatMap(([, items]) => items).includes(id), `${id} is not listed twice`)
-  assert.deepEqual(moreTools({ shown: listed }), [], 'with nothing left there is no menu')
+  assert.deepEqual(moreTools({ shown: listed }), [], 'all destinations are pinned')
   assert.ok(!ids({ offered: (id) => id !== 'browser' }).flatMap(([, items]) => items).includes('browser'))
-  for (const id of ['automations', 'machines']) assert.ok(!listed.includes(id), `${id} has a row or none`)
-})
-
-test('one place left stands where More would, and two or more stay behind it', () => {
-  const only = [{ label: 'Work', items: [{ id: 'issues', label: 'Issues & pull requests' }] }]
-  assert.deepEqual(withLoneTool(['board', 'machines'], only), { tools: ['board', 'machines', 'issues'], more: [] })
-  const two = [{ label: 'Work', items: [{ id: 'issues', label: 'Issues & pull requests' }, { id: 'browser', label: 'Browser' }] }]
-  assert.deepEqual(withLoneTool(['board'], two), { tools: ['board'], more: two })
-  assert.deepEqual(withLoneTool(['board'], []), { tools: ['board'], more: [] })
+  assert.deepEqual(ids({ shown: listed.filter(id => id !== 'issues') }), [['Work', ['issues']]])
 })
 
 test('sidebar combines skills and plugins and respects customized shortcuts', async (t) => {
@@ -82,6 +83,7 @@ test('sidebar combines skills and plugins and respects customized shortcuts', as
   const more = (props) => renderToStaticMarkup(createElement(Tools, { tools: ['board'], more: moreTools({ shown: ['board'] }), onMore() {}, ...props }))
   assert.match(more({}), /class="side-tile sb-tool-tile" aria-haspopup="menu" aria-expanded="false">.*More/)
   assert.match(more({ active: 'issues' }), /class="side-tile sb-tool-tile on" aria-haspopup="menu"/, 'an open place without a row is in More')
-  assert.doesNotMatch(more({ more: [] }), /More/)
+  assert.match(more({ more: [] }), /More/, 'customization stays available with everything pinned')
+  assert.match(more({ tools: [] }), /More/, 'all shortcuts can be unpinned')
   assert.doesNotMatch(renderToStaticMarkup(createElement(Tools, { paired: true })), /Board|Plugins/)
 })

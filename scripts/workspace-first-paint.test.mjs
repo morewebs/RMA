@@ -4,7 +4,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { SKELETON_AFTER_MS, SKELETON_FADE_MS, startupDelayRemaining } from '../src/startup-timing.js'
 import { FEATURES } from '../src/features/views.js'
-import { SHORTCUTS, moreTools, sidebarShortcuts, splitShortcuts, withLoneTool } from '../src/sidebar-tools.js'
+import { SHORTCUTS, sidebarShortcuts, splitShortcuts } from '../src/sidebar-tools.js'
 import { readStartupDraft } from '../src/web/startup-draft.js'
 import { workspaceBoot } from '../vite.workspace-boot.js'
 
@@ -54,7 +54,7 @@ test('the first frame knows the saved mode, density, motion and sidebar rows', (
   const local = boot({ store: ready })
   assert.deepEqual({ ...local.data }, { boot: 'desktop', bootTools: 'bots board automations skills' }, 'Issues, Files and Terminal are left for More')
   assert.deepEqual({ ...boot({ store: ready, app: true }).data }, { boot: 'desktop', bootTools: 'bots board automations skills' }, 'the app has the browser there too')
-  assert.deepEqual({ ...boot({ store: prefs({ sidebar_tools: ['bots', 'board', 'automations', 'skills', 'files', 'terminal'] }) }).data }, { boot: 'desktop', bootMore: 'none', bootTools: 'bots board automations skills files terminal issues' }, 'one place left over needs no More')
+  assert.deepEqual({ ...boot({ store: prefs({ sidebar_tools: ['bots', 'board', 'automations', 'skills', 'files', 'terminal'] }) }).data }, { boot: 'desktop', bootTools: 'bots board automations skills files terminal' }, 'the last unpinned tool stays in More')
   assert.equal(boot({ store: { ...ready, 'openremote-mode': 'cloud' } }).data.bootMode, 'cloud')
   assert.equal(boot({ web: true }).data.bootMode, 'cloud')
   assert.equal(boot({ store: ready, search: '?mobile' }).data.bootMode, 'cloud', 'a phone is never local')
@@ -73,11 +73,10 @@ test('the startup rows are the sidebar\'s own rows, in its order', () => {
       'openremote-prefs': JSON.stringify({ sidebar_tools: list, sidebar_tools_version: version }),
     } })
     const chosen = sidebarShortcuts(list, version).filter((id) => app || id !== 'browser')
-    const { fixed, scrolling: own } = splitShortcuts(chosen)
-    const { tools: scrolling, more } = withLoneTool(own, moreTools({ shown: chosen, offered: (id) => app || id !== 'browser' }))
+    const { fixed, scrolling } = splitShortcuts(chosen)
     const expected = [...fixed, ...scrolling].filter((id) => mode === 'cloud' || id !== 'machines')
     assert.deepEqual(seen.tools, expected, where)
-    assert.equal(seen.data.bootMore !== 'none', more.length > 0, where)
+    assert.equal(seen.data.bootMore !== 'none', true, where)
   }
 })
 

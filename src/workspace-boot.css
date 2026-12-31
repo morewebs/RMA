@@ -148,7 +148,6 @@ html:not([data-boot-search='inline']) .startup-find { display: none; }
 .startup-tools { display: flex; flex-direction: column; }
 .startup-tools > [data-tool] { display: none; }
 .startup-more { order: 99; }
-html[data-boot-more='none'] .startup-more { display: none; }
 .startup-section { display: flex; align-items: center; gap: 10px; height: 28px; margin-top: 15px; padding-inline: 8px; color: var(--text-muted, #8f8f8f); font-size: 12px; font-weight: 500; line-height: 16px; }
 .startup-section svg { width: 16px; height: 16px; }
 .startup-section > :nth-child(2) { margin-left: auto; }
