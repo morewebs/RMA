@@ -689,10 +689,11 @@ fn build_view(
         .flat_map(|(_, p)| p.commands.iter().map(|c| c.name.as_str()))
         .filter(|n| !plugin_skills.contains(n))
         .collect();
-    // A plugin-scoped name the harness lists from a plugin of its own is a
-    // skill unless an installed plugin says it's a command file.
+    // Codex lists only skills (skills/list). Other Apps can mix skills
+    // with command files, including those from their own plugins.
     let kind = |name: &str| {
-        if skills.contains(name)
+        if harness == "codex"
+            || skills.contains(name)
             || plugin_skills.contains(name)
             || (name.contains(':') && !plugin_commands.contains(name))
         {
@@ -711,7 +712,11 @@ fn build_view(
     let mut seen_commands = BTreeSet::new();
     let mut commands = Vec::new();
     for c in catalog.commands {
-        seen_commands.insert(c.name.clone());
+        // Synced folders can list the same skill many times. Keep the
+        // first match, just as Codex does when resolving /name to a path.
+        if !seen_commands.insert(c.name.clone()) {
+            continue;
+        }
         let plugin = owner(&c.name);
         commands.push(CommandEntry {
             source: if plugin.is_some() {
@@ -1122,6 +1127,23 @@ mod tests {
             r#"{"mcpServers": {"notes-db": {"command": "x"}}}"#,
         );
         dir
+    }
+
+    #[test]
+    fn codex_lists_each_skill_once_alongside_its_builtin_commands() {
+        let name = "built-in-browser".to_string();
+        let mut catalog = listed_catalog(&[name.clone(), name]);
+        catalog.commands[0].description = Some("First match".into());
+        let mut view = build_view("codex", false, catalog, &[], vec![], None, &BTreeSet::new());
+        assert_eq!(view.commands.len(), 1);
+        let skill = &view.commands[0];
+        assert_eq!(skill.kind, "skill");
+        assert_eq!(skill.description.as_deref(), Some("First match"));
+
+        apply_builtins(&mut view, &BTreeSet::new());
+        let compact = view.commands.iter().find(|c| c.name == "compact").unwrap();
+        assert!(compact.available);
+        assert_eq!(compact.route, crate::slash::Route::Driver);
     }
 
     #[test]

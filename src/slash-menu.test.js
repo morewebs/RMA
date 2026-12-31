@@ -43,6 +43,24 @@ test('with only a slash the panel lists what the chat can do, in its groups', ()
   ])
 })
 
+test('a synced skill appears once and cannot bury /compact on an older machine', () => {
+  // Older machines report Codex skills as commands, ahead of the built-ins.
+  const skill = { name: 'computer-use', source: 'harness', kind: 'command', description: 'First copy' }
+  const list = [
+    skill,
+    ...Array(80).fill({ ...skill, description: 'Other copy' }),
+    { name: 'review', source: 'builtin', route: 'driver' },
+    { name: 'compact', source: 'builtin', route: 'driver' },
+  ]
+  const rows = slashRows('', { commands: list, panel })
+  const names = labels(rows.filter((row) => row.kind === 'command'))
+  assert.equal(names[0], '/compact')
+  assert.equal(names.filter((name) => name === '/computer-use').length, 1)
+  const matches = slashRows('comp', { commands: list })
+  assert.deepEqual(labels(matches), ['/compact', '/computer-use'])
+  assert.equal(matches[1].detail, 'First copy')
+})
+
 test('what the App, the model or the chat cannot do has no row at rest', () => {
   const rows = restingRows({
     panel: { copy: null, model: panel.model, effort: { tiers: [], value: null, set: act }, fast: null, permission: null },

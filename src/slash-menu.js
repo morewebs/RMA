@@ -58,8 +58,13 @@ function ownRow(c) {
 // The App's commands that this menu may show, without those RMA answers.
 function known(commands, own, inChat) {
   const taken = new Set(own.map((c) => c.name))
-  return commands.filter((c) => !taken.has(c.name) && commandKind(c) !== 'hidden'
-    && (inChat || c.route !== 'console' || !NEEDS_CHAT.has(c.action)))
+  return commands.filter((c) => {
+    if (taken.has(c.name) || commandKind(c) === 'hidden') return false
+    if (!inChat && c.route === 'console' && NEEDS_CHAT.has(c.action)) return false
+    // Older machines can send several copies of the same synced skill.
+    taken.add(c.name)
+    return true
+  })
 }
 
 // The panel. `panel` holds what this message box can do: a part that is
@@ -83,8 +88,10 @@ export function restingRows({ panel = {}, commands = [], own = [], inChat = true
 
   const shown = known(commands, [], inChat)
     .filter((c) => !refused(c) && !HAS_ROW.has(c.name) && !(c.route === 'console' && HAS_ROW.has(c.action)))
+  const compact = shown.find((c) => c.source === 'builtin' && c.name === 'compact')
+  if (compact) rows.push(commandRow(compact, 'Commands'))
   for (const origin of ORIGINS) {
-    for (const c of shown) if (originOf(c) === origin) rows.push(commandRow(c, 'Commands'))
+    for (const c of shown) if (c !== compact && originOf(c) === origin) rows.push(commandRow(c, 'Commands'))
   }
   // Nothing of the App's to show: RMA's own commands still work.
   if (!shown.length) for (const c of own) if (!HAS_ROW.has(c.name)) rows.push(ownRow(c))
