@@ -117,7 +117,7 @@ sessions.
 | `POST /harnesses/{id}/catalog/refresh` | Machine | refresh a plugin harness's model catalog on this machine | refresh a harness that is not installed |
 | `GET /harnesses/{id}/settings` | Machine | read an App's native configuration (providers, models, compaction, permissions) and sanitized auth metadata | read API keys, OAuth tokens, or sensitive headers (returned as redacted placeholders) |
 | `PUT /harnesses/{id}/settings` | Machine | update an App's native configuration on this machine, preserving existing redacted secrets | overwrite corrupt config files without `force_overwrite_invalid`, or read secrets back |
-| `PATCH /harnesses/{id}/preferences` | Machine | turn an App's suggestions for the next message on or off in RMA on this machine | change the App's own files, or read what an App suggested |
+| `PATCH /harnesses/{id}/preferences` | Machine | turn an App's suggestions for the next message on or off in RMA on this machine, or choose between the ChatGPT app's Codex and the Codex CLI already on it | change the App's own files, or read what an App suggested |
 | `POST /harnesses/{id}/provider-auth` | Machine | save or remove a write-only provider API key, switch credential, or sign out of ChatGPT for an App | read stored API keys or OAuth tokens back |
 | `GET /fs/dirs` | Machine | list directories anywhere the daemon's user can read, for the folder picker | read a file's contents |
 | `GET /commands` | Machine | ask a harness for its slash commands and agents, read through the harness's own backend here (the same list the console's `/` menu shows) | run one |

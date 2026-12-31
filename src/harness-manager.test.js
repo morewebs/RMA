@@ -233,6 +233,39 @@ test('a problem does not take away a missing harness\'s install button', () => {
   assert.equal(row.detailKind, 'note')
 })
 
+test('Codex can be chosen only where the ChatGPT app has one too', () => {
+  const codexRow = (codex_installs) => harnessRows(cap([{ id: 'codex', available: true, version: '2.0.0', codex_installs }]), [])[0].codex
+  const app = { kind: 'desktop_app', version: '2.0.0', in_use: true }
+  const cli = { kind: 'cli', version: '1.0.0', in_use: false }
+  // One Codex, or a machine that does not know of the choice.
+  assert.equal(codexRow(undefined), null)
+
+  const both = codexRow({ chosen: null, found: [app, cli] })
+  assert.equal(both.inUse, 'desktop_app')
+  assert.equal(both.source, 'ChatGPT app')
+  assert.equal(both.note, null)
+  assert.deepEqual(both.items.map((item) => [item.id, item.detail, item.disabled]), [
+    ['desktop_app', '2.0.0, updates with the app', false],
+    ['cli', '1.0.0', false],
+  ])
+
+  const alone = codexRow({ chosen: null, found: [app] })
+  assert.deepEqual(alone.items[1], { id: 'cli', name: 'Codex CLI', detail: 'Not installed. Choose it to install.', missing: true })
+})
+
+test('a chosen Codex that is not in use says why', () => {
+  const choice = (chosen, found) => harnessRows(cap([{ id: 'codex', available: true, codex_installs: { chosen, found } }]), [])[0].codex
+  const refused = { version: null, in_use: false, problem: 'Windows won’t let RMA run it' }
+  const app = choice('desktop_app', [{ kind: 'desktop_app', ...refused }, { kind: 'cli', version: '1.0.0', in_use: true }])
+  assert.equal(app.note, 'The ChatGPT app you chose can’t run, so RMA uses the Codex CLI.')
+  assert.equal(app.items[0].disabled, true)
+  assert.equal(app.items[0].detail, 'Windows won’t let RMA run it')
+  const gone = choice('cli', [{ kind: 'desktop_app', version: '2.0.0', in_use: true }])
+  assert.equal(gone.note, 'The Codex CLI you chose isn’t installed, so RMA uses the ChatGPT app.')
+  // Not chosen, only passed over: the menu says it, and no line is needed.
+  assert.equal(choice(null, [{ kind: 'desktop_app', ...refused }, { kind: 'cli', version: '1.0.0', in_use: true }]).note, null)
+})
+
 test('an empty problem is no problem', () => {
   const [row] = harnessRows(cap([{ id: 'claude', available: false, problem: '   ' }]), [])
   assert.equal(row.detail, 'No installer for this platform.')

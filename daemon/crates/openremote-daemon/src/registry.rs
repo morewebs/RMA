@@ -882,6 +882,7 @@ fn harness_from(id: &str, name: &str, resolution: &Resolution, version: Option<&
         signed_in: None,
         app_accounts_supported: false,
         app_accounts: None,
+        codex_installs: None,
         using_api_key: false,
         default_model: None,
         default_effort: None,
@@ -972,7 +973,7 @@ impl HarnessRegistry {
         plugins: &[HarnessSpec],
         acp: &[openremote_acp::AcpHarnessConfig],
     ) -> Self {
-        let found = Found::look(overrides, plugins, acp);
+        let found = Found::look(overrides, plugins, acp, None);
         Self::probe_found(&found, Checks::default()).await
     }
 
@@ -1050,6 +1051,9 @@ impl HarnessRegistry {
         push("agy", "Antigravity", &found.agy);
         push(crate::kilo::ID, crate::kilo::NAME, &found.kilo);
         push("muse", "Muse Code", &found.muse);
+        for entry in entries.iter_mut().filter(|e| e.harness.id == "codex") {
+            entry.harness.codex_installs = found.codex_to_choose(checks);
+        }
         // There, and of no use: without this the row would only say "Not
         // installed" to somebody who has the ChatGPT app.
         if !found.codex.is_available() && !openremote_codex::that_cannot_start().is_empty() {
@@ -1140,6 +1144,7 @@ impl HarnessRegistry {
                     signed_in: answer.signed_in,
                     app_accounts_supported: false,
                     app_accounts: None,
+                    codex_installs: None,
                     using_api_key: false,
                     default_model: spec.default_model.clone(),
                     default_effort: None,
@@ -1202,6 +1207,7 @@ impl HarnessRegistry {
                     signed_in: None,
                     app_accounts_supported: false,
                     app_accounts: None,
+                    codex_installs: None,
                     using_api_key: false,
                     default_model: None,
                     default_effort: None,
@@ -1661,6 +1667,35 @@ pub(crate) async fn probe_signed_in(resolution: &Resolution, args: &[&str]) -> O
     parse_signed_in(&probe_words(resolution, args).await?)
 }
 
+/// Remember a Codex that the system would not start.
+fn note_refused_codex(resolution: &Resolution, err: &std::io::Error) {
+    if let (std::io::ErrorKind::PermissionDenied, Resolution::Executable(path)) =
+        (err.kind(), resolution)
+    {
+        openremote_codex::cannot_start(path);
+    }
+}
+
+/// The version of a Codex that is not in use. Asking also shows whether it
+/// can start.
+pub(crate) async fn probe_codex_version(
+    resolution: &Resolution,
+    limit: std::time::Duration,
+) -> Option<String> {
+    match probe_output(resolution, &["--version"], limit).await {
+        Ok(output) => {
+            if let Resolution::Executable(path) = resolution {
+                openremote_codex::can_start(path);
+            }
+            parse_version(&String::from_utf8_lossy(&output.stdout))
+        }
+        Err(err) => {
+            note_refused_codex(resolution, &err);
+            None
+        }
+    }
+}
+
 /// `None` when Codex did not answer, which is not a no. Neither is a run that
 /// failed: an old Codex prints its help as well as a new one.
 pub(crate) async fn probe_codex_device_login(
@@ -1678,11 +1713,7 @@ pub(crate) async fn probe_codex_device_login(
         }
         Ok(output) => format!("it ended with {}", output.status),
         Err(err) => {
-            if let (std::io::ErrorKind::PermissionDenied, Resolution::Executable(path)) =
-                (err.kind(), resolution)
-            {
-                openremote_codex::cannot_start(path);
-            }
+            note_refused_codex(resolution, &err);
             err.to_string()
         }
     };

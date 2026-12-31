@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Extension, Json, Router};
 use openremote_core::{DecisionId, MachineId, Receipt, ReceiptStatus, SessionId};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
@@ -1858,10 +1858,14 @@ async fn put_harness_settings(
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HarnessPreferences {
-    prompt_suggestions: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prompt_suggestions: Option<bool>,
+    /// Which Codex to use, where the ChatGPT app has one too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    codex: Option<openremote_core::CodexKind>,
 }
 
 /// What the user wants of an App in RMA only: its own files stay as they are.
@@ -1871,12 +1875,23 @@ async fn patch_harness_preferences(
     AxumPath(id): AxumPath<String>,
     Json(body): Json<HarnessPreferences>,
 ) -> Response {
-    match app
-        .supervisor
-        .set_prompt_suggestions(&id, body.prompt_suggestions)
-        .await
-    {
-        Ok(()) => Json(json!({ "prompt_suggestions": body.prompt_suggestions })).into_response(),
+    if body.codex.is_some() && id != "codex" {
+        return error(StatusCode::BAD_REQUEST, "Only Codex has this choice.");
+    }
+    if body.codex.is_none() && body.prompt_suggestions.is_none() {
+        return error(StatusCode::BAD_REQUEST, "Say what to change.");
+    }
+    let changed = async {
+        if let Some(on) = body.prompt_suggestions {
+            app.supervisor.set_prompt_suggestions(&id, on).await?;
+        }
+        if let Some(kind) = body.codex {
+            app.supervisor.choose_codex(kind).await?;
+        }
+        Ok::<_, crate::supervisor::SupervisorError>(())
+    };
+    match changed.await {
+        Ok(()) => Json(body).into_response(),
         Err(err) => error(StatusCode::BAD_REQUEST, &err.to_string()),
     }
 }

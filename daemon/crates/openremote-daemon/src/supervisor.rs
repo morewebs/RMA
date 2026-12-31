@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 
 use openremote_core::store::RULE_ALREADY_RUNNING;
 use openremote_core::{
-    AutomationRule, Decision, DecisionId, DecisionState, Event, EventPayload, Harness, ImageRef,
-    Machine, MachineId, MachineStatus, MachineView, McpServerEntry, Origin, ParentLink, Project,
-    ProjectId, QueuedMessage, Receipt, RuleId, Session, SessionId, SessionStatus, Store,
+    AutomationRule, CodexKind, Decision, DecisionId, DecisionState, Event, EventPayload, Harness,
+    ImageRef, Machine, MachineId, MachineStatus, MachineView, McpServerEntry, Origin, ParentLink,
+    Project, ProjectId, QueuedMessage, Receipt, RuleId, Session, SessionId, SessionStatus, Store,
     TriggerKind, TurnOutcome, now_ms,
 };
 use openremote_harness::{DriverEvent, Resolution};
@@ -37,6 +37,7 @@ mod accounts;
 mod attention;
 mod carry;
 mod checks;
+pub(crate) mod codex_choice;
 mod codex_login;
 mod composer;
 mod connections;
@@ -421,6 +422,8 @@ pub struct Supervisor {
     team: team::Team,
     /// Which Apps may guess the user's next message.
     suggestions: suggestions::Suggestions,
+    /// Which Codex the user chose, where the ChatGPT app has one too.
+    codex_choice: codex_choice::CodexChoice,
     titles: titles::Titles,
     /// Fsynced JSONL WAL for `request_id` mutation receipts.
     receipts: StdMutex<crate::receipts::ReceiptStore>,
@@ -806,6 +809,7 @@ impl Supervisor {
             plugin_changed: std::sync::OnceLock::new(),
             team: team::Team::open(&data_dir),
             suggestions: suggestions::Suggestions::open(&data_dir),
+            codex_choice: codex_choice::CodexChoice::open(&data_dir),
             titles: Default::default(),
             receipts: StdMutex::new(receipts),
             repo_snapshot_locks: StdMutex::new(HashMap::new()),
@@ -1469,7 +1473,14 @@ impl Supervisor {
                 "harness '{harness_id}' is not known"
             )));
         };
-        if entry.available {
+        // The ChatGPT app has a Codex of its own. The CLI can go beside it, and
+        // whoever asks for it there wants to use it.
+        let beside_app = entry.available
+            && entry
+                .codex_installs
+                .as_ref()
+                .is_some_and(|codex| codex.found.iter().all(|c| c.kind != CodexKind::Cli));
+        if entry.available && !beside_app {
             return Err(SupervisorError::Conflict(format!(
                 "'{harness_id}' is already installed on {}",
                 machine.name
@@ -1483,6 +1494,16 @@ impl Supervisor {
         let output = crate::install::install(harness_id, options)
             .await
             .map_err(|failed| SupervisorError::Harness(format!("install failed: {failed}")))?;
+
+        if beside_app {
+            if !self.look().0.has_codex(CodexKind::Cli) {
+                return Err(SupervisorError::Harness(format!(
+                    "the installer finished, but the Codex CLI wasn't found where RMA looks for it:\n{output}"
+                )));
+            }
+            self.choose_codex(CodexKind::Cli).await?;
+            return self.machine(machine_id);
+        }
 
         self.swap_in_fresh_registry().await;
 

@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use futures_util::stream::{FuturesUnordered, StreamExt};
+use openremote_core::{CodexInstall, CodexInstalls, CodexKind};
 use openremote_harness::Resolution;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -24,8 +25,8 @@ use crate::freehand::FreehandTarget;
 use crate::plugin_driver;
 use crate::plugins::HarnessSpec;
 use crate::registry::{
-    probe_codex_device_login, probe_grok_signed_in, probe_opencode_signed_in, probe_pi_signed_in,
-    probe_signed_in, probe_version, probe_version_within,
+    probe_codex_device_login, probe_codex_version, probe_grok_signed_in, probe_opencode_signed_in,
+    probe_pi_signed_in, probe_signed_in, probe_version, probe_version_within,
 };
 
 const FILE: &str = "app-checks.json";
@@ -54,6 +55,29 @@ const FIRST: &[&str] = &[
     "claude", "codex", "opencode", "pi", "grok", "agy", "kilo", "muse",
 ];
 const LAST: &[&str] = &[NODE, crate::freehand::ID];
+
+/// Said of a Codex the system will not start for RMA, beside its name.
+const NOT_ALLOWED: &str = if cfg!(windows) {
+    "Windows won’t let RMA run it"
+} else {
+    "This computer won’t let RMA run it"
+};
+
+/// Where the facts of a Codex that is not the one in use are kept.
+fn spare_codex(kind: CodexKind) -> &'static str {
+    match kind {
+        CodexKind::DesktopApp => "codex:desktop_app",
+        CodexKind::Cli => "codex:cli",
+    }
+}
+
+fn codex_kind(program: &str) -> CodexKind {
+    if openremote_codex::from_desktop_app(Path::new(program)) {
+        CodexKind::DesktopApp
+    } else {
+        CodexKind::Cli
+    }
+}
 
 /// What one program said about itself when it was last asked.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,9 +208,15 @@ impl Checks {
             Learned::App(key, mut facts) => {
                 // A Codex too busy to answer is still the one that did before.
                 if key == "codex" {
-                    if let Some(known) = self.facts(&key, &facts.program) {
+                    if let Some(known) = self.codex_facts(&facts.program) {
                         facts.version = facts.version.or_else(|| known.version.clone());
                         facts.accounts = facts.accounts.or(known.accounts);
+                    }
+                    // The one used until now is still a Codex to go back to.
+                    let before = self.apps.remove(&key);
+                    if let Some(before) = before.filter(|b| b.program != facts.program) {
+                        let kind = codex_kind(&before.program);
+                        self.apps.insert(spare_codex(kind).into(), before);
                     }
                 }
                 self.apps.insert(key, facts);
@@ -227,6 +257,12 @@ impl Checks {
         self.learn(Learned::App("codex".into(), facts));
     }
 
+    /// What this Codex said, in use or not.
+    fn codex_facts(&self, program: &str) -> Option<&AppFacts> {
+        self.facts("codex", program)
+            .or_else(|| self.facts(spare_codex(codex_kind(program)), program))
+    }
+
     /// The facts for `key`, when they are about this very program.
     pub(crate) fn facts(&self, key: &str, program: &str) -> Option<&AppFacts> {
         self.apps.get(key).filter(|facts| facts.program == program)
@@ -264,6 +300,10 @@ pub struct Found {
     pub(crate) overrides: HashMap<String, PathBuf>,
     pub(crate) claude: Resolution,
     pub(crate) codex: Resolution,
+    /// Every Codex here, and the kind the user chose. None are listed when
+    /// RMA was given the one to run.
+    pub(crate) codex_installs: Vec<openremote_codex::Install>,
+    pub(crate) codex_choice: Option<CodexKind>,
     pub(crate) grok: Resolution,
     pub(crate) pi: Resolution,
     pub(crate) agy: Resolution,
@@ -285,6 +325,7 @@ impl Found {
         overrides: &HashMap<String, PathBuf>,
         plugins: &[HarnessSpec],
         acp: &[openremote_acp::AcpHarnessConfig],
+        codex_choice: Option<CodexKind>,
     ) -> Self {
         let forced = |id: &str| overrides.get(id).map(PathBuf::as_path);
         let freehand = crate::freehand::resolve(forced(crate::freehand::ID));
@@ -293,7 +334,13 @@ impl Found {
             .flatten();
         Self {
             claude: openremote_claude::resolve_claude(forced("claude")),
-            codex: openremote_codex::resolve_codex(forced("codex")),
+            codex: openremote_codex::resolve_codex(forced("codex"), codex_choice),
+            codex_installs: if forced("codex").is_some() {
+                Vec::new()
+            } else {
+                openremote_codex::installs()
+            },
+            codex_choice,
             grok: openremote_grok::resolve_grok(forced("grok")),
             pi: openremote_pi::resolve_pi(forced("pi")),
             agy: openremote_agy::resolve_agy(forced("agy")),
@@ -329,6 +376,31 @@ impl Found {
                 .collect(),
             overrides: overrides.clone(),
         }
+    }
+
+    pub(crate) fn has_codex(&self, kind: CodexKind) -> bool {
+        self.codex_installs.iter().any(|codex| codex.kind == kind)
+    }
+
+    /// The Codexes to choose from. Only the ChatGPT app makes that a question:
+    /// without it there is just the CLI.
+    pub(crate) fn codex_to_choose(&self, checks: &Checks) -> Option<CodexInstalls> {
+        self.has_codex(CodexKind::DesktopApp)
+            .then(|| CodexInstalls {
+                chosen: self.codex_choice,
+                found: self
+                    .codex_installs
+                    .iter()
+                    .map(|codex| CodexInstall {
+                        kind: codex.kind,
+                        version: checks
+                            .codex_facts(&program(&codex.resolution))
+                            .and_then(|facts| facts.version.clone()),
+                        in_use: codex.resolution == self.codex,
+                        problem: codex.refused.then(|| NOT_ALLOWED.into()),
+                    })
+                    .collect(),
+            })
     }
 
     /// The OpenCode to run, and whether that is settled. With several
@@ -467,6 +539,14 @@ fn asks(found: &Found) -> Vec<Ask<'_>> {
             asks.push((id, Box::pin(ask_program(id, resolution, fixture))));
         }
     }
+    for codex in &found.codex_installs {
+        // One that was refused is tried again here, so that it comes back by
+        // itself once the system lets it start.
+        if codex.resolution != found.codex {
+            let id = spare_codex(codex.kind);
+            asks.push((id, Box::pin(ask_spare_codex(id, &codex.resolution))));
+        }
+    }
     if !found.opencode.is_empty() {
         asks.push(("opencode", Box::pin(ask_opencode(&found.opencode))));
     }
@@ -561,6 +641,27 @@ async fn settle_codex_login(resolution: &Resolution, fixture: bool, facts: &mut 
     }
 }
 
+/// Ask the Codex that was just chosen about itself, and no other App.
+pub(crate) async fn ask_codex(found: &Found, checks: &mut Checks) {
+    if found.codex.is_available() {
+        let answer = ask_program("codex", &found.codex, found.is_fixture("codex")).await;
+        checks.learn(answer);
+    }
+}
+
+/// The version of a Codex that is not in use, and whether it starts at all.
+async fn ask_spare_codex(id: &'static str, resolution: &Resolution) -> Learned {
+    let Some(version) = probe_codex_version(resolution, CODEX_BOUND).await else {
+        return Learned::Nothing;
+    };
+    let facts = AppFacts {
+        program: program(resolution),
+        version: Some(version),
+        ..AppFacts::default()
+    };
+    Learned::App(id.into(), facts)
+}
+
 /// Ask a Codex that gave no answer once more: one question at a time, each
 /// with far longer than the first time. The first start of a new Codex can
 /// take that long while the system scans it.
@@ -587,19 +688,25 @@ pub(crate) async fn ask_codex_alone(found: &Found) -> AppFacts {
 }
 
 /// Go on to the next Codex while the system will not start the one found, and
-/// ask that one. True when `found` and `checks` are about another Codex now.
+/// ask that one. True when `found` and `checks` say something else of the
+/// Codexes here now.
 pub(crate) async fn leave_refused_codex(found: &mut Found, checks: &mut Checks) -> bool {
     let mut moved = false;
     while let Resolution::Executable(path) = &found.codex {
         if found.is_fixture("codex") || !openremote_codex::that_cannot_start().contains(path) {
             break;
         }
-        found.codex = openremote_codex::resolve_codex(None);
+        found.codex = openremote_codex::resolve_codex(None, found.codex_choice);
         moved = true;
         if found.codex.is_available() {
             let facts = ask_codex_alone(found).await;
             checks.learn_codex(facts);
         }
+    }
+    if !found.is_fixture("codex") {
+        let installs = openremote_codex::installs();
+        moved |= installs != found.codex_installs;
+        found.codex_installs = installs;
     }
     // With no other Codex the next start tries them all once more.
     checks.codex_refused = if found.codex.is_available() {
@@ -707,6 +814,8 @@ mod tests {
             overrides: HashMap::new(),
             claude: Resolution::Unavailable,
             codex: Resolution::Unavailable,
+            codex_installs: Vec::new(),
+            codex_choice: None,
             grok: Resolution::Unavailable,
             pi: Resolution::Unavailable,
             agy: Resolution::Unavailable,
@@ -765,6 +874,86 @@ mod tests {
         assert!(back.facts("plugin:b@m:b", "p").is_none());
         // Another program's facts are not this one's.
         assert!(back.facts("claude", "elsewhere").is_none());
+    }
+
+    const APP: &str = r"C:\Program Files\WindowsApps\OpenAI.Codex_1_x64__x\app\codex.exe";
+
+    fn both_codexes(chosen: Option<CodexKind>, in_use: &str, refused: &str) -> Found {
+        let install = |kind, program: &str| openremote_codex::Install {
+            kind,
+            resolution: Resolution::Executable(program.into()),
+            refused: program == refused,
+        };
+        Found {
+            codex: Resolution::Executable(in_use.into()),
+            codex_installs: vec![
+                install(CodexKind::DesktopApp, APP),
+                install(CodexKind::Cli, "cli"),
+            ],
+            codex_choice: chosen,
+            ..found(&[], false)
+        }
+    }
+
+    fn codex_said(program: &str, version: &str) -> AppFacts {
+        AppFacts {
+            program: program.into(),
+            version: Some(version.into()),
+            accounts: Some(true),
+            asked: true,
+            ..AppFacts::default()
+        }
+    }
+
+    #[test]
+    fn there_is_a_codex_to_choose_only_beside_the_chatgpt_app() {
+        let checks = Checks::default();
+        let mut found = both_codexes(None, APP, "");
+        assert!(found.codex_to_choose(&checks).is_some());
+        found.codex_installs.remove(0);
+        assert!(found.codex_to_choose(&checks).is_none());
+        // The app alone: the CLI can still be added.
+        let mut found = both_codexes(None, APP, "");
+        found.codex_installs.pop();
+        assert_eq!(found.codex_to_choose(&checks).unwrap().found.len(), 1);
+    }
+
+    #[test]
+    fn a_switch_keeps_what_the_other_codex_said() {
+        let mut checks = Checks::default();
+        checks.learn_codex(codex_said(APP, "2.0.0"));
+        checks.learn_codex(codex_said("cli", "1.0.0"));
+        let shown = |found: &Found, checks: &Checks| {
+            let rows = found.codex_to_choose(checks).unwrap().found;
+            rows.into_iter()
+                .map(|row| (row.version.unwrap(), row.in_use, row.problem.is_some()))
+                .collect::<Vec<_>>()
+        };
+        let found = both_codexes(Some(CodexKind::Cli), "cli", "");
+        assert_eq!(
+            shown(&found, &checks),
+            [
+                ("2.0.0".into(), false, false),
+                ("1.0.0".into(), true, false)
+            ]
+        );
+        // Chosen and refused: the other one is in use, and the row says why.
+        let found = both_codexes(Some(CodexKind::Cli), APP, "cli");
+        let choice = found.codex_to_choose(&checks).unwrap();
+        assert_eq!(choice.chosen, Some(CodexKind::Cli));
+        assert_eq!(
+            shown(&found, &checks),
+            [("2.0.0".into(), true, false), ("1.0.0".into(), false, true)]
+        );
+        // Back again, and silent: it is still the one that answered before.
+        checks.learn_codex(AppFacts {
+            version: None,
+            accounts: None,
+            ..codex_said(APP, "")
+        });
+        let back = checks.facts("codex", APP).unwrap();
+        assert_eq!(back.version.as_deref(), Some("2.0.0"));
+        assert_eq!(back.accounts, Some(true));
     }
 
     #[test]

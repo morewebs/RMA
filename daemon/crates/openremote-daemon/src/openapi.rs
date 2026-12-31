@@ -125,6 +125,11 @@ fn core_schemas() -> Value {
                 }
             }
         },
+        "CodexKind": {
+            "type": "string",
+            "enum": ["desktop_app", "cli"],
+            "description": "The Codex in the ChatGPT desktop app, or the Codex CLI."
+        },
         "Harness": {
             "type": "object",
             "required": ["id", "name", "available", "enabled"],
@@ -143,6 +148,24 @@ fn core_schemas() -> Value {
                 "prompt_suggestions": {
                     "type": "boolean",
                     "description": "Whether the App's suggestions for the next message are on. Absent when it has none."
+                },
+                "codex_installs": {
+                    "type": "object",
+                    "description": "Codex where the ChatGPT app has one: which there are, and the kind the user chose. Absent when there is nothing to choose.",
+                    "required": ["chosen", "found"],
+                    "properties": {
+                        "chosen": { "type": ["string", "null"], "enum": ["desktop_app", "cli", null] },
+                        "found": { "type": "array", "items": {
+                            "type": "object",
+                            "required": ["kind", "version", "in_use"],
+                            "properties": {
+                                "kind": ref_schema("CodexKind"),
+                                "version": { "type": ["string", "null"] },
+                                "in_use": { "type": "boolean" },
+                                "problem": { "type": "string" }
+                            }
+                        }}
+                    }
                 },
                 "signed_in": { "type": ["boolean", "null"] },
                 "sign_in_methods": {
@@ -695,17 +718,21 @@ fn harness_settings_paths() -> Value {
             "parameters": [path_id_param("id", "App id")],
             "patch": {
                 "operationId": "changeHarnessPreferences",
-                "summary": "Turn an App's suggestions for the next message on or off in RMA",
+                "summary": "Change what the user wants of an App in RMA: its suggestions for the next message, or which Codex to use",
                 "requestBody": { "required": true, "content": { "application/json": { "schema": {
                     "type": "object",
-                    "required": ["prompt_suggestions"],
-                    "properties": { "prompt_suggestions": { "type": "boolean" } }
+                    "minProperties": 1,
+                    "properties": {
+                        "prompt_suggestions": { "type": "boolean" },
+                        "codex": ref_schema("CodexKind")
+                    }
                 }}}},
                 "responses": {
                     "200": json_response("The choice as kept", json!({ "type": "object", "properties": {
-                        "prompt_suggestions": { "type": "boolean" }
+                        "prompt_suggestions": { "type": "boolean" },
+                        "codex": ref_schema("CodexKind")
                     }})),
-                    "400": json_response("The App has no suggestions", ref_schema("ErrorResponse"))
+                    "400": json_response("The App does not have what was asked for", ref_schema("ErrorResponse"))
                 }
             }
         },

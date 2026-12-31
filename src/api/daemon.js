@@ -1565,6 +1565,12 @@ export class DaemonApi {
     return this.call('PATCH', `/harnesses/${seg(harnessId)}/preferences`, preferences)
   }
 
+  /** Which Codex to use: 'desktop_app' or 'cli'. Answers once that one was
+      asked about itself, which can take a while the first time it starts. */
+  chooseCodex(kind) {
+    return this.call('PATCH', '/harnesses/codex/preferences', { codex: kind }, { timeoutMs: 60_000 })
+  }
+
   async saveHarnessSettings(harnessId, body) {
     const reply = await this.call('PUT', `/harnesses/${seg(harnessId)}/settings`, {
       request_id: newRequestId(),

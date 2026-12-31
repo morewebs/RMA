@@ -897,7 +897,8 @@ impl App {
         // it happens behind the user, never in front of them.
         let mut known = Checks::remembered(&options.data_dir);
         known.pass_over_refused();
-        let found = Found::look(&registry::env_overrides(), &plugins, &acp);
+        let codex = crate::supervisor::codex_choice::read(&options.data_dir);
+        let found = Found::look(&registry::env_overrides(), &plugins, &acp, codex);
         known.has_accounts = crate::app_accounts::any(&options.data_dir, "codex");
         let supervisor = Supervisor::new(store.clone(), HarnessRegistry::build(&found, &known));
         let app = Self::assemble(options, store, supervisor);

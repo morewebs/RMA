@@ -322,6 +322,26 @@ impl Supervisor {
         }
     }
 
+    /// Go over to the Codex the user just chose. Only that one is asked while
+    /// they wait. The other Apps follow behind them: a check that this cut
+    /// short may not have got to those.
+    pub(super) async fn change_codex(&self) {
+        // The other one may have been given up as well, and can be tried anew.
+        openremote_codex::try_all_again();
+        let ticket = self.check_ticket();
+        let (mut found, mut checks) = self.look();
+        app_checks::ask_codex(&found, &mut checks).await;
+        app_checks::leave_refused_codex(&mut found, &mut checks).await;
+        if self.put_registry(HarnessRegistry::build(&found, &checks), ticket) {
+            self.remember_checks(ticket);
+        }
+        if let Some(supervisor) = self.this.upgrade() {
+            if !supervisor.is_leaving() {
+                tokio::spawn(async move { supervisor.check_again(false).await });
+            }
+        }
+    }
+
     /// Ask a Codex that gave no answer again, behind the user, until it has.
     /// The check that just ended replaces an earlier one's plan to do so.
     fn ask_codex_later(&self, waits: &'static [Duration]) {
@@ -378,7 +398,7 @@ impl Supervisor {
     }
 
     /// What is on this machine now, and what the Apps last said.
-    fn look(&self) -> (Found, Checks) {
+    pub(super) fn look(&self) -> (Found, Checks) {
         let plugins = self.plugin_harnesses();
         let data_dir = self.with_store(|store| store.dir().to_path_buf());
         let acp = match crate::registry::load_acp_harnesses(&data_dir) {
@@ -392,7 +412,8 @@ impl Supervisor {
             let registry = self.registry.read().expect("registry lock");
             (registry.overrides().clone(), registry.checks().clone())
         };
-        (Found::look(&overrides, &plugins, &acp), known)
+        let codex = self.codex_choice.get();
+        (Found::look(&overrides, &plugins, &acp, codex), known)
     }
 }
 
@@ -454,7 +475,7 @@ mod tests {
             ..Default::default()
         };
         let overrides = std::collections::HashMap::from([("codex".to_string(), program)]);
-        let mut found = Found::look(&overrides, &[], &[]);
+        let mut found = Found::look(&overrides, &[], &[], None);
         // As if it had been found, not given.
         found.overrides.clear();
         (found, facts)

@@ -201,6 +201,37 @@ pub struct HarnessAccounts {
     pub check: Option<AccountCheck>,
 }
 
+/// Where a Codex comes from. Both kinds share one sign-in and one history.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum CodexKind {
+    /// Part of the ChatGPT desktop app, and updated with it.
+    DesktopApp,
+    /// The Codex CLI, installed on its own.
+    Cli,
+}
+
+/// One Codex on this machine.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub struct CodexInstall {
+    pub kind: CodexKind,
+    pub version: Option<String>,
+    /// The one new chats start on.
+    pub in_use: bool,
+    /// Why it cannot be used, when it cannot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+/// The Codexes to choose from on a machine that has the ChatGPT app.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Debug)]
+pub struct CodexInstalls {
+    /// What the user chose. It is not in use while it is missing or cannot
+    /// start. `None`: RMA picks.
+    pub chosen: Option<CodexKind>,
+    pub found: Vec<CodexInstall>,
+}
+
 /// An installed agent CLI the daemon can drive (`claude`, `codex`, …).
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Harness {
@@ -254,6 +285,9 @@ pub struct Harness {
     /// is only ever true for Codex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_accounts: Option<HarnessAccounts>,
+    /// Codex, where the ChatGPT app has one as well: which of them to use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex_installs: Option<CodexInstalls>,
     /// Running on an API key, with no browser login. The chat can start;
     /// sign-in stays optional.
     #[serde(default)]

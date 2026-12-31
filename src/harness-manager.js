@@ -49,6 +49,41 @@ export function selectedApp(rows, appId) {
   return rows.find((row) => row.id === appId) ?? rows.find((row) => row.installed) ?? rows[0]
 }
 
+const CODEX_NAMES = { desktop_app: 'ChatGPT app', cli: 'Codex CLI' }
+
+/**
+ * The Codexes to choose from on a machine that has the ChatGPT app, or null
+ * where there is one Codex and nothing to choose. The CLI is always on the
+ * list: one that is missing can be installed from it.
+ */
+export function codexChoice(harness) {
+  const installs = harness?.codex_installs
+  const found = (installs?.found ?? []).filter((install) => CODEX_NAMES[install.kind])
+  const inUse = found.find((install) => install.in_use)?.kind
+  if (!inUse) return null
+  const items = found.map(({ kind, version, problem }) => ({
+    id: kind,
+    name: CODEX_NAMES[kind],
+    detail: problem ?? (kind === 'desktop_app'
+      ? version ? `${version}, updates with the app` : 'Updates with the app'
+      : version ?? undefined),
+    disabled: Boolean(problem),
+  }))
+  if (!found.some((install) => install.kind === 'cli')) {
+    items.push({ id: 'cli', name: CODEX_NAMES.cli, detail: 'Not installed. Choose it to install.', missing: true })
+  }
+  const chosen = installs.chosen ?? null
+  const wanted = chosen && chosen !== inUse ? found.find((install) => install.kind === chosen) : null
+  const why = !chosen || chosen === inUse ? null : !wanted ? 'isn’t installed' : wanted.problem ? 'can’t run' : null
+  return {
+    inUse,
+    source: CODEX_NAMES[inUse],
+    chosen,
+    items,
+    note: why && `The ${CODEX_NAMES[chosen]} you chose ${why}, so RMA uses the ${CODEX_NAMES[inUse]}.`,
+  }
+}
+
 // One row per harness the daemon knows, always: the manager is the
 // inventory of all six, not just the installed ones. `installable` is
 // null while the machines list hasn't answered yet - a missing row then
@@ -96,6 +131,8 @@ export function harnessRows(capabilities, installable) {
         providerSetup: h.id === 'kilo',
         // On or off where the App can suggest the next message, else null.
         suggestions: h.prompt_suggestions ?? null,
+        // Which Codex it is, where there is more than one to choose from.
+        codex: codexChoice(h),
         // A harness the daemon cannot sign in for says how its own sign-in works,
         // in the note slot the missing rows use: the row states a fault, and it used
         // to offer nothing at all beside it.

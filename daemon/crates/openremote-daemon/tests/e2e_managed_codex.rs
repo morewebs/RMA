@@ -308,6 +308,34 @@ async fn a_codex_the_system_will_not_start_gives_way_to_the_next() {
     );
 }
 
+/// Only a Codex that is here can be chosen, and only for Codex.
+#[tokio::test]
+async fn the_codex_to_use_can_be_chosen_and_is_kept() {
+    const CODEX: &str = "/harnesses/codex/preferences";
+    let workspace = tempfile::tempdir().unwrap();
+    let (daemon, _) = start_fixture_daemon(workspace.path()).await;
+    codex_row(&daemon, |row| row["app_accounts_supported"] == true).await;
+    for (path, body) in [
+        (CODEX, json!({})),
+        ("/harnesses/claude/preferences", json!({ "codex": "cli" })),
+        // Codex has no guesses at the next message to turn on.
+        (CODEX, json!({ "prompt_suggestions": true })),
+    ] {
+        let reply = call(&daemon, "PATCH", path, Some(body)).await;
+        assert_eq!(reply.status, 400, "{path}: {}", reply.raw);
+    }
+    let unknown = call(&daemon, "PATCH", CODEX, Some(json!({ "codex": "other" }))).await;
+    assert_eq!(unknown.status, 422, "{}", unknown.raw);
+
+    let kept = request(&daemon, "PATCH", CODEX, Some(json!({ "codex": "cli" }))).await;
+    assert_eq!(kept, json!({ "codex": "cli" }));
+    // The switch is over when the answer comes: Codex was asked by then.
+    let row = codex_row(&daemon, |_| true).await;
+    assert_eq!(row["available"], true, "{row}");
+    assert_eq!(row["app_accounts_supported"], true, "{row}");
+    assert!(row["version"].is_string(), "{row}");
+}
+
 #[tokio::test]
 async fn machine_browser_signin_discovery_receipt_poll_and_scoped_stop() {
     let workspace = tempfile::tempdir().unwrap();

@@ -11,6 +11,7 @@ import { hasTauri, isMobile } from './platform.js'
 import BetaTag from './BetaTag.jsx'
 import { appTag } from './harness-names.js'
 import PickerMenu from './PickerMenu.jsx'
+import { useAnchoredPicker } from './use-anchored-picker.js'
 import SignInModal from './SignInModal.jsx'
 import AppAccounts, { KeptAccounts } from './AppAccounts.jsx'
 import AppTiles from './AppTiles.jsx'
@@ -412,7 +413,15 @@ export function AppsManager({
             <CaretDown size={13} />
           </button>
           {app && <AppStatus
+            key={scope}
             row={app}
+            api={apiFor(deviceId)}
+            blocked={updateBlocked || !current?.view?.machine?.id}
+            onInstallCodex={() => install(app.id)}
+            onChanged={() => {
+              setRevision((n) => n + 1)
+              setAccountRevision((n) => n + 1)
+            }}
             installing={activeInstall?.busy === app.id || app.installing}
             updating={activeUpdate?.busy === app.id || app.updating}
           />}
@@ -675,7 +684,7 @@ export function AppsManager({
   )
 }
 
-function AppStatus({ row, installing, updating }) {
+function AppStatus({ row, installing, updating, api, blocked, onInstallCodex, onChanged }) {
   const managesAccounts = row.action === 'accounts'
   const status = updating
     ? 'Updating…'
@@ -686,7 +695,68 @@ function AppStatus({ row, installing, updating }) {
         : row.installed && row.version ? `Version ${row.version}` : row.statusLabel
   // With a button to update, the button says which version is waiting.
   const waiting = !updating && !installing && row.updateAvailable && !row.canUpdate
+  if (row.codex && !updating && !installing) {
+    return <CodexSource row={row} api={api} blocked={blocked} onInstall={onInstallCodex} onChanged={onChanged} />
+  }
   return <p className="dv-apps-status" role="status">{status}{waiting && ` · ${row.latestVersion ?? 'A newer one'} is available`}</p>
+}
+
+/** The status line of a Codex that is one of two: its version, and the menu
+    that changes over to the other. */
+function CodexSource({ row, api, blocked, onInstall, onChanged }) {
+  const { codex } = row
+  const picker = useAnchoredPicker('codex-source')
+  // What was just chosen, until the App's row says the same.
+  const [wanted, setWanted] = useState(null)
+  const [error, setError] = useState(null)
+  const switching = wanted !== null && wanted !== codex.chosen
+  const choose = async (kind) => {
+    picker.close()
+    setError(null)
+    if (kind === codex.chosen && kind === codex.inUse) return
+    if (codex.items.find((item) => item.id === kind)?.missing) { onInstall(); return }
+    setWanted(kind)
+    try {
+      await api.chooseCodex(kind)
+    } catch (err) {
+      setWanted(null)
+      setError(errorCopy(err))
+    }
+    onChanged()
+  }
+  const line = row.version ? `Version ${row.version} from the ${codex.source}` : `From the ${codex.source}`
+  return (
+    <>
+      <div className="dv-apps-status" role="status">
+        <button
+          type="button"
+          className="dv-apps-source"
+          disabled={blocked}
+          {...picker.trigger('codex')}
+          // Still there for the keyboard, which came back to it from the menu.
+          {...(switching ? { 'aria-disabled': true, onClick: undefined } : null)}
+        >
+          <span>{switching ? 'Switching…' : line}</span>
+          {!switching && <CaretDown size={11} aria-hidden="true" />}
+        </button>
+      </div>
+      {error
+        ? <p className="dv-apps-source-error" role="alert">{error}</p>
+        : codex.note && !switching && <p className="dv-apps-status">{codex.note}</p>}
+      {picker.isOpen('codex') && (
+        <PickerMenu
+          label="Which Codex to use"
+          hideSearch
+          items={codex.items}
+          groups={null}
+          selectedId={codex.inUse}
+          onChoose={choose}
+          {...picker.menu}
+          align="left"
+        />
+      )}
+    </>
+  )
 }
 
 /** Whether the App suggests the next message in its chats. Kept by RMA on that
@@ -816,7 +886,7 @@ function AppDetails({
       </> : (
         <div className="dv-apps-overview">
           {note && <p>{note}</p>}
-          {installError && installable && (
+          {installError && (installable || row.codex) && (
             <div className="dv-error dv-hm-error" role="alert"><pre>{installError}</pre></div>
           )}
           {installable && (

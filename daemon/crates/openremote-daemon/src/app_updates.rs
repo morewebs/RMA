@@ -576,6 +576,7 @@ mod tests {
             signed_in: Some(true),
             app_accounts_supported: true,
             app_accounts: None,
+            codex_installs: None,
             using_api_key: false,
             default_model: None,
             default_effort: None,

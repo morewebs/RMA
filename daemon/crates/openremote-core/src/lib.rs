@@ -40,18 +40,18 @@ pub use events::{Event, EventPayload};
 pub use ids::{DecisionId, DeviceId, MachineId, ProjectId, RuleId, SessionId};
 pub use model::{
     ApprovedCommand, AutomationPriority, AutomationRule, AutomationRun, AutomationRunStatus,
-    ChatLimit, ChatMessage, ComposerInputContribution, Decision, DecisionKind, DecisionOption,
-    DecisionState, EndpointAuthKind, EndpointModel, EndpointSecret, GlobalPluginRecord, Harness,
-    HarnessHonors, ImageRef, InstallSpec, InstalledPlugin, IntegrationLevel, LOCAL_MARKETPLACE,
-    LimitNext, Machine, MachineStatus, MachineView, MarketplaceRecord, MarketplaceSource,
-    McpConnection, McpServerEntry, MediaRef, MessageRole, ModelEndpoint, ModelEndpointView,
-    MovedTo, MovingTo, NextApp, Origin, ParentLink, PluginContributions, PluginHarnessRef,
-    PluginPower, PluginRuntime, PluginScope, PluginSource, Project, QueuedMessage,
-    RUN_LONGEST_MINUTES, RUN_QUIET_MINUTES, Receipt, ReceiptStatus, Session, SessionStatus,
-    SettingField, SettingKind, SettingOption, Shown, TitleSource, ToolContribution, Trigger,
-    TriggerKind, TurnOutcome, ViewContribution, endpoint_models_url, normalize_endpoint_base_url,
-    normalize_endpoint_models_path, plugin_id, validate_endpoint_harness, validate_endpoint_name,
-    validate_model_id,
+    ChatLimit, ChatMessage, CodexInstall, CodexInstalls, CodexKind, ComposerInputContribution,
+    Decision, DecisionKind, DecisionOption, DecisionState, EndpointAuthKind, EndpointModel,
+    EndpointSecret, GlobalPluginRecord, Harness, HarnessHonors, ImageRef, InstallSpec,
+    InstalledPlugin, IntegrationLevel, LOCAL_MARKETPLACE, LimitNext, Machine, MachineStatus,
+    MachineView, MarketplaceRecord, MarketplaceSource, McpConnection, McpServerEntry, MediaRef,
+    MessageRole, ModelEndpoint, ModelEndpointView, MovedTo, MovingTo, NextApp, Origin, ParentLink,
+    PluginContributions, PluginHarnessRef, PluginPower, PluginRuntime, PluginScope, PluginSource,
+    Project, QueuedMessage, RUN_LONGEST_MINUTES, RUN_QUIET_MINUTES, Receipt, ReceiptStatus,
+    Session, SessionStatus, SettingField, SettingKind, SettingOption, Shown, TitleSource,
+    ToolContribution, Trigger, TriggerKind, TurnOutcome, ViewContribution, endpoint_models_url,
+    normalize_endpoint_base_url, normalize_endpoint_models_path, plugin_id,
+    validate_endpoint_harness, validate_endpoint_name, validate_model_id,
 };
 // Same reason as mod store: the desktop's store type is not in a browser build.
 #[cfg(not(target_arch = "wasm32"))]

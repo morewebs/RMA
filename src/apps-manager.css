@@ -143,6 +143,57 @@
   font-size: 12px;
 }
 
+/* The status line where it opens the choice of Codex: as tall as the plain
+   line, and with a surface only under the pointer. */
+.dv-apps-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  margin: -3px 0 -3px -6px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.dv-apps-source:not(:disabled, [aria-disabled]):hover,
+.dv-apps-source[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--text-1);
+}
+
+.dv-apps-source:is(:disabled, [aria-disabled]) {
+  cursor: default;
+}
+
+.dv-apps-source-error {
+  margin: 4px 0 0;
+  color: var(--red);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.dv-apps-source svg {
+  flex: none;
+}
+
+/* Room for a finger, in the empty space under the line. */
+@media (pointer: coarse) {
+  .dv-apps-source { position: relative; }
+  .dv-apps-source::after {
+    position: absolute;
+    inset: 0 -8px -16px;
+    content: '';
+  }
+}
+
 .dv-apps-pane-scroll {
   flex: 1;
   overflow-x: hidden;
