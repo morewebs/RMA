@@ -2813,7 +2813,7 @@ export default function ChatView({
                   void chooseApp(id)
                 }}
                 footer={appError ? <button type="button" onClick={() => setAppAttempt(n => n + 1)}>Retry</button>
-                  : !paired && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(true) }}>Manage apps…</button> : null}
+                  : !paired && reachable ? <button type="button" onClick={() => { hidePicker(); setManagingHarnesses(runApp ?? true) }}>Manage apps…</button> : null}
               />}
               {picker?.kind === 'app-account' && <PickerMenu label={`${harnessLabel(picker.app, availableApps)} account`} portal place="above" hideSearch
                 items={picker.choice.items.map((item) => ({ ...item, room: roomOf(picker.app, pickedAccountId(item.id)) }))} renderTrailing={renderRoom}

@@ -17,7 +17,11 @@ test('App selection opens a working picker and management is an explicit action'
   assert.match(view, /kind === 'harness' && <PickerMenu label="App"/)
   assert.match(view, /switchChatApp\(chat\.id, chat\.harness, id, appAccountId\)/)
   assert.doesNotMatch(view, /onChooseApp/)
-  assert.match(view, /setManagingHarnesses\(true\)[^\n]*>Manage apps…<\/button>/)
+  // It opens on the App picked in the composer, not on the first one.
+  assert.match(view, /setManagingHarnesses\(runApp \?\? true\)[^\n]*>Manage apps…<\/button>/)
+  const fresh = read('NewChat.jsx')
+  assert.match(fresh, /setManagingHarnesses\(currentHarness\?\.id \?\? true\)/)
+  assert.match(fresh, /leaveHarness\('manage'\)\}>Manage apps…<\/button>/)
   assert.match(view, /\{managingHarnesses && !paired && createPortal\(/)
   assert.match(view, /<HarnessManagerModal/)
 })

@@ -1576,8 +1576,9 @@ function NewChatPage({
   }
   const leavePermission = () => dismiss('permission')
   const closeModel = () => dismiss('model')
-  const leaveHarness = (intent) => dismiss('harness', intent === 'manage' ? () => setManagingHarnesses(true)
-    : intent === 'accounts' ? openAccounts : null)
+  // The manager opens on the App picked here, whose page holds its accounts too.
+  const leaveHarness = (intent) => dismiss('harness', intent === 'manage'
+    ? () => setManagingHarnesses(currentHarness?.id ?? true) : null)
 
   const togglePicker = (kind, part = null) => (event) => {
     if (picker?.kind !== kind) return openPicker(kind, part)(event)
@@ -2265,19 +2266,7 @@ function NewChatPage({
           onClose={() => leaveHarness('close')}
           opener={picker?.opener}
           footer={
-            paired ? null : <>
-              <button
-                type="button"
-                onClick={() => leaveHarness('manage')}
-              >
-                Manage apps…
-              </button>
-              {accountsUsable && (
-                <button type="button" onClick={() => leaveHarness('accounts')}>
-                  Manage {harnessLabel(currentHarness)} accounts…
-                </button>
-              )}
-            </>
+            paired ? null : <button type="button" onClick={() => leaveHarness('manage')}>Manage apps…</button>
           }
         />
       )}
