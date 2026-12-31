@@ -486,7 +486,7 @@ html[data-reduce-motion] .ca-remove {
 .cv-foot.is-compact-composer > .nc-pickers { flex-wrap: nowrap; gap: 0; min-width: 0; }
 .cv-foot.is-compact-composer .nc-pickers > [data-picker='harness'] { flex: none; gap: 3px; height: 28px; padding: 0 6px; }
 .cv-foot.is-compact-composer .nc-pickers > :is([data-picker='model'], .nc-static) { flex: 0 1 auto; height: 28px; padding: 0 6px; }
-.cv-foot.is-compact-composer .nc-pickers > [data-picker='permission'] { flex: none; justify-content: center; height: 28px; padding: 0 6px; }
+.cv-foot.is-compact-composer .nc-send-group > [data-picker='permission'] { flex: none; justify-content: center; height: 28px; padding: 0 6px; }
 .cv-foot.is-stacked > .nc-pickers { flex: 1 1 0; }
 /* A tight pane has no room for the message, the model and Send side by side:
    the hint was cut mid-word, the name was crushed, and a few typed words made
@@ -507,6 +507,6 @@ html[data-reduce-motion] .ca-remove {
   .cv-foot.is-compact-composer:not(.is-stacked) > .nc-send-group { grid-area: 3 / 2; justify-self: end; }
 }
 .cv-foot.is-compact-composer > .nc-send-group { display: flex; flex: none; flex-wrap: nowrap; margin-left: 0; }
-.cv-foot.is-compact-composer > .nc-send-group > .nc-meta { display: none; }
+.cv-foot.is-compact-composer > .nc-send-group > .nc-meta:not([data-picker='permission']) { display: none; }
 /* The permission stays in sight, as its mark where there is no room for its name. */
 .cv-foot.is-compact-composer .nc-permission-icon ~ .nc-control-label { display: none; }

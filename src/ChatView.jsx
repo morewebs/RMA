@@ -2853,7 +2853,9 @@ export default function ChatView({
                   {...composerMenu}
                 />
               )}
-              {!changesApp && showsPermission && (
+            </div>}
+            <div className="nc-send-group">
+              {!shared && !changesApp && showsPermission && (
                 <button
                   type="button"
                   className="nc-meta nc-meta--picker"
@@ -2868,12 +2870,10 @@ export default function ChatView({
                 >
                   <span className="nc-picker-value">
                     <PermissionIcon mode={resolvedPermission ?? permissionValue ?? (permissionNote ? null : defaultPermission)} />
-                    <span className="nc-control-label">{permissionLabel}</span>
+                    <span className="nc-control-label">{{ 'Bypass permissions': 'Bypass', 'Accept edits': 'Edits' }[permissionLabel] ?? permissionLabel}</span>
                   </span>
                 </button>
               )}
-            </div>}
-            <div className="nc-send-group">
               {/* The buttons plugins add to the composer (dictation's
                   microphone, say), dimmed while the chat can't take text. A
                   project's plugin shows only in its project's chats. */}
