@@ -1118,15 +1118,7 @@ html[data-density='compact'] .app-frame:not(.is-mobile) .sidebar {
   width: 16px;
 }
 
-.chat-item:hover > .chat-row {
-  background: var(--bg-hover);
-}
-
-.chat-item > .chat-row.active {
-  background: var(--surface-selected);
-}
-
-.sidebar :is(.chat-row, .side-tile, .sb-foot-shortcut):not(:disabled):active {
+.sidebar :is(.side-tile, .sb-foot-shortcut):not(:disabled):active {
   background: var(--surface-pressed);
 }
 
@@ -1742,14 +1734,6 @@ button.chat-more {
 .sidebar .sb-needs .attention-item > .chat-row {
   align-items: start;
   padding: 8px 9px 9px;
-}
-
-.sidebar .sb-needs .attention-item > .chat-row:is(:hover, :focus-visible) {
-  background: var(--bg-hover);
-}
-
-.sidebar .sb-needs .attention-item > .chat-row.active {
-  background: var(--surface-selected);
 }
 
 .sb-needs .attention-item + .attention-item {
