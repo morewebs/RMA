@@ -17,9 +17,23 @@ async fn a_site_gets_its_own_port_when_that_is_free_and_another_when_it_is_not()
         Err(Trouble::Taken(taken)) if taken == port
     ));
 
-    drop(theirs);
-    let door = Door::listen(port, Some(port)).await.unwrap();
-    assert_eq!(door.at, port);
+    // The probes above connected to the occupied port. Dropping its listener
+    // does not guarantee immediate reuse, or that IPv6 is free on it. Pick a
+    // fresh dual-stack candidate and allow for losing the bind race.
+    for _ in 0..5 {
+        let candidate = Door::listen(0, None).await.unwrap();
+        let free = candidate.at;
+        drop(candidate);
+        match Door::listen(free, Some(free)).await {
+            Ok(door) => {
+                assert_eq!(door.at, free);
+                return;
+            }
+            Err(Trouble::Taken(taken)) if taken == free => continue,
+            Err(err) => panic!("could not listen on {free}: {err:?}"),
+        }
+    }
+    panic!("could not reclaim any of five fresh ports");
 }
 
 /// A program that listens on every address answers on loopback too.
