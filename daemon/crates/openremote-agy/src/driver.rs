@@ -240,7 +240,9 @@ fn build_args(
             "accept_edits" | "acceptEdits" | "accept-edits" => {
                 push_word(&mut args, "--mode", "accept-edits")?;
             }
-            "plan" => push_word(&mut args, "--mode", "plan")?,
+            word if word == "plan" || openremote_core::model::plan_base(word).is_some() => {
+                push_word(&mut args, "--mode", "plan")?;
+            }
             "auto" => push_word(&mut args, "--mode", "auto")?,
             "bypass_permissions" | "bypassPermissions" => {
                 args.push("--dangerously-skip-permissions".into());

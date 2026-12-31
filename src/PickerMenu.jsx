@@ -8,6 +8,7 @@ import { filterPickerItems, pickerRows, pickerSections } from './picker-filter.j
 import MotionFold from './MotionFold.jsx'
 import { menuEdge } from './surface-motion.js'
 import './pickermenu.css'
+import './toggle.css'
 import './beta-tag.css'
 import { cursorAfterPick } from './composer-cursor.js'
 import { useDialog } from './dialog-focus.js'
@@ -203,7 +204,7 @@ export default function PickerMenu({
   useEffect(() => {
     // With nothing selected a folding list starts on its first row, not on
     // the header above it: Enter should pick, as it does in every other list.
-    const at = rows.findIndex((row) => !row.section && row.id === selectedId)
+    const at = rows.findIndex((row) => !row.section && (row.checked ?? row.id === selectedId))
     setCursor(Math.max(0, at >= 0 ? at : rows.findIndex((row) => !row.section)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query])
@@ -372,18 +373,21 @@ export default function PickerMenu({
     ? `No ${plural(label)} match "${query}"`
     : `No ${plural(label)} yet`)
 
+  const mixed = items?.some((item) => item.toggle)
   const renderItem = (item) => {
     flatIndex++
     const i = flatIndex
+    const selected = item.checked ?? item.id === selectedId
     const beside = renderBeside?.(item)
     const row = (
       <button
         key={item.id}
         className={`nc-item${item.detail ? ' has-detail' : ''}${item.tone === 'danger' ? ' is-danger' : ''}${
-          item.id === selectedId ? ' selected' : ''
-        }${i === cursor ? ' cursor' : ''}`}
-        role={actions ? 'menuitem' : 'option'}
-        aria-selected={actions ? undefined : item.id === selectedId}
+          selected ? ' selected' : ''
+        }${item.toggle ? ' nc-item-toggle' : ''}${i === cursor ? ' cursor' : ''}`}
+        role={actions ? 'menuitem' : item.toggle ? 'switch' : mixed ? 'radio' : 'option'}
+        aria-checked={mixed ? selected : undefined}
+        aria-selected={actions || mixed ? undefined : selected}
         disabled={item.disabled || undefined}
         title={item.note || undefined}
         onClick={() => choose(item.id)}
@@ -405,7 +409,12 @@ export default function PickerMenu({
               width under them, see nc-item-detail */}
           {item.detail && <span className="nc-item-detail">{item.detail}</span>}
           {renderTrailing?.(item)}
-          {item.id === selectedId && <Check size={14} weight="bold" className="nc-check" aria-hidden="true" />}
+          {item.toggle && (
+            <span className={selected ? 'tg-switch on' : 'tg-switch'} aria-hidden="true">
+              <span className="tg-knob" />
+            </span>
+          )}
+          {selected && !item.toggle && <Check size={14} weight="bold" className="nc-check" aria-hidden="true" />}
         </span>
         {renderSubline?.(item)}
       </button>
@@ -417,7 +426,7 @@ export default function PickerMenu({
     <div
       ref={panelRef}
       className={`nc-menu${phone ? ' is-phone' : ''}${wide ? ' nc-menu--wide' : ''}${compact ? ' nc-menu--compact' : ''}${leaving ? ' is-out' : ''}${actions ? ' ca-add-menu' : ''}${className ? ` ${className}` : ''}`}
-      role={actions ? (phone ? 'dialog' : 'menu') : controls ? 'dialog' : 'listbox'}
+      role={actions ? (phone ? 'dialog' : 'menu') : mixed || controls ? 'dialog' : 'listbox'}
       aria-modal={actions && phone ? true : undefined}
       tabIndex={-1}
       aria-label={label}
@@ -442,7 +451,7 @@ export default function PickerMenu({
         />
       )}
       {note && <p className="nc-note">{note}</p>}
-      <div className="nc-items" role={actions ? (phone ? 'menu' : undefined) : controls ? 'listbox' : undefined}
+      <div className="nc-items" role={actions ? (phone ? 'menu' : undefined) : mixed ? 'group' : controls ? 'listbox' : undefined}
         aria-label={controls || (actions && phone) ? label : undefined}>
         {sections ? sections.map((section) => {
           if (!searching) flatIndex++

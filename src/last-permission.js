@@ -3,7 +3,7 @@
 // Only a person's own pick is remembered: call rememberPermission from the
 // control, never for a value a bot, a worker, a rule, a plugin or sync has set.
 
-import { canonicalPermissionId, permissionModeItems } from './permission-modes.js'
+import { canonicalPermissionId, hasPlanToggle, permissionModeItems, resolvePermissionWord } from './permission-modes.js'
 
 const KEY = 'openremote-last-permission'
 // Where an earlier RMA kept a default permission for each App.
@@ -49,7 +49,8 @@ function readMemory(raw) {
 
 /** What is remembered once the person picked `word` for an App that offers `modes`. */
 export function permissionAfter(memory, { app, word, modes }) {
-  const pick = offers(modes).find(({ words }) => words.includes(word))
+  const combined = hasPlanToggle(modes) && word?.startsWith?.('plan+') && resolvePermissionWord(modes, word) === word
+  const pick = combined ? { word, means: 'plan' } : offers(modes).find(({ words }) => words.includes(word))
   if (!text(app) || !pick) return readMemory(memory)
   return readMemory({
     chosen: { app, word: pick.word, means: OWN_WORDS.test(pick.word) ? null : pick.means },
@@ -72,6 +73,9 @@ export function carryPermission(memory, app) {
   const named = (word) => modes.find(({ words }) => words.includes(word))
   if (!chosen) return named(byApp[app.id])?.word ?? null
   if (chosen.app === app.id && named(chosen.word)) return named(chosen.word).word
+  if (chosen.means === 'plan' && chosen.word.startsWith('plan+') && hasPlanToggle(app.permission_modes)) {
+    return resolvePermissionWord(app.permission_modes, chosen.word)
+  }
   const same = chosen.means && modes.find(({ means }) => means === chosen.means)
   if (same) return same.word
 

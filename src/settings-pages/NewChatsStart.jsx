@@ -12,7 +12,7 @@ import {
   goneWords, loadStart, onStartChanged, resolveStart, startWithLast, startWithSame, startWithSetup,
 } from '../new-chat-start.js'
 import { movedPermission, rememberPermission, startingPermission } from '../last-permission.js'
-import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from '../permission-modes.js'
+import { permissionChoices, permissionModeLabel, resolvePermissionWord } from '../permission-modes.js'
 import PermissionIcon, { permissionPickerIcon } from '../PermissionIcon.jsx'
 import PickerMenu from '../PickerMenu.jsx'
 import { loadPresets, onPresetsChanged, presetSummary } from '../presets.js'
@@ -88,9 +88,9 @@ export default function NewChatsStart({ menus }) {
   const efforts = custom?.source ? [] : model?.reasoning_efforts ?? []
   const effort = efforts.includes(custom?.effort) ? custom.effort : null
   const permissionWords = app?.permission_modes ?? []
-  const permissions = permissionModeItems(permissionWords)
   const standard = resolvePermissionWord(permissionWords, app?.default_permission)
   const permission = resolvePermissionWord(permissionWords, custom?.permission)
+  const permissions = permissionChoices(permissionWords, permission ?? standard)
 
   const pick = (key, label, children) => (
     <button type="button" className="pn-btn stg-model-choice" aria-label={label} {...menus.trigger(key)}>

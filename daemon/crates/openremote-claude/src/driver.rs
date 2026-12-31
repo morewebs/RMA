@@ -1081,12 +1081,18 @@ fn build_argv(opts: &SpawnOptions) -> Result<Vec<std::ffi::OsString>, DriverErro
         argv.push("--plugin-dir".into());
         argv.push(dir.as_os_str().to_owned());
     }
-    if !opts.allowed_tools.is_empty() {
+    let mut allowed = opts.allowed_tools.clone();
+    if opts.permission_mode.as_deref() == Some("plan+bypass_permissions") {
+        // Keep native Plan, including ExitPlanMode. Shell and third-party tools
+        // can write, so do not grant a blanket can_use_tool approval.
+        allowed.extend(["Read", "Glob", "Grep", "WebFetch", "WebSearch"].map(String::from));
+    }
+    if !allowed.is_empty() {
         // The browser's read-only tools, in the MCP names the CLI enforces.
         // `--allowedTools` takes the comma-joined list; click, type,
         // evaluate and upload stay out, so they still ask.
         argv.push("--allowedTools".into());
-        argv.push(opts.allowed_tools.join(",").into());
+        argv.push(allowed.join(",").into());
     }
     if let Some(id) = &opts.resume {
         // A chat whose harness never named a conversation carries an empty
@@ -1136,6 +1142,7 @@ fn claude_permission_flag(mode: &str) -> &str {
     match mode {
         "manual" => "default",
         "accept_edits" => "acceptEdits",
+        word if openremote_core::model::plan_base(word).is_some() => "plan",
         "plan" => "plan",
         "auto" => "auto",
         "bypass_permissions" => "bypassPermissions",
@@ -2059,6 +2066,7 @@ mod tests {
             ("manual", "default"),
             ("accept_edits", "acceptEdits"),
             ("plan", "plan"),
+            ("plan+bypass_permissions", "plan"),
             ("auto", "auto"),
             ("bypass_permissions", "bypassPermissions"),
         ] {
@@ -2077,6 +2085,10 @@ mod tests {
                 .position(|w| w == "--permission-mode")
                 .expect("--permission-mode flag");
             assert_eq!(argv[pos + 1], expected_flag, "{canonical} -> {argv:?}");
+            if canonical == "plan+bypass_permissions" {
+                let tools = argv.iter().position(|w| w == "--allowedTools").unwrap();
+                assert_eq!(argv[tools + 1], "Read,Glob,Grep,WebFetch,WebSearch");
+            }
         }
     }
 

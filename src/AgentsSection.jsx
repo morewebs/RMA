@@ -12,7 +12,7 @@ import { useConsole } from './state/console.jsx'
 import { errorCopy } from './error-copy.js'
 import { harnessName } from './harness-names.js'
 import { pickable } from './harness-manager.js'
-import { permissionModeItems, resolvePermissionWord } from './permission-modes.js'
+import { permissionChoices, permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import { permissionPickerIcon } from './PermissionIcon.jsx'
 import { otherMachines } from './cloud.js'
 import { ANSWERS, answerFor, answerPatch, answersLine } from './worker-machines.js'
@@ -259,14 +259,14 @@ export default function AgentsSection() {
                 )}
                 {permissionApps.map((app) => {
                   const name = harnessName(app.id)
-                  const rows = permissionModeItems(app.permission_modes)
                   // Modes of an App's own, like Kilo Code's agents, have no match
                   // in the main chat, so its workers start on the App's default.
                   const own = app.permission_modes?.some((row) => row?.native === true)
                   const unset = own ? `${name} default` : 'Same as main chat'
                   const defaultWord = own ? resolvePermissionWord(app.permission_modes, app.default_permission) : null
                   const word = resolvePermissionWord(app.permission_modes, settings.permissions?.[app.id])
-                  const wordLabel = rows.find((row) => row.id === word)?.name ?? word
+                  const rows = permissionChoices(app.permission_modes, word)
+                  const wordLabel = word && permissionModeLabel(app.permission_modes, word)
                   return pickerRow({
                     kind: `permission:${app.id}`,
                     label: name,

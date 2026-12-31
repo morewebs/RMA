@@ -491,7 +491,12 @@ fn canonical_opencode_permission(mode: &str) -> Option<&'static str> {
     match mode {
         "manual" => Some(r#"{"*":"ask","read":"allow"}"#),
         "accept_edits" => Some(r#"{"*":"ask","read":"allow","edit":"allow","write":"allow"}"#),
-        "plan" => Some(r#"{"*":"ask","read":"allow","edit":"deny","write":"deny"}"#),
+        "plan+bypass_permissions" => Some(
+            r#"{"*":"ask","read":"allow","glob":"allow","grep":"allow","list":"allow","webfetch":"allow","websearch":"allow","codesearch":"allow","edit":"deny","write":"deny"}"#,
+        ),
+        "plan" | "plan+manual" | "plan+accept_edits" => {
+            Some(r#"{"*":"ask","read":"allow","edit":"deny","write":"deny"}"#)
+        }
         "bypass_permissions" => Some(r#"{"*":"allow"}"#),
         _ => None,
     }

@@ -130,6 +130,7 @@ fn refuse_permission_word(
     if word.is_empty()
         || listed.is_empty()
         || listed.iter().any(|mode| mode.word == word)
+        || permissions::supports_plan_choice(listed, word)
         || crate::registry::takes_native_permission(app_id, word)
     {
         return None;

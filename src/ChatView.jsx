@@ -33,7 +33,7 @@ import { elapsedLabel, groupSentence, heldLine, stepLine } from './step-words.js
 import { browserTool, isBrowserTool } from './browser-tools.js'
 import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, ownModelRows, prettyModelName } from './model-display.js'
-import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
+import { permissionChoices, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import { HarnessMark } from './brand-marks.jsx'
 import { pickable } from './harness-manager.js'
 import HarnessManagerModal from './HarnessManagerModal.jsx'
@@ -1104,7 +1104,6 @@ export default function ChatView({
   useEffect(() => { onAccountName?.(accountName) }, [accountName, onAccountName])
   const permissionWords = planAccount ? [] : attachmentHarness?.permission_modes ?? []
   const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
-  const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, attachmentHarness?.default_permission)
   const takesImages = !shared && takesPictures(attachmentHarness, chat.harness)
   useIslandFiles(chat.id, composerKey, { images: takesImages, onError: setError })
@@ -1199,6 +1198,7 @@ export default function ChatView({
     : runModelId ? modelDisplayName(runModels, runModelId, runApp) : null
   const permissionValue = chat.permissionMode ?? chat.permission_mode
   const resolvedPermission = resolvePermissionWord(permissionWords, permissionValue)
+  const permissionItems = permissionChoices(permissionWords, resolvedPermission ?? defaultPermission)
   // A chat of another App says so while its permission is not known.
   const permissionNote = permissionValue ? null : chat.permissionNote ?? null
   const permissionLabel = permissionNote ?? permissionModeLabel(
@@ -2907,7 +2907,7 @@ export default function ChatView({
                   {...composerMenu}
                   renderIcon={permissionPickerIcon}
                   renderSubline={(item) =>
-                    item.id === defaultPermission ? (
+                    (item.checked == null ? item.id : item.canonical) === defaultPermission ? (
                       <span className="nc-item-sub">
                         {harnessText} runs this by default
                       </span>

@@ -1315,6 +1315,7 @@ fn a_permission_word_an_app_does_not_take_is_refused_with_its_modes() {
     for word in [
         "manual",
         "bypass_permissions",
+        "plan+bypass_permissions",
         "acceptEdits",
         "dontAsk",
         "",

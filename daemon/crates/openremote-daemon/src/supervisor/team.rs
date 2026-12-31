@@ -4700,7 +4700,9 @@ pub(super) fn latitude(word: &str) -> Option<u8> {
 
 /// A permission word as this App has it, if it has it.
 fn known_word(app: &Harness, word: &str) -> Option<String> {
-    if app.permission_modes.iter().any(|w| w.word == word) {
+    if app.permission_modes.iter().any(|w| w.word == word)
+        || super::permissions::supports_plan_choice(&app.permission_modes, word)
+    {
         return Some(word.to_string());
     }
     let canonical = openremote_core::model::normalize_canonical_permission(word)?;

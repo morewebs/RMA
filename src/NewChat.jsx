@@ -28,7 +28,7 @@ import { NEEDS_NEWER_RMA } from './models/connections-cache.js'
 import { useConsole } from './state/console.jsx'
 import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
-import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
+import { permissionChoices, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import { BoxNotice, HeldMessages, ProblemNotice } from './ComposerNotices.jsx'
 import { usePassingPlaceholder } from './passing-placeholder.js'
 import { relativeTime } from './relative-time.js'
@@ -1197,7 +1197,6 @@ function NewChatPage({
   // dropped, like the effort slot's.
   const permissionWords = planOnlyTalks ? [] : currentHarness?.permission_modes ?? []
   const permissionTitle = permissionWords.some((word) => word?.native) ? 'Mode' : 'Permission'
-  const permissionItems = permissionModeItems(permissionWords)
   const defaultPermission = resolvePermissionWord(permissionWords, currentHarness?.default_permission)
   const [permission, setPermission] = useState(opening.permission)
   const pickPermission = (id) => {
@@ -1207,6 +1206,7 @@ function NewChatPage({
     setPermission(id)
   }
   const chosenPermission = resolvePermissionWord(permissionWords, permission)
+  const permissionItems = permissionChoices(permissionWords, chosenPermission ?? defaultPermission)
   const chosenPermissionLabel = permissionModeLabel(
     permissionWords,
     chosenPermission,
@@ -2202,7 +2202,7 @@ function NewChatPage({
           opener={picker?.opener}
           renderIcon={permissionPickerIcon}
           renderSubline={(item) =>
-            item.id === defaultPermission ? (
+            (item.checked == null ? item.id : item.canonical) === defaultPermission ? (
               <span className="nc-item-sub">
                 {harnessLabel(currentHarness)} runs this by default
               </span>

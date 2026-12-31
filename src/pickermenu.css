@@ -183,6 +183,8 @@
   white-space: nowrap;
 }
 
+.nc-item-toggle { margin-block-start: 12px; }
+.nc-item-toggle .tg-switch { margin-inline-start: auto; }
 .nc-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

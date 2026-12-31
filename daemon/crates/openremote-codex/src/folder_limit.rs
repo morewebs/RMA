@@ -153,7 +153,11 @@ pub(crate) fn overrides(
     opts: &SpawnOptions,
 ) -> Result<Vec<String>, DriverError> {
     // Plan reads and changes nothing.
-    let folder = if opts.permission_mode.as_deref() == Some("plan") {
+    let folder = if opts
+        .permission_mode
+        .as_deref()
+        .is_some_and(|word| word == "plan" || openremote_core::model::plan_base(word).is_some())
+    {
         "read"
     } else {
         "write"
@@ -507,6 +511,10 @@ mod tests {
 
     #[test]
     fn plan_writes_nothing_in_the_folder() {
+        assert!(
+            words(&opts(Some("plan+bypass_permissions")))[1]
+                .contains(r#"":workspace_roots"={"."="read""#)
+        );
         assert!(words(&opts(Some("plan")))[1].contains(r#"":workspace_roots"={"."="read""#));
         assert!(words(&opts(None))[1].contains(r#"":workspace_roots"={"."="write""#));
     }

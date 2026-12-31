@@ -29,6 +29,9 @@ pub struct PermissionWord {
     /// A native agent mode, not one of RMA's approval policies.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub native: bool,
+    /// This App accepts Plan combined with its listed approval policies.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_toggle: bool,
 }
 
 impl PermissionWord {
@@ -39,6 +42,7 @@ impl PermissionWord {
             label: label.into(),
             description: None,
             native: false,
+            plan_toggle: false,
         }
     }
 
@@ -49,6 +53,7 @@ impl PermissionWord {
             label: label.into(),
             description: Some(description.into()),
             native: false,
+            plan_toggle: false,
         }
     }
 
@@ -76,11 +81,14 @@ pub fn canonical_permission_modes(include_auto: bool) -> Vec<PermissionWord> {
             "Accept edits",
             "Automatically accept all file edits",
         ),
-        PermissionWord::described(
-            PERMISSION_PLAN,
-            "Plan",
-            "Create a plan before making changes",
-        ),
+        PermissionWord {
+            plan_toggle: true,
+            ..PermissionWord::described(
+                PERMISSION_PLAN,
+                "Plan",
+                "Create a plan before making changes",
+            )
+        },
     ];
     if include_auto {
         modes.push(PermissionWord::described(
@@ -97,10 +105,25 @@ pub fn canonical_permission_modes(include_auto: bool) -> Vec<PermissionWord> {
     modes
 }
 
+/// Keep the base choice in the existing session word across restarts. Never
+/// treat a planning session as its (potentially more permissive) base.
+#[must_use]
+pub fn plan_base(word: &str) -> Option<&str> {
+    word.strip_prefix("plan+").filter(|base| {
+        matches!(
+            *base,
+            PERMISSION_MANUAL | PERMISSION_ACCEPT_EDITS | PERMISSION_AUTO | PERMISSION_BYPASS
+        )
+    })
+}
+
 /// Translate any canonical or native App permission word into its canonical
 /// OpenRemote permission id. Returns `None` for unrecognized custom words.
 #[must_use]
 pub fn normalize_canonical_permission(word: &str) -> Option<&'static str> {
+    if plan_base(word.trim()).is_some() {
+        return Some(PERMISSION_PLAN);
+    }
     match word.trim().to_ascii_lowercase().as_str() {
         "manual" | "default" | "untrusted" | "on-failure" | "on_failure" | "ask" | "ask-first"
         | "ask_first" | "ask_for_approval" => Some(PERMISSION_MANUAL),

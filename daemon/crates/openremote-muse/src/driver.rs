@@ -448,6 +448,7 @@ const ASK_ME: &str = ":ask-me";
 /// one is in Manual, whatever the person's own Muse is set to.
 fn profile(mode: Option<&str>) -> &'static str {
     match mode {
+        Some(word) if openremote_core::model::plan_base(word).is_some() => ":read-only",
         Some("plan") => ":read-only",
         Some("auto") => ":auto-review",
         Some("bypass_permissions") => ":unrestricted",

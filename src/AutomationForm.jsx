@@ -12,7 +12,7 @@ import { appTag, harnessLabel } from './harness-names.js'
 import { findModel, modelDisplayName, prettyModelName } from './model-display.js'
 import { movedPermission, rememberPermission } from './last-permission.js'
 import { newChatStart, startRule } from './defaults.js'
-import { permissionModeItems, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
+import { permissionChoices, permissionModeLabel, resolvePermissionWord } from './permission-modes.js'
 import PermissionIcon, { permissionPickerIcon } from './PermissionIcon.jsx'
 import { modelMaker } from './model-maker.js'
 import { HarnessMark } from './brand-marks.jsx'
@@ -307,9 +307,9 @@ export default function AutomationForm({ rule, limits = null, limitRule = null, 
   const efforts = currentModel?.reasoning_efforts ?? []
   const modelName = model ? modelDisplayName(models, model, harness) : 'App default'
   const maker = modelMaker(harness, currentModel?.model, currentModel?.resolved_model)
-  const permissionItems = permissionModeItems(currentHarness?.permission_modes)
   const defaultPermission = resolvePermissionWord(currentHarness?.permission_modes, currentHarness?.default_permission)
   const resolvedPermission = resolvePermissionWord(currentHarness?.permission_modes, permission)
+  const permissionItems = permissionChoices(currentHarness?.permission_modes, resolvedPermission ?? defaultPermission)
   const permissionName = permissionModeLabel(currentHarness?.permission_modes, permission, currentHarness?.default_permission)
   const effortName = chosenEffort(effort, efforts) ?? 'Model default'
   // A saved interval outside the form's choices still shows itself.
@@ -901,7 +901,7 @@ export default function AutomationForm({ rule, limits = null, limitRule = null, 
                   anchor={{ left: picker.x, top: picker.y }}
                   renderIcon={permissionPickerIcon}
                   renderSubline={(item) =>
-                    item.id === defaultPermission ? (
+                    (item.checked == null ? item.id : item.canonical) === defaultPermission ? (
                       <span className="nc-item-sub">
                         {currentHarness.name} runs this by default
                       </span>

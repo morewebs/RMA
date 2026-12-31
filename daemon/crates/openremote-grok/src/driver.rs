@@ -475,6 +475,7 @@ fn grok_permission_flag(mode: &str) -> &str {
     match mode {
         "manual" => "default",
         "accept_edits" => "acceptEdits",
+        word if openremote_core::model::plan_base(word).is_some() => "plan",
         "plan" => "plan",
         "auto" => "auto",
         "bypass_permissions" => "bypassPermissions",

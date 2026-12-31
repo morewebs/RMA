@@ -93,6 +93,7 @@ function rawWordIsExplicitBypass(word) {
  */
 export function canonicalPermissionId(word, row = null, allRows = null) {
   const clean = typeof word === 'string' ? word.trim().toLowerCase() : ''
+  if (planBase(clean)) return 'plan'
   const label = rowLabel(row)
   switch (clean) {
     case 'manual':
@@ -217,6 +218,30 @@ export function permissionModeItems(rawModes) {
   })
 }
 
+const planBase = (word) => /^plan\+(manual|accept_edits|auto|bypass_permissions)$/.exec(word)?.[1]
+export const hasPlanToggle = (rows) => rows?.some?.((row) => row?.plan_toggle && rowWord(row) === 'plan')
+
+// A row's id is what choosing it sends, not necessarily what it represents:
+// with Plan checked a policy changes the base, and Plan restores the base.
+export function permissionChoices(rows, current) {
+  const items = permissionModeItems(rows)
+  const plan = items.find((item) => item.canonical === 'plan')
+  if (!plan || !hasPlanToggle(rows)) return items
+  const policies = items.filter((item) => item !== plan)
+  const planning = current === 'plan' || Boolean(planBase(current))
+  const base = planBase(current) ?? (current === 'plan' ? 'manual' : current)
+  const restore = policies.find((item) => item.id === base)?.id ?? 'manual'
+  return [
+    ...policies.map((item) => ({
+      ...item,
+      id: planning ? 'plan+' + item.id : item.id,
+      checked: item.id === base,
+      ...(planning && item.id === 'bypass_permissions' ? { detail: 'Skip approvals for read-only research' } : {}),
+    })),
+    { ...plan, id: planning ? restore : 'plan+' + restore, checked: planning, toggle: true, detail: null },
+  ]
+}
+
 /**
  * Resolve any saved/stored permission word (canonical or legacy native) to the
  * matching wire word offered by `rawModes`, or `null` if that harness does not
@@ -229,6 +254,8 @@ export function resolvePermissionWord(rawModes, savedWord) {
   const items = permissionModeItems(rawModes)
   const exact = items.find((item) => item.id === trimmed || item.wireWords.includes(trimmed))
   if (exact) return exact.id
+  const base = planBase(trimmed)
+  if (base && hasPlanToggle(rawModes) && items.some((item) => item.id === base)) return trimmed
   const canonical = canonicalPermissionId(trimmed)
   if (!canonical) return null
   return items.find((item) => item.canonical === canonical)?.id ?? null
@@ -248,6 +275,7 @@ export function carriedPermissionWord(rawModes, word) {
   const had = typeof word === 'string' ? word.trim() : ''
   if (!had) return null
   if ((rawModes ?? []).some((row) => rowWord(row) === had)) return had
+  if (planBase(had)) return resolvePermissionWord(rawModes, had)
   return BY_ID.has(SAME_MODE[had] ?? had) ? resolvePermissionWord(rawModes, had) : null
 }
 
@@ -264,6 +292,8 @@ export function permissionModeLabel(rawModes, word, defaultPermission = null) {
   const exact = items.find((item) => item.id === target || item.wireWords.includes(target))
   if (exact) return exact.name
   if (rawModes?.some?.((row) => row?.native === true)) return target
+  const base = planBase(target)
+  if (base) return 'Plan · ' + (base === 'bypass_permissions' ? 'Bypass' : BY_ID.get(base).label)
   const canonical = canonicalPermissionId(target)
   if (canonical && BY_ID.has(canonical)) return BY_ID.get(canonical).label
   return target

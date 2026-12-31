@@ -15,6 +15,9 @@ use super::team::latitude;
 /// spelling an App has for it. Codex's `never` and Claude Code's `dontAsk`
 /// are not Bypass: they ask nothing and still refuse, so they stay out.
 pub(super) fn shared_word(word: &str) -> Option<&'static str> {
+    if openremote_core::model::plan_base(word).is_some() {
+        return Some(PERMISSION_PLAN);
+    }
     match word.trim() {
         PERMISSION_MANUAL | "default" => Some(PERMISSION_MANUAL),
         PERMISSION_ACCEPT_EDITS | "acceptEdits" => Some(PERMISSION_ACCEPT_EDITS),
@@ -23,6 +26,14 @@ pub(super) fn shared_word(word: &str) -> Option<&'static str> {
         PERMISSION_BYPASS | "bypassPermissions" => Some(PERMISSION_BYPASS),
         _ => None,
     }
+}
+
+pub(super) fn supports_plan_choice(rows: &[PermissionWord], word: &str) -> bool {
+    openremote_core::model::plan_base(word).is_some_and(|base| {
+        rows.iter()
+            .any(|row| row.plan_toggle && row.word == PERMISSION_PLAN)
+            && rows.iter().any(|row| row.word == base)
+    })
 }
 
 /// The shared mode one of an App's rows stands for. A plugin may name
@@ -79,6 +90,9 @@ pub(super) fn meant_by(had: &str, from: Option<&Harness>) -> Option<&'static str
 pub(super) fn carried(had: Option<&str>, from: Option<&Harness>, to: &Harness) -> Option<String> {
     if native(to) {
         return None;
+    }
+    if let Some(word) = had.filter(|word| supports_plan_choice(&to.permission_modes, word)) {
+        return Some(word.to_owned());
     }
     let wanted = meant_by(had?, from)?;
     let rows = &to.permission_modes;
@@ -187,6 +201,7 @@ mod tests {
             "manual",
             "accept_edits",
             "plan",
+            "plan+bypass_permissions",
             "auto",
             "bypass_permissions",
         ] {

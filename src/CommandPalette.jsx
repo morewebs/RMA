@@ -983,7 +983,7 @@ export default function CommandPalette({
         section: src.title,
         name: item.name,
         icon: item.icon ?? null,
-        selected: item.id === src.selectedId,
+        selected: item.checked ?? item.id === src.selectedId,
         run: { pick: item.id },
       }))
       const shown = query.trim() ? rankSearchRows(query, rows) : rows

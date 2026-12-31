@@ -1310,7 +1310,9 @@ fn codex_permission_params(mode: Option<&str>) -> (&str, &str, Option<&str>) {
         None => (DEFAULT_APPROVAL_POLICY, DEFAULT_SANDBOX, None),
         Some("manual") => ("untrusted", DEFAULT_SANDBOX, None),
         Some("accept_edits") => ("on-request", DEFAULT_SANDBOX, None),
-        Some("plan") => ("on-request", "read-only", None),
+        Some("plan+bypass_permissions") => ("never", "read-only", None),
+        Some("plan+auto") => ("on-request", "read-only", Some("auto_review")),
+        Some("plan" | "plan+manual" | "plan+accept_edits") => ("on-request", "read-only", None),
         Some("auto") => ("on-request", DEFAULT_SANDBOX, Some("auto_review")),
         Some("bypass_permissions") => ("never", "danger-full-access", None),
         Some(other) => (other, DEFAULT_SANDBOX, None),
@@ -1320,7 +1322,10 @@ fn codex_permission_params(mode: Option<&str>) -> (&str, &str, Option<&str>) {
 /// Whether a chat's permission mode has every tool ask first: the modes where
 /// nothing changes without a yes.
 fn asks_before_every_tool(mode: Option<&str>) -> bool {
+    // MCP servers run outside the sandbox. Only explicitly approved read
+    // tools may skip the prompt, even during unattended research.
     matches!(mode, Some("manual" | "plan" | "untrusted"))
+        || mode.and_then(openremote_core::model::plan_base).is_some()
 }
 
 /// The MCP servers of the user's own Codex config that decide for themselves
@@ -3370,6 +3375,14 @@ mod tests {
         assert_eq!(accept_edits["sandbox"].as_str(), Some("workspace-write"));
         assert!(accept_edits.get("approvalsReviewer").is_none());
 
+        for base in ["manual", "accept_edits", "auto", "bypass_permissions"] {
+            let combined = make(&format!("plan+{base}"));
+            assert_eq!(combined["sandbox"], "read-only");
+            assert_eq!(
+                combined["approvalPolicy"] == "never",
+                base == "bypass_permissions"
+            );
+        }
         let plan = make("plan");
         assert_eq!(plan["approvalPolicy"].as_str(), Some("on-request"));
         assert_eq!(plan["sandbox"].as_str(), Some("read-only"));

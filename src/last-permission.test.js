@@ -17,6 +17,14 @@ const CLAUDE = app('claude', ['manual', 'accept_edits', 'plan', 'auto', 'bypass_
 const CODEX = app('codex', ['manual', 'accept_edits', 'bypass_permissions'])
 const pick = (from, word, memory) => permissionAfter(memory, { app: from.id, word, modes: from.permission_modes })
 
+test('Plan carries its policy only where supported, never as unrestricted Bypass', () => {
+  const app = { ...CLAUDE, permission_modes: CLAUDE.permission_modes.map(row => ({ ...row, plan_toggle: row.w === 'plan' })) }
+  const memory = pick(app, 'plan+bypass_permissions')
+  assert.equal(carryPermission(memory, app), 'plan+bypass_permissions')
+  assert.equal(carryPermission(memory, CLAUDE), 'plan')
+  assert.equal(carryPermission(memory, CODEX), 'manual')
+})
+
 test('the last permission picked is where the next one starts, full access included', () => {
   assert.equal(carryPermission(null, CLAUDE), null, 'nothing picked yet: the App\'s own default')
   for (const word of ['manual', 'plan', 'auto', 'bypass_permissions']) assert.equal(carryPermission(pick(CLAUDE, word), CLAUDE), word)

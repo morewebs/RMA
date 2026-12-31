@@ -5,10 +5,32 @@ import {
   CANONICAL_PERMISSION_MODES,
   canonicalPermissionId,
   carriedPermissionWord,
+  permissionChoices,
   permissionModeItems,
   permissionModeLabel,
   resolvePermissionWord,
 } from './permission-modes.js'
+
+test('Plan is one independent tick and switching policies keeps it on', () => {
+  const rows = CANONICAL_PERMISSION_MODES.map(({ id }) => ({ w: id, plan_toggle: id === 'plan' }))
+  const initial = permissionChoices(rows, 'bypass_permissions')
+  assert.deepEqual(initial.map((item) => item.name), ['Manual', 'Accept edits', 'Auto', 'Bypass permissions', 'Plan'])
+  assert.deepEqual(initial.filter((item) => item.toggle).map((item) => item.name), ['Plan'])
+  const combined = initial.at(-1).id
+  assert.equal(combined, 'plan+bypass_permissions')
+  assert.equal(permissionModeLabel(rows, combined), 'Plan \u00b7 Bypass')
+  assert.equal(carriedPermissionWord(rows, combined), combined)
+  assert.equal(canonicalPermissionId(combined), 'plan')
+  const active = permissionChoices(rows, combined)
+  assert.deepEqual(active.filter((item) => item.checked).map((item) => item.name), ['Bypass permissions', 'Plan'])
+  assert.equal(active.at(-1).id, 'bypass_permissions')
+  assert.equal(active[2].id, 'plan+auto')
+  assert.equal(permissionChoices(rows, active[2].id).at(-1).id, 'auto')
+  assert.equal(permissionChoices(rows, 'plan').at(-1).id, 'manual')
+  const old = rows.map(({ w }) => ({ w }))
+  assert.deepEqual(permissionChoices(old, 'plan'), permissionModeItems(old))
+  assert.equal(resolvePermissionWord(old, combined), 'plan')
+})
 
 test('a carried permission is the same mode, in the words of today, and never more', () => {
   const rows = CANONICAL_PERMISSION_MODES.map((mode) => ({ w: mode.id, l: mode.label }))
@@ -175,10 +197,10 @@ test('resolvePermissionWord and permissionModeLabel bridge legacy saved values o
   assert.equal(canonicalPermissionId('dontAsk'), 'bypass_permissions')
 })
 
-test('all permission pickers translate backend modes through permissionModeItems', () => {
+test('all permission pickers translate backend modes through permissionChoices', () => {
   for (const file of ['NewChat.jsx', 'ChatView.jsx', 'settings-pages/NewChatsStart.jsx', 'AgentsSection.jsx', 'AutomationForm.jsx']) {
     const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
-    assert.match(src, /permissionModeItems\(/, `${file} translates permission modes`)
+    assert.match(src, /permissionChoices\(/, `${file} translates permission modes`)
   }
 })
 
