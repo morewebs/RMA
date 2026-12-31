@@ -193,7 +193,8 @@ test('a row menu keeps the items it opened with', () => {
   assert.match(source, /x: e\.clientX,/)
   assert.match(source, /y: e\.clientY,/)
   assert.match(source, /items: menuItems\(row, \{ x: e\.clientX, y: e\.clientY \}\),/)
-  assert.match(source, /items=\{menu\.organizing \? organizationItems\(menu\.organizing\) : menu\.items\}/, 'the menu draws the rows it was given')
+  // More refreshes its shortcut ticks; ordinary row menus keep their snapshot.
+  assert.match(source, /items=\{menu\.more \? moreItems\(\) : menu\.organizing \? organizationItems\(menu\.organizing\) : menu\.items\}/, 'only More and organization menus rebuild their items')
   assert.doesNotMatch(source, /menuItems\(menu\.row\)/, 'the open menu never rebuilds its rows')
 })
 test('a search opens the projects it matches, whatever the person folded', () => {
