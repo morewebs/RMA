@@ -35,6 +35,15 @@ test('a step without a description says what it did to what', () => {
   assert.equal(stepLine(tool('mystery')), 'Used mystery')
 })
 
+test('RMA plugin activity uses the app name in rows, approvals and summaries', () => {
+  const step = tool('mcp__openremote__context-mode__ctx_execute')
+  const command = tool('Bash', { command: 'ls' })
+  assert.equal(stepLine(step), 'Used RMA: context-mode ctx execute')
+  assert.equal(stepLine(step, true), 'Using RMA: context-mode ctx execute')
+  assert.equal(heldLine(step), 'RMA: context-mode ctx execute')
+  assert.equal(groupSentence([step, step, command, command, step]), 'Used RMA 3 times, ran 2 commands')
+})
+
 test('a finished group reads as one sentence, kinds in the order they came', () => {
   assert.equal(groupSentence([
     tool('Grep', { pattern: 'x' }),

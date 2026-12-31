@@ -135,6 +135,15 @@ function description(tool) {
   return typeof text === 'string' && text.trim() ? clip(text, 90) : null
 }
 
+function mcpServerLabel(server) {
+  return server === 'openremote' ? 'RMA' : server
+}
+
+function mcpLabel({ server, target }) {
+  const label = mcpServerLabel(server)
+  return target ? `${label}: ${target.replace(/_+/g, ' ')}` : label
+}
+
 /// One step's line: what it does while it runs (`live`), or what it did.
 export function stepLine(tool, live = false) {
   const own = description(tool)
@@ -158,7 +167,7 @@ export function stepLine(tool, live = false) {
     case 'artifact': return step.made ? `${live ? 'Making' : 'Made'} an artifact` : `${live ? 'Changing' : 'Changed'} an artifact`
     case 'image': return live ? 'Making a picture' : 'Made a picture'
     case 'team': return live ? 'Working with agents' : 'Worked with agents'
-    case 'mcp': return `${live ? 'Using' : 'Used'} ${step.server}${step.target ? `: ${step.target.replace(/_/g, ' ')}` : ''}`
+    case 'mcp': return `${live ? 'Using' : 'Used'} ${mcpLabel(step)}`
     default: return `${live ? 'Using' : 'Used'} ${t}`
   }
 }
@@ -177,7 +186,7 @@ export function heldLine(tool) {
   const own = description(tool)
   if (own) return own
   const step = stepKind(tool)
-  if (step.kind === 'mcp') return `${step.server}${step.target ? `: ${step.target.replace(/_/g, ' ')}` : ''}`
+  if (step.kind === 'mcp') return mcpLabel(step)
   return step.target ?? HELD[step.kind] ?? stepLine(tool)
 }
 
@@ -241,7 +250,7 @@ export function groupSentence(tools, atWork = false) {
       case 'show': return 'showed you something'
       case 'artifact': return count === 1 ? 'worked on an artifact' : `worked on artifacts ${count} times`
       case 'image': return count === 1 ? 'made a picture' : `made ${count} pictures`
-      case 'mcp': return `used ${step.server}${times(count)}`
+      case 'mcp': return `used ${mcpServerLabel(step.server)}${times(count)}`
       default: return `used ${step.target}${times(count)}`
     }
   }
