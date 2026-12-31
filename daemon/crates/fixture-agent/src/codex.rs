@@ -135,6 +135,7 @@ struct CodexFixture {
     /// The model the host last applied through thread/settings/update -
     /// echoed into turn answers so e2e can see it land.
     applied_model: Option<String>,
+    planning: bool,
     /// A turn parked on the host's approval answer.
     pending_approval: Option<PendingTurn>,
 }
@@ -162,6 +163,7 @@ impl CodexFixture {
             thread_id: None,
             active_turn: None,
             applied_model: None,
+            planning: false,
             pending_approval: None,
         }
     }
@@ -338,6 +340,8 @@ impl CodexFixture {
                     .and_then(Value::as_str)
                     .unwrap_or(THREAD_ID);
                 self.thread_id = Some(resumed.to_string());
+                // This scenario resumes a thread whose last turn was in Plan.
+                self.planning = self.scenario == "plan";
                 self.notify(
                     "thread/status/changed",
                     json!({
@@ -357,6 +361,10 @@ impl CodexFixture {
                     id,
                     json!({
                         "thread": {"id": resumed, "path": "/fixture/thread-1"},
+                        "collaborationMode": {
+                            "mode": if self.planning { "plan" } else { "default" },
+                            "settings": {"model": model}
+                        },
                         "model": model,
                         "modelProvider": params.get("modelProvider").cloned()
                             .unwrap_or_else(|| json!("openai")),
@@ -398,7 +406,19 @@ impl CodexFixture {
                 if self.scenario == "stop-steers" && self.turn_count == 1 {
                     return false;
                 }
-                if self.scenario == "approve" {
+                if self.planning {
+                    self.notify(
+                        "item/plan/delta",
+                        json!({"threadId": self.thread(), "turnId": turn, "itemId": "p",
+                               "delta": "Draft"}),
+                    );
+                    self.notify(
+                        "item/completed",
+                        json!({"threadId": self.thread(), "turnId": turn,
+                               "item": {"type": "plan", "id": "p", "text": "Proposed fix"}}),
+                    );
+                    self.finish_turn(&turn, "completed");
+                } else if self.scenario == "approve" {
                     self.ask_approval(&self.active_turn.clone().unwrap(), &prompt);
                 } else if self.scenario == "question-closed" {
                     self.out(json!({
@@ -506,6 +526,9 @@ impl CodexFixture {
                 }
             }
             ("thread/settings/update", Some(id)) => {
+                if let Some(mode) = params.pointer("/collaborationMode/mode") {
+                    self.planning = mode == "plan";
+                }
                 // The host's live settings change: record the model and
                 // echo it back - the real app-server answers the thread's
                 // settings and notifies; the e2e asserts the call carried

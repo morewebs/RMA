@@ -444,6 +444,14 @@ impl Driver {
                 .map(String::from);
             driver.thread_id = id.clone();
             shared.chat.threads.lock().unwrap().own = Some(id.clone());
+            if let Some(settings) = collaboration_settings(&opts, &result) {
+                race_child_death(
+                    &shared,
+                    "thread/settings/update",
+                    driver.call("thread/settings/update", settings),
+                )
+                .await?;
+            }
             // The harness conversation is named: hand the supervisor its
             // session ref through the same channel the reader owns.
             let _ = tx
@@ -1300,6 +1308,38 @@ fn thread_request(opts: &SpawnOptions) -> (&'static str, Value, String) {
     }
 }
 
+/// A sandbox controls writes, not the task Codex thinks it was given.
+/// The composer's Plan toggle sends `plan+<policy>`. Bare `plan` is also used
+/// for read-only jobs (Look Around, Memory Upkeep) that want an answer.
+fn collaboration_settings(opts: &SpawnOptions, thread: &Value) -> Option<Value> {
+    if opts.codex_plan_token.is_some() {
+        return None;
+    }
+    let planning = opts
+        .permission_mode
+        .as_deref()
+        .and_then(openremote_core::model::plan_base)
+        .is_some();
+    // A resumed thread can remember Plan after the user unchecked it.
+    let was_planning = thread["collaborationMode"]["mode"] == "plan";
+    if planning == was_planning {
+        return None;
+    }
+    // A collaboration mode overrides model and effort. Keep the effective
+    // settings and ask for Codex's own instructions for the selected mode.
+    Some(json!({
+        "threadId": thread["thread"]["id"],
+        "collaborationMode": {
+            "mode": if planning { "plan" } else { "default" },
+            "settings": {
+                "model": thread["model"],
+                "reasoning_effort": thread["reasoningEffort"].as_str().or(opts.effort.as_deref()),
+                "developer_instructions": null
+            }
+        }
+    }))
+}
+
 /// Translate OpenRemote's canonical permission mode into Codex's app-server
 /// `(approvalPolicy, sandbox, approvalsReviewer)` fields. Legacy raw Codex
 /// approval words (`untrusted`, `on-failure`, `on-request`, `never`) pass
@@ -2146,14 +2186,12 @@ fn chat_event(
                 wait_ms: None,
             })
         }
-        "item/agentMessage/delta" => {
-            params
-                .get("delta")
-                .and_then(Value::as_str)
-                .map(|text| DriverEvent::TextDelta {
-                    text: text.to_string(),
-                })
-        }
+        "item/agentMessage/delta" | "item/plan/delta" => params
+            .get("delta")
+            .and_then(Value::as_str)
+            .map(|text| DriverEvent::TextDelta {
+                text: text.to_string(),
+            }),
         // A running command's output is not the assistant's words. It used
         // to ride the reply stream as text, so the console showed raw stdout
         // as agent messages (rendered as markdown, chunks interleaved across
@@ -2245,7 +2283,7 @@ fn chat_event(
                     chat.active_turn.lock().unwrap().compacted = true;
                     Some(DriverEvent::Compacted)
                 }
-                "agentMessage" => item.get("text").and_then(Value::as_str).map(|text| {
+                "agentMessage" | "plan" => item.get("text").and_then(Value::as_str).map(|text| {
                     DriverEvent::AssistantText {
                         text: text.to_string(),
                     }
@@ -3352,6 +3390,40 @@ mod tests {
                 thread_params(&opts)["sandbox"].as_str(),
                 Some("workspace-write"),
                 "{word:?} must keep the workspace sandbox"
+            );
+        }
+    }
+
+    #[test]
+    fn plan_uses_codex_instructions_without_changing_the_model_or_effort() {
+        let thread = json!({
+            "thread": {"id": "chat"},
+            "model": "selected-model",
+            "reasoningEffort": "high"
+        });
+        let settings = |word: &str| {
+            collaboration_settings(
+                &SpawnOptions {
+                    permission_mode: Some(word.into()),
+                    ..Default::default()
+                },
+                &thread,
+            )
+        };
+        for base in ["manual", "accept_edits", "auto", "bypass_permissions"] {
+            assert!(settings(base).is_none());
+            let update = settings(&format!("plan+{base}")).unwrap();
+            assert_eq!(update["threadId"], "chat");
+            assert_eq!(
+                update["collaborationMode"],
+                json!({
+                    "mode": "plan",
+                    "settings": {
+                        "model": "selected-model",
+                        "reasoning_effort": "high",
+                        "developer_instructions": null
+                    }
+                })
             );
         }
     }

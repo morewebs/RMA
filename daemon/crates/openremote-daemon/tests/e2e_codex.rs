@@ -26,6 +26,60 @@ async fn create_codex(daemon: &TestDaemon, ws: &tempfile::TempDir) -> String {
 }
 
 #[tokio::test]
+async fn codex_plan_with_bypass_proposes_a_plan_until_plan_is_unchecked() {
+    let (daemon, ws) = codex_daemon(Some("plan")).await;
+    let created = call(
+        &daemon,
+        "POST",
+        "/sessions",
+        Some(json!({
+            "request_id": "create", "harness": "codex", "workspace": ws.path(),
+            "permission_mode": "plan+bypass_permissions"
+        })),
+    )
+    .await;
+    assert_eq!(created.status, 201, "{}", created.raw);
+    let id = created.body["id"].as_str().unwrap();
+    let path = format!("/sessions/{id}/events");
+    for (n, prompt) in ["fix it", "implement"].iter().enumerate() {
+        if n == 1 {
+            until_status(&daemon, id, &["idle"]).await;
+            let changed = call(
+                &daemon,
+                "POST",
+                &format!("/sessions/{id}/settings"),
+                Some(json!({"request_id": "edit", "permission_mode": "bypass_permissions"})),
+            )
+            .await;
+            assert_eq!(changed.status, 200, "{}", changed.raw);
+        }
+        let sent = call(
+            &daemon,
+            "POST",
+            &format!("/sessions/{id}/prompts"),
+            Some(json!({"request_id": format!("p{n}"), "text": prompt})),
+        )
+        .await;
+        assert_eq!(sent.status, 200, "{}", sent.raw);
+        let events = until_count(&daemon, &path, "turn.completed", n + 1).await;
+        let (_, reply) = events
+            .iter()
+            .rfind(|(_, p)| kind(p) == "message.added" && p["message"]["role"] == "assistant")
+            .expect("assistant reply");
+        if n == 0 {
+            assert!(
+                events
+                    .iter()
+                    .any(|(_, p)| kind(p) == "message.delta" && p["text"] == "Draft")
+            );
+            assert_eq!(reply["message"]["text"], "Proposed fix");
+        } else {
+            assert_eq!(reply["message"]["text"], "done: implement on gpt-5.1-codex");
+        }
+    }
+}
+
+#[tokio::test]
 async fn codex_stop_before_started_ends_only_the_current_turn() {
     let (daemon, ws) = codex_daemon(Some("early-stop")).await;
     let id = create_codex(&daemon, &ws).await;
