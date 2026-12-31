@@ -16,7 +16,7 @@ export function chatQuestion(item) {
   const questions = list(input?.questions ?? request.questions)
   if (item?.decisionKind !== 'question' && !(item?.decisionKind == null && questions.length)) return null
   const claude = item.toolName === 'AskUserQuestion' || request.tool_name === 'AskUserQuestion'
-  const codex = request.method === 'item/tool/requestUserInput'
+  const codex = request.method === 'item/tool/requestUserInput' || request.method === 'request_user_input_async'
   const muse = request.method === 'userInput/request'
   const openCode = request.kind === 'question' && questions.length > 0
   const form = request.kind === 'form'

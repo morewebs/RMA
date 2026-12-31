@@ -130,6 +130,65 @@ async fn codex_stop_before_started_ends_only_the_current_turn() {
 }
 
 #[tokio::test]
+async fn codex_async_questions_steer_the_running_turn_without_waiting_or_queuing() {
+    let (daemon, ws) = codex_daemon(Some("async-question")).await;
+    let id = create_codex(&daemon, &ws).await;
+    let path = format!("/sessions/{id}/events");
+    let prompt = call(
+        &daemon,
+        "POST",
+        &format!("/sessions/{id}/prompts"),
+        Some(json!({"request_id": "ask", "text": "ask while working"})),
+    )
+    .await;
+    assert_eq!(prompt.status, 200, "{}", prompt.raw);
+    let events = until_count(&daemon, &path, "decision.requested", 1).await;
+    let decision = &events
+        .iter()
+        .find(|(_, p)| kind(p) == "decision.requested")
+        .unwrap()
+        .1["decision"];
+    assert_eq!(decision["kind"], "question");
+    let request = &decision["harness_request"];
+    assert_eq!(request["method"], "request_user_input_async");
+    assert_eq!(request["openremote_nonblocking_question"], true);
+    assert_eq!(request["input"]["questions"][0]["isOther"], true);
+    assert_eq!(
+        request["input"]["questions"][0]["options"][1]["label"],
+        "Remote"
+    );
+    until_status(&daemon, &id, &["working"]).await;
+
+    let decision_id = decision["id"].as_str().unwrap();
+    let answer = call(
+        &daemon,
+        "POST",
+        &format!("/decisions/{decision_id}/answer"),
+        Some(json!({"request_id": "respond", "reply": {
+            "kind": "answers", "answers": [["Local"], ["My project"]]
+        }})),
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.raw);
+    let events = until_count(&daemon, &path, "turn.completed", 1).await;
+    assert!(events.iter().any(|(_, p)| kind(p) == "decision.responded"));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|(_, p)| kind(p) == "turn.started")
+            .count(),
+        1
+    );
+    assert!(!events.iter().any(|(_, p)| {
+        kind(p) == "message.added"
+            && p["message"]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Which scope?")
+    }));
+}
+
+#[tokio::test]
 async fn codex_can_close_a_decision_without_a_user_answer() {
     let (daemon, ws) = codex_daemon(Some("question-closed")).await;
     let id = create_codex(&daemon, &ws).await;

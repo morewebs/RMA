@@ -44,6 +44,8 @@ const DEFAULT_SANDBOX: &str = "workspace-write";
 
 /// The id of RMA's own MCP server on a chat.
 const OWN_MCP_SERVER: &str = "openremote";
+
+const ASYNC_QUESTION: &str = "request_user_input_async";
 /// How long Codex waits for one call to RMA's own server, in seconds. Longer
 /// than the server's longest wait, for a plugin tool, where Codex would
 /// otherwise give up after 300.
@@ -516,15 +518,7 @@ impl Driver {
         }
         let active = self.shared.chat.active_turn.lock().unwrap().id.clone();
         if let Some(turn) = active {
-            self.call(
-                "turn/steer",
-                json!({
-                    "threadId": self.thread_id,
-                    "expectedTurnId": turn,
-                    "input": input,
-                }),
-            )
-            .await?;
+            self.steer(&turn, input).await?;
         } else {
             let params = json!({
                 "threadId": self.thread_id,
@@ -708,6 +702,19 @@ impl Driver {
         .map(|_| ())
     }
 
+    async fn steer(&mut self, turn: &str, input: Value) -> Result<(), DriverError> {
+        self.call(
+            "turn/steer",
+            json!({
+                "threadId": self.thread_id,
+                "expectedTurnId": turn,
+                "input": input,
+            }),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// Answer one of Codex's requests with the choice picked. Each kind of
     /// request has its own answer shape; the request as stored names the
     /// kind, and `answer_result` speaks that kind's words.
@@ -717,6 +724,18 @@ impl Driver {
         choice: &str,
         request: &Value,
     ) -> Result<(), DriverError> {
+        // An async message has no RPC waiting for a result. Target the turn
+        // that asked, never a new turn if it finished while the user typed.
+        if request["method"] == ASYNC_QUESTION {
+            let Some(text) = async_answer(choice, request)? else {
+                return Ok(());
+            };
+            let turn = request["turnId"]
+                .as_str()
+                .ok_or_else(openremote_harness::question::invalid)?;
+            let input = json!([{"type": "text", "text": text, "text_elements": []}]);
+            return self.steer(turn, input).await;
+        }
         // The reference is the request id as its own JSON: `7`, or `"7"`
         // where the app-server numbers its requests with strings.
         let id: Value = serde_json::from_str(harness_ref)
@@ -1823,6 +1842,69 @@ fn elicitation(id: &Value, method: &str, params: &Value) -> Incoming {
     )
 }
 
+/// Async questions arrive as completed messages. Normalize their titles and
+/// string choices for the same question controls as a server request.
+fn async_question(params: &Value, item: &Value) -> Option<DriverEvent> {
+    #[derive(serde::Deserialize)]
+    struct Question {
+        title: String,
+        options: Option<Vec<String>>,
+    }
+
+    if item["type"] != "agentMessage" || item["delivery"] != "async" {
+        return None;
+    }
+    let turn = params["turnId"].as_str().filter(|id| !id.is_empty())?;
+    let id = item["id"].as_str().filter(|id| !id.is_empty())?;
+    let fields: Vec<Question> = serde_json::from_value(item["questions"].clone()).ok()?;
+    let mut questions = Vec::new();
+    for (index, field) in fields.into_iter().enumerate() {
+        if field.title.trim().is_empty() {
+            return None;
+        }
+        let options: Vec<_> = field
+            .options
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|label| !label.trim().is_empty())
+            .map(|label| json!({"label": label}))
+            .collect();
+        questions.push(json!({
+            "id": index.to_string(), "question": field.title, "options": options, "isOther": true
+        }));
+    }
+    let request = json!({"turnId": turn, "isBlocking": false, "questions": questions});
+    match user_input(&json!(format!("async:{id}")), ASYNC_QUESTION, &request) {
+        Incoming::Ask(event) => Some(event),
+        Incoming::Refuse { .. } => None,
+    }
+}
+
+/// Skipping dismisses the local controls. A reply is plain user text, not
+/// the user_note encoding used by blocking tool calls.
+fn async_answer(choice: &str, request: &Value) -> Result<Option<String>, DriverError> {
+    use openremote_harness::question::{Response, decode, invalid};
+    let answers = match decode(choice)? {
+        Some(Response::Skip { .. }) => return Ok(None),
+        Some(Response::Answers { answers }) => answers,
+        None if !choice.trim().is_empty() => vec![vec![choice.to_owned()]],
+        _ => return Err(invalid()),
+    };
+    let questions = request["questions"].as_array().ok_or_else(invalid)?;
+    if answers.len() != questions.len() {
+        return Err(invalid());
+    }
+    let mut lines = Vec::new();
+    for (question, group) in questions.iter().zip(answers) {
+        let [answer] = group.as_slice() else {
+            return Err(invalid());
+        };
+        let title = question["question"].as_str().ok_or_else(invalid)?;
+        lines.push(format!("Answer to {title:?}: {answer}"));
+    }
+    Ok(Some(lines.join("\n")))
+}
+
 /// Secret input must not enter the persisted decision or transcript.
 fn user_input(id: &Value, method: &str, params: &Value) -> Incoming {
     let refusal = || Incoming::Refuse {
@@ -1864,12 +1946,12 @@ fn user_input(id: &Value, method: &str, params: &Value) -> Incoming {
             label: label.into(),
         })
         .collect();
-    let mut request = stored(
-        method,
-        params,
-        "request_user_input",
-        json!({"questions": questions}),
-    );
+    let tool = if method == ASYNC_QUESTION {
+        ASYNC_QUESTION
+    } else {
+        "request_user_input"
+    };
+    let mut request = stored(method, params, tool, json!({"questions": questions}));
     request["openremote_question_v1"] = json!(true);
     if params["isBlocking"] == false {
         request["openremote_nonblocking_question"] = json!(true);
@@ -1879,7 +1961,7 @@ fn user_input(id: &Value, method: &str, params: &Value) -> Incoming {
         DecisionSpec {
             kind: DecisionKind::Question,
             options,
-            tool_name: Some("request_user_input".into()),
+            tool_name: Some(tool.into()),
             summary: Some(asked.into()),
             interrupts_turn: Vec::new(),
         },
@@ -2278,6 +2360,9 @@ fn chat_event(
         }
         "item/completed" => {
             let item = params.get("item")?;
+            if let Some(question) = async_question(params, item) {
+                return Some(question);
+            }
             match item.get("type").and_then(Value::as_str)? {
                 "contextCompaction" => {
                     chat.active_turn.lock().unwrap().compacted = true;
@@ -3670,6 +3755,44 @@ mod tests {
             &json!(4),
         ));
         assert_eq!(ids(&form), ["decline"]);
+    }
+
+    #[test]
+    fn async_questions_require_structured_fields_and_skip_without_a_reply() {
+        let chat = running_chat();
+        let mut params = json!({
+            "threadId": "main", "turnId": "t1",
+            "item": {"type":"agentMessage", "id":"m", "delivery":"async", "text":"Status"}
+        });
+        for fields in [Value::Null, json!([]), json!([{"title":" "}])] {
+            params["item"]["questions"] = fields;
+            assert!(matches!(
+                tell(&chat, "item/completed", params.clone()),
+                Some(DriverEvent::AssistantText { text }) if text == "Status"
+            ));
+        }
+        params["item"]["questions"] = json!([{"title":"Where?", "options":["Local"]}]);
+        let Some(DriverEvent::ApprovalRequested { approval }) =
+            tell(&chat, "item/completed", params)
+        else {
+            panic!("expected a question")
+        };
+        assert_eq!(ids(&approval), ["Local"]);
+        assert_eq!(
+            async_answer("Local", &approval.request).unwrap().as_deref(),
+            Some("Answer to \"Where?\": Local")
+        );
+        assert_eq!(
+            async_answer("\0or-question/1:{\"skip\":true}", &approval.request).unwrap(),
+            None
+        );
+        assert!(
+            async_answer(
+                "\0or-question/1:{\"answers\":[[\"A\",\"B\"]]}",
+                &approval.request
+            )
+            .is_err()
+        );
     }
 
     #[test]

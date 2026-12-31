@@ -5,6 +5,7 @@ import { chatMarkdown } from './chat-markdown.js'
 import { quietRail } from './quiet-rail.js'
 import { activeQuestions, chatQuestion, questionResponse, questionOutcome, submitQuestion } from './chat-question.js'
 import { composerDelivery } from './chat-send.js'
+import { acceptsText, answerWith } from './composer-answer.js'
 import { createQuestionDrafts } from './question-drafts.js'
 
 const decision = {
@@ -113,6 +114,25 @@ test('typed replies replay as replies, not messages or tool choice strings', () 
     ...state.timeline[0], request: { ...decision.harness_request, openremote_question_v2: true },
   })
   assert.deepEqual(submitQuestion(typed, [['Paris, France']]), { kind: 'answers', answers: [['Paris, France']] })
+})
+
+test('a Codex async question stays answerable during work and takes a typed answer instead of queuing', () => {
+  const request = {
+    method: 'request_user_input_async', openremote_question_v1: true, openremote_question_v2: true,
+    openremote_nonblocking_question: true,
+    input: { questions: [{ question: 'Where?', options: [{ label: 'Local' }], isOther: true }] },
+  }
+  const state = foldEvents(chatFromSession({ id: 'chat', status: 'working' }), [
+    { type: 'decision.requested', decision: { ...decision, tool_name: request.method, harness_request: request } },
+    { type: 'tool.started', tool_use_id: 'search', name: 'search' },
+  ])
+  const [{ model }] = activeQuestions(state.timeline)
+  assert.equal(model.blocking, false)
+  assert.equal(model.fields[0].options[0].label, 'Local')
+  assert.equal(composerDelivery('working', { blocking: model.blocking, takesText: acceptsText(model) }).send, 'answer')
+  const result = answerWith(model, undefined, 'Elsewhere')
+  assert.deepEqual(submitQuestion(model, result.answers), { kind: 'answers', answers: [['Elsewhere']] })
+  assert.deepEqual(submitQuestion(model, null), { kind: 'skip' })
 })
 
 test('a message answers the open question, or waits; only an explicit choice closes it', () => {

@@ -420,6 +420,20 @@ impl CodexFixture {
                     self.finish_turn(&turn, "completed");
                 } else if self.scenario == "approve" {
                     self.ask_approval(&self.active_turn.clone().unwrap(), &prompt);
+                } else if self.scenario == "async-question" {
+                    self.notify(
+                        "item/completed",
+                        json!({
+                            "threadId": self.thread(), "turnId": turn,
+                            "item": {"type": "agentMessage", "id": "async-item",
+                                "delivery": "async", "phase": "final_answer",
+                                "text": "Which scope?\n · Local\n · Remote\nName it",
+                                "questions": [
+                                    {"title": "Which scope?", "options": ["Local", "Remote"]},
+                                    {"title": "Name it", "options": null}
+                                ]}
+                        }),
+                    );
                 } else if self.scenario == "question-closed" {
                     self.out(json!({
                         "id": APPROVAL_REQUEST_ID,
@@ -476,7 +490,18 @@ impl CodexFixture {
                 );
             }
             ("turn/steer", Some(id)) => {
+                if self.scenario == "async-question" {
+                    assert_eq!(params["threadId"], self.thread());
+                    assert_eq!(params["expectedTurnId"], "turn-fixture-1");
+                    assert_eq!(
+                        params["input"][0]["text"],
+                        "Answer to \"Which scope?\": Local\nAnswer to \"Name it\": My project"
+                    );
+                }
                 self.respond(id, json!({"steered": true}));
+                if self.scenario == "async-question" {
+                    self.finish_plain_turn("received the answer");
+                }
             }
             ("turn/interrupt", Some(id)) => {
                 if self.scenario == "early-stop" {
