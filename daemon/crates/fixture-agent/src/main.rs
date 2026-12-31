@@ -101,6 +101,8 @@ pub const SCENARIOS: &[&str] = &[
     "question",
     "question-form",
     "question-closed",
+    "async-question",
+    "plan",
     "steer",
     "early-stop",
     "stop-steers",
