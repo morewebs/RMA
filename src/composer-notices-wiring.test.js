@@ -8,7 +8,7 @@ const box = chat.slice(chat.indexOf('<div className="cv-box"'), chat.indexOf('cl
 
 test('Enter answers an open question, and only its own button dismisses it', () => {
   const send = chat.slice(chat.indexOf('dispatch.current = async'), chat.indexOf('const goOut'))
-  assert.match(send, /let way = chosen === 'dismiss' && pendingQuestion \? 'dismiss' : [^\n]*delivery\.send/)
+  assert.match(send, /chosen === 'dismiss' && pendingQuestion \? 'dismiss' : followUpDelivery\(delivery, chosen, behind\)/)
   assert.match(send, /if \(way === 'answer'\) return answerQuestion\(message\.message\)/)
   assert.equal(chat.match(/send\('dismiss'\)/g).length, 1, 'one control asks for it')
   assert.match(box, /<QuestionNotice[\s\S]*?onDismiss=\{\(\) => send\('dismiss'\)\}/)
