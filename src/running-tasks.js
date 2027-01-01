@@ -16,6 +16,17 @@ export function taskCommandLabel(command) {
   return command.replace(SETUP_PREFIX, '') || command
 }
 
+// A script's file and listening port usually distinguish two copies of the
+// same runner. Leave compound commands and unfamiliar invocations alone.
+export function taskLabel(task) {
+  const launch = taskCommandLabel(task.title)
+  const script = /^(?:node|python3?|ruby|bun|bash|sh|pwsh -File) (?:[\w./:\\-]*[/\\])?([\w.-]+\.(?:[cm]?js|ts|py|rb|sh|ps1))(?= |$)/i
+  const name = task.titleIsCommand ? launch.replace(script, '$1') : task.title
+  const setup = task.command.match(SETUP_PREFIX)?.[0] ?? ''
+  const port = /\$env:(?:\w+_)?PORT *= *['"]?(\d{1,5})['"]? *(?:;|&&)/i.exec(setup)?.[1]
+  return { name, port: Number(port) > 0 && Number(port) <= 65535 ? port : null }
+}
+
 // The answer as rows, or null for one that is no list.
 export function readTasks(answer) {
   if (!Array.isArray(answer?.tasks)) return null
@@ -41,9 +52,9 @@ export function readTasks(answer) {
 export const seenId = (chatId, taskId) => `${chatId}/${taskId}`
 
 // What the strip shows: all that runs, and each failure until it was seen.
-// `held` keeps the ones seen just now in the list that is open.
-export function shownTasks(tasks, { chatId, seen = [], held = false }) {
-  return tasks.filter((task) => !task.failed || held || !seen.includes(seenId(chatId, task.id)))
+// Keep the inspected failure on screen until the reader goes back.
+export function shownTasks(tasks, { chatId, seen = [], held = null }) {
+  return tasks.filter((task) => !task.failed || task.id === held || !seen.includes(seenId(chatId, task.id)))
 }
 
 // The strip's words, or null when there is nothing to say.

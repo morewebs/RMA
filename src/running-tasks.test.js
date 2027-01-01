@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
-  askAgainIn, noteSeen, ranFor, readSeen, readTasks, shownTasks, stripWords, taskCommandLabel,
+  askAgainIn, noteSeen, ranFor, readSeen, readTasks, shownTasks, stripWords, taskCommandLabel, taskLabel,
 } from './running-tasks.js'
 import { roomFor } from './room-above.js'
 
@@ -53,6 +53,21 @@ test('an answer that is no list shows nothing', () => {
   assert.deepEqual(readTasks({ tasks: [null, { id: 4, state: 'running' }, { id: 'x', state: 'done' }] }), [])
 })
 
+test('a task names the script and its port without losing the original command', () => {
+  const label = (command, title) => {
+    const [task] = readTasks({ tasks: [{ id: 'one', state: 'running', command, title }] })
+    assert.equal(task.command, command)
+    return taskLabel(task)
+  }
+  const server = "cd 'C:\\Code\\App'; $env:MOCK_PORT = '5188'; node scripts/preview.mjs"
+  assert.deepEqual(label(server), { name: 'preview.mjs', port: '5188' })
+  assert.deepEqual(label(server.replace('5188', '5190')), { name: 'preview.mjs', port: '5190' })
+  assert.deepEqual(label(server, 'Start the preview'), { name: 'Start the preview', port: '5188' })
+  assert.deepEqual(label('python scripts/build.py --watch'), { name: 'build.py --watch', port: null })
+  assert.deepEqual(label('$env:PORT = 70000; npm run dev'), { name: 'npm run dev', port: null })
+  assert.deepEqual(label('echo "$env:PORT=1234; abc"'), { name: 'echo "$env:PORT=1234; abc"', port: null })
+})
+
 test('the strip counts what runs and says what failed', () => {
   assert.equal(stripWords([]), null)
   assert.equal(stripWords([running('a')]), '1 task')
@@ -69,7 +84,9 @@ test('a failure stays until it was seen, in its own chat', () => {
   seen = noteSeen(seen, 'c1', tasks, box)
   assert.equal(noteSeen(seen, 'c1', tasks, box), seen, 'the same list when nothing is new')
   assert.deepEqual(shownTasks(tasks, { chatId: 'c1', seen }), [running('a')])
-  assert.deepEqual(shownTasks(tasks, { chatId: 'c1', seen, held: true }), tasks, 'the open list keeps it')
+  assert.deepEqual(shownTasks(tasks, { chatId: 'c1', seen, held: 'b' }), tasks, 'the inspector keeps its own failure')
+  assert.deepEqual(shownTasks([...tasks, failed('c')], { chatId: 'c1', seen, held: 'a' }),
+    [running('a'), failed('c')], 'inspecting another task neither revives old failures nor hides new ones')
   assert.deepEqual(shownTasks(tasks, { chatId: 'c2', seen }), tasks)
   assert.deepEqual(readSeen(box), ['c1/b'])
   for (let i = 0; i < 300; i += 1) seen = noteSeen(seen, 'c1', [failed(`n${i}`)], box)
@@ -106,7 +123,9 @@ test('the strip follows privacy mode and both reduced-motion switches', () => {
   for (const part of ['task.title', 'preview']) {
     assert.match(jsx, new RegExp(`className="[^"]*\\bpv\\b[^"]*" title=\\{privacy \\? undefined : ${part.replace('.', '\\.')}\\}`), `${part} is veiled`)
   }
-  for (const part of ['task.command', 'output']) assert.ok(jsx.includes(`<code className="pv">{${part}}</code>`), `${part} details are veiled`)
+  assert.ok(jsx.includes('<span className="ts-port pv">'))
+  assert.ok(jsx.includes('<code className="pv">{text}</code>'))
+  for (const part of ['task.command', 'task.output']) assert.ok(jsx.includes('text={' + part + '}'))
 })
 
 test('a new prompt asks for the tasks too, for a turn that ended before its status was heard', () => {
