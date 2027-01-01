@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
-  askAgainIn, noteSeen, ranFor, readSeen, readTasks, shownTasks, stripWords,
+  askAgainIn, noteSeen, ranFor, readSeen, readTasks, shownTasks, stripWords, taskCommandLabel,
 } from './running-tasks.js'
 import { roomFor } from './room-above.js'
 
@@ -23,14 +23,30 @@ test('a task is named by the App, then by its command', () => {
     { id: 'c', state: 'running', for_ms: -4 },
     { id: 'd', title: 'Build', state: 'failed', for_ms: 9000, can_stop: true },
   ] })
-  assert.deepEqual(named, { id: 'a', title: 'Start the dev server', command: 'npm run dev', failed: false, forMs: 5000, output: 'ready', canStop: true })
+  assert.deepEqual(named, { id: 'a', title: 'Start the dev server', titleIsCommand: false, command: 'npm run dev', failed: false, forMs: 5000, output: 'ready', canStop: true })
   assert.equal(plain.title, 'npm test')
+  assert.equal(plain.titleIsCommand, true)
   assert.equal(plain.command, '')
   assert.equal(plain.canStop, false)
   assert.equal(bare.title, 'Background command')
+  assert.equal(bare.titleIsCommand, false)
   assert.equal(bare.forMs, 0)
   assert.equal(over.failed, true)
   assert.equal(over.canStop, false, 'one that is over has nothing to stop')
+})
+
+test('long task labels preserve the difference after shared shell setup', () => {
+  const setup = 'cd Projects/RMA/RMA-app; ' + '$env:PREVIEW_OPTION="default"; '.repeat(7)
+  const commands = ['npm run dev -- --port 5186', 'node scripts/sidebar-browser-preview.mjs'].map((run) => setup + run)
+  const tasks = readTasks({ tasks: commands.map((command, index) => ({ id: String(index), command, state: 'running' })) })
+  assert.equal(taskCommandLabel('npm run dev'), 'npm run dev')
+  for (const [index, task] of tasks.entries()) {
+    assert.equal(task.title, commands[index], 'the unabridged label is still available')
+    const label = taskCommandLabel(task.title)
+    assert.match(label, /^cd Projects\/RMA\/RMA-app; … /)
+    assert.ok(label.endsWith(commands[index].slice(setup.length)))
+    assert.ok(label.length <= 112)
+  }
 })
 
 test('an answer that is no list shows nothing', () => {

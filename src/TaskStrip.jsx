@@ -3,12 +3,12 @@
 // it, so the message box never moves.
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CaretUp, TerminalWindow, WarningCircle } from '@phosphor-icons/react'
+import { CaretUp, Circle, TerminalWindow, WarningCircle } from '@phosphor-icons/react'
 import MotionFold from './MotionFold.jsx'
 import { errorCopy } from './error-copy.js'
 import { useEscLayer } from './esc-layer.js'
 import { usePrivacyMode } from './privacy.js'
-import { ranFor, stripWords } from './running-tasks.js'
+import { ranFor, stripWords, taskCommandLabel } from './running-tasks.js'
 import { roomAbove } from './room-above.js'
 import { elapsedLabel } from './step-words.js'
 import { useBack } from './use-back.js'
@@ -33,17 +33,24 @@ function TaskRow({ task, readAt, now, canAct, onStop }) {
   const time = elapsedLabel(ranFor(task, readAt, now))
   return (
     <li className="ts-row" data-failed={task.failed || undefined}>
-      <div className="ts-row-top">
-        <span className="ts-name pv" title={privacy ? undefined : task.title}>{task.title}</span>
-        <span className="ts-time">{task.failed ? `Failed after ${time}` : time}</span>
+      <span className="ts-name pv" title={privacy ? undefined : task.title} data-command={task.titleIsCommand || undefined}>
+        {task.titleIsCommand ? taskCommandLabel(task.title) : task.title}
+      </span>
+      {task.command && <code className="ts-command pv" title={privacy ? undefined : task.command}>{taskCommandLabel(task.command)}</code>}
+      <code className="ts-output pv" title={privacy ? undefined : task.output}>{task.output}</code>
+      <div className="ts-meta">
+        <span className="ts-state">
+          {task.failed ? <WarningCircle size={14} aria-hidden="true" /> : <Circle size={8} weight="fill" aria-hidden="true" />}
+          {task.failed ? 'Failed' : 'Running'}
+        </span>
+        <span aria-hidden="true">·</span>
+        <span className="ts-time">{time}</span>
         {task.canStop && (
           <button type="button" className="ts-stop" disabled={stopping || !canAct} onClick={stop} aria-label="Stop this task">
             {stopping ? 'Stopping' : 'Stop'}
           </button>
         )}
       </div>
-      {task.command && <code className="ts-line pv" title={privacy ? undefined : task.command}>{task.command}</code>}
-      {task.output && <code className="ts-line ts-output pv" title={privacy ? undefined : task.output}>{task.output}</code>}
       {problem && <p className="ts-problem" role="alert">{problem}</p>}
     </li>
   )
@@ -70,7 +77,8 @@ function TaskList({ id, tasks, readAt, canAct, onStop, onClose, stripRef }) {
     return () => window.removeEventListener('pointerdown', outside)
   }, [onClose, stripRef])
   return (
-    <div className="ts-list" id={id} ref={ref} role="group" aria-label="Running tasks">
+    <div className="ts-list" id={id} ref={ref} role="group" aria-labelledby={`${id}-title`}>
+      <h2 className="ts-heading" id={`${id}-title`}>Background tasks</h2>
       <ul>
         {tasks.map((task) => <TaskRow key={task.id} task={task} readAt={readAt} now={Math.max(now, readAt)} canAct={canAct} onStop={onStop} />)}
       </ul>
@@ -87,7 +95,6 @@ export default function TaskStrip({ api, chatId, status, working, prompt, canAct
   const close = useCallback(() => setOpen(false), [setOpen])
   return (
     <div className="ts">
-      {open && words && <TaskList id={listId} tasks={tasks} readAt={readAt} canAct={canAct} onStop={stop} onClose={close} stripRef={stripRef} />}
       <MotionFold key={chatId} open={Boolean(words)}>
         <div className="ts-pad">
           <button type="button" className="ts-strip" ref={stripRef} data-failed={failed || undefined}
@@ -99,6 +106,7 @@ export default function TaskStrip({ api, chatId, status, working, prompt, canAct
           </button>
         </div>
       </MotionFold>
+      {open && words && <TaskList id={listId} tasks={tasks} readAt={readAt} canAct={canAct} onStop={stop} onClose={close} stripRef={stripRef} />}
     </div>
   )
 }
