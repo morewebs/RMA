@@ -325,6 +325,46 @@ test('a file reference opens a preview only where there is a folder to read', ()
   assert.doesNotMatch(renderMarkdown('[the app](src/app.js:42)'), /role="button"/)
 })
 
+const visualize = (path, mode) => `\uE200visualize\uE202${JSON.stringify({ path, mode })}\uE201`
+
+test('a Codex visualization on its own line opens the HTML preview, not the file editor', () => {
+  const path = 'C:/Users/me/work/iran-cpu-topology.html'
+  const html = renderMarkdown(['قبل', visualize(path), 'بعد'].join('\n'), { files: true })
+  assert.ok(html.includes('data-visualization="' + path + '"'))
+  assert.match(html, /قبل.*<button .*dir="auto">iran-cpu-topology\.html<\/span>.*<\/button>.*بعد/s)
+  assert.doesNotMatch(html, /[\uE200-\uE202]|data-file=/)
+  const wide = renderMarkdown(visualize('C:\\a & b\\plot.html', 'wide'), { files: true })
+  assert.ok(wide.includes('data-visualization="C:\\a &amp; b\\plot.html"'))
+})
+
+test('streaming and folderless replies never expose a visualization payload or a dead button', () => {
+  const ref = visualize('/work/plot.html')
+  for (let i = 1; i < ref.length; i++) {
+    assert.equal(renderMarkdown(ref.slice(0, i), { live: true }), '')
+  }
+  for (const options of [{}, { live: true, files: true }]) {
+    const html = renderMarkdown(ref, options)
+    assert.match(html, /plot\.html/)
+    assert.doesNotMatch(html, /[\uE200-\uE202]|<button/)
+  }
+})
+
+test('visualizations respect code, escape filenames and accept only local HTML paths', () => {
+  const ref = visualize('/work/chart.html')
+  for (const text of ['```\n' + ref + '\n```', '`' + ref + '`']) {
+    const html = renderMarkdown(text, { files: true })
+    assert.match(html, /\uE200visualize/)
+    assert.doesNotMatch(html, /data-visualization/)
+  }
+  const escaped = renderMarkdown(visualize('/work/"><img src=x>.html'), { files: true })
+  assert.doesNotMatch(escaped, /<img/)
+  assert.match(escaped, /&quot;&gt;&lt;img src=x&gt;\.html/)
+  for (const bad of ['https://example.org/a.html', '//host/a.html', '/work/data.txt', 42]) {
+    assert.doesNotMatch(renderMarkdown(visualize(bad), { files: true }), /data-visualization|<button/)
+  }
+  assert.doesNotMatch(renderMarkdown('\uE200visualize\uE202{bad}\uE201', { files: true }), /<button/)
+})
+
 test('sources are numbered in reading order, a repeated page once', () => {
   const sources = []
   const html = renderMarkdown('See [one](https://a.com/x), [two](https://b.com/y), [again](https://www.a.com/x#part) and http://localhost:3000.', { sources })

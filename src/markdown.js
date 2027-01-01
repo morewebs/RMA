@@ -50,6 +50,28 @@ function displayMathHtml(lines, { closed, live = false }) {
 /// A safe href: http(s) only - javascript:, data:, and everything else
 /// never render as links. Every link shape the renderer emits goes
 /// through here, so the rule holds even if a URL regex widens later.
+// Codex puts a visualization reference on its own line. Keep the JSON out
+// of inline Markdown, including while the last line is still arriving.
+const VISUALIZE = '\uE200visualize\uE202'
+function visualizationHtml(line, { live, files }) {
+  if (live && VISUALIZE.startsWith(line)) return ''
+  if (!line.startsWith(VISUALIZE)) return null
+  if (!line.includes('\uE201')) return live ? '' : null
+  if (!line.endsWith('\uE201')) return null
+
+  let path
+  try {
+    path = JSON.parse(line.slice(VISUALIZE.length, -1))?.path
+  } catch {
+    return null
+  }
+  // Only an absolute path on the executor, never a URL or network share.
+  if (typeof path !== 'string' || !/^(?:[a-z]:[\\/]|\/(?![\\/]))[^\x00-\x1f]+\.html?$/i.test(path)) return null
+  const name = escapeHtml(path.split(/[\\/]/).pop())
+  if (live || !files) return `<p dir="auto"><span class="md-ref" title="${escapeHtml(path)}">${name}</span></p>`
+  return `<button type="button" class="cm-line-item" data-visualization="${escapeHtml(path)}"><span class="cm-name pv" dir="auto">${name}</span><span class="cm-quiet">Open preview</span></button>`
+}
+
 /// A path, as an agent writes one to point at a file: a drive letter
 /// (C:/x), a rooted or relative path, a UNC share. No URL scheme - the one
 /// letter before the colon of a drive is not one.
@@ -447,6 +469,15 @@ export function renderMarkdown(text, { live = false, copy = false, pictures = fa
     if (fence != null) {
       fence.lines.push(line)
       continue
+    }
+
+    if (line.includes('\uE200')) {
+      const visualization = visualizationHtml(line.trim(), rich)
+      if (visualization != null) {
+        flushAll()
+        out.push(visualization)
+        continue
+      }
     }
 
     // ── table rows ──

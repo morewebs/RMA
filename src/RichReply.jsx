@@ -42,6 +42,13 @@ export default function RichReply({ item, chat, className }) {
   }
 
   const onClick = (event) => {
+    // HTML runs only after a click, in FilePreview's sandbox on the chat's
+    // device. The regular file action would open the source in the editor.
+    const visualization = event.target.closest?.('[data-visualization]')
+    if (visualization) {
+      setFile(visualization.dataset.visualization)
+      return
+    }
     const reference = event.target.closest?.('[data-file]')
     if (reference) {
       openFile(reference.dataset.file)
