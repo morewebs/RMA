@@ -12,7 +12,7 @@ export default function AttentionRowContent({ row }) {
       <span className="attention-reason">
         {REASONS[kind] ?? REASONS.request}
         {count > 1 && <span className="attention-more-count">
-          <span aria-hidden="true"> +{count - 1}</span>
+          <span aria-hidden="true">+{count - 1}</span>
           <span className="attention-a11y">{count - 1} more {count === 2 ? 'request' : 'requests'}</span>
         </span>}
       </span>
