@@ -1536,8 +1536,8 @@ try {
   const sidebarRows = () =>
     evaluate(`[...document.querySelectorAll('.chat-row[data-chat-row]')].map((r) => ({
       id: r.getAttribute('data-chat-row'),
-      title: ((r.querySelector('.chat-title, .attention-title')?.textContent) || '').trim(),
-      waiting: Boolean(r.closest('.sb-needs')),
+      title: ((r.querySelector('.chat-title')?.textContent) || '').trim(),
+      waiting: Boolean(r.closest('.sb-requests')),
     }))`)
   if (!sidebarField) {
     sidebarSearch.why = 'the profile uses the default search palette; this check applies to the inline option'
@@ -1638,7 +1638,7 @@ try {
     const b = row.getBoundingClientRect();
     return {
       id: row.getAttribute('data-chat-row'),
-      title: (row.querySelector('.chat-title, .attention-title')?.textContent || '').trim(),
+      title: (row.querySelector('.chat-title')?.textContent || '').trim(),
       x: b.x + b.width / 2,
       y: b.y + b.height / 2,
     };

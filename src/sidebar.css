@@ -38,10 +38,6 @@
     transition: grid-template-rows var(--motion-view) var(--motion-out);
   }
 
-  html:not([data-reduce-motion]) .sb-needs-caret {
-    transition: transform var(--motion-view) var(--motion-out);
-  }
-
   html:not([data-reduce-motion]) .sb-mark[data-mark='running'] svg {
     animation: sb-mark-turn 1.1s linear infinite;
   }
@@ -87,7 +83,6 @@
      stand in another at its start, so every name starts on one line. */
   --sb-end: 16px;
   --sb-action-inset: calc(var(--sb-end) - var(--sb-action-size) / 2);
-  --sb-dock-height: 34px;
   position: relative;
   z-index: 5;
   display: flex;
@@ -382,17 +377,10 @@
   padding: var(--sb-row-gap) calc(var(--rail-inset) - 8px) var(--space-2) var(--rail-inset);
 }
 
-/* What the dock takes from the list's end is there before it comes, so a list
-   read at its very end holds still when the dock goes. */
-.sidebar:not(:has(> .sb-needs)) > .sb-list {
-  padding-bottom: calc(var(--space-2) + var(--sb-dock-height));
-}
-
 /* The notes are written before the list and drawn over its end. */
 .sidebar > .sb-list { order: 1; }
 .sidebar > .sb-notes { order: 2; }
-.sidebar > .sb-needs { order: 3; }
-.sidebar > .sb-foot { order: 4; }
+.sidebar > .sb-foot { order: 3; }
 
 /* A row fills the list, which clips what is outside it. */
 .sb-list :is(.sb-tool-tile, .sb-plugin-row, .chat-row, .project-head, .sb-more):focus-visible {
@@ -611,8 +599,7 @@
 
 /* How many chats a folded project holds, and how many wait. A count too wide
    for the slot ends where the slot does and grows toward the name. */
-.project-count,
-.sb-needs-count {
+.project-count {
   flex: none;
   min-width: 16px;
   margin-inline-start: auto;
@@ -869,61 +856,6 @@
   color: var(--text-1);
   background: var(--bg-hover);
   box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-/* The chats that wait, docked above the footer. The bar stays where it is and
-   its list opens above it. */
-.sb-needs {
-  display: flex;
-  flex: none;
-  flex-direction: column-reverse;
-  border-top: 1px solid var(--line);
-}
-
-.sb-needs-head {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-2);
-  height: calc(var(--sb-dock-height) - 1px);
-  padding: 0 calc(var(--rail-inset) + var(--sb-end) - 8px) 0 calc(var(--rail-inset) + var(--space-2));
-  border: 0;
-  background: transparent;
-  color: var(--text-1);
-  font: 600 var(--type-caption) var(--font-sans);
-  text-align: start;
-  cursor: pointer;
-}
-
-.sb-needs-head:hover {
-  background: var(--surface-hover);
-}
-
-.sb-needs-head:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-
-.sb-needs-count {
-  color: var(--attention);
-  font-weight: 600;
-}
-
-.sb-needs-caret {
-  flex: none;
-  margin-inline-start: -4px;
-  color: var(--text-3);
-}
-
-.sb-needs-caret.open {
-  transform: rotate(180deg);
-}
-
-.sb-needs-list {
-  max-height: min(320px, 40dvh);
-  padding: var(--space-2) var(--rail-inset) 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .project {
@@ -1258,18 +1190,6 @@ html[data-density='compact'] .app-frame:not(.is-mobile) .sidebar {
   color: var(--text-3);
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-
-/* Grouped by App, the project a chat is in: after its name, a step back. */
-.chat-place {
-  flex: none;
-  max-width: 40%;
-  margin-inline-start: auto;
-  overflow: hidden;
-  color: var(--text-3);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .chat-synced {
@@ -1733,47 +1653,66 @@ button.chat-more {
   }
 }
 
-/* Attention uses the same navigation, but not the same text budget. Keep
-   the action in the label row so hovering cannot shorten the question. */
-.sidebar .sb-needs .attention-item > .chat-row {
-  align-items: start;
-  padding: 8px 9px 9px;
+.sb-requests-head,
+.sb-running-head,
+.sb-pinned-head {
+  gap: var(--space-2);
+  padding-inline-end: var(--sb-action-inset);
 }
 
-.sidebar .sb-needs .attention-item > .chat-row.active {
-  background: var(--surface-selected);
-}
-
-.sb-needs .attention-item + .attention-item {
-  margin-top: 2px;
-  border-top: 1px solid var(--line);
-  padding-top: 2px;
-}
-
-.attention-content {
-  display: grid;
-  flex: 1;
-  gap: 4px;
-  min-width: 0;
-}
-
+.sb-requests-head,
 .attention-reason {
+  color: var(--attention);
+}
+
+.sb-running-head > span,
+.sb-requests-head > span {
+  font-variant-numeric: tabular-nums;
+}
+
+.sidebar .chat-row[data-detailed] {
+  min-height: calc(var(--sb-row-height) + 20px);
+}
+
+.sidebar .chat-row[data-attention-row] {
+  min-height: calc(var(--sb-row-height) + 40px);
+}
+
+.app-frame.is-mobile .sidebar .chat-row[data-detailed] {
+  min-height: 58px;
+}
+
+.app-frame.is-mobile .sidebar .chat-row[data-attention-row] {
+  min-height: 78px;
+}
+
+.chat-row[data-detailed] .chat-titles {
+  gap: 3px;
+}
+
+.chat-context,
+.attention-content {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 16px;
-  padding-inline-end: 25px;
-  color: var(--attention);
-  font-size: 11px;
-  font-weight: 600;
+  gap: 5px;
+  font: 400 var(--type-caption) var(--font-sans);
+  color: var(--text-3);
 }
 
-.attention-more-count {
-  margin-inline-start: 2px;
-  padding-inline-start: 6px;
-  border-inline-start: 1px solid var(--line);
+.chat-context > svg,
+.attention-reason {
+  flex: none;
+}
+
+.chat-context > span,
+.attention-prompt {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.attention-prompt {
   color: var(--text-2);
-  font-variant-numeric: tabular-nums;
 }
 
 .attention-a11y {
@@ -1783,57 +1722,6 @@ button.chat-more {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-.attention-prompt,
-.attention-title {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow-wrap: anywhere;
-}
-
-.attention-prompt {
-  color: var(--text-1);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.4;
-}
-
-.attention-chat {
-  display: flex;
-  align-items: flex-start;
-  gap: 5px;
-  color: var(--text-2);
-}
-
-.attention-chat svg {
-  flex: none;
-  margin-top: 1px;
-}
-
-.attention-title,
-.attention-device {
-  color: var(--text-2);
-  font-size: 11px;
-  line-height: 1.4;
-}
-
-.attention-device {
-  padding-inline-start: 19px;
-  overflow-wrap: anywhere;
-}
-
-.sidebar .sb-needs .attention-item > .chat-more {
-  inset-block: 4px auto;
-  margin-block: 0;
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.app-frame.is-mobile .sidebar .sb-needs .attention-item > .chat-row {
-  padding-inline-end: 45px;
 }
 
 /* A picker with nothing chosen yet carries a small chevron, always on
@@ -1890,7 +1778,6 @@ button.chat-more {
   --sb-action-size: 40px;
   --sb-action-icon-size: 20px;
   --sb-end: 23px;
-  --sb-dock-height: 48px;
 }
 
 .app-frame.is-mobile .sb-list {
@@ -1924,7 +1811,7 @@ button.chat-more {
 }
 
 /* Search is the first thing under the finger, as wide as the drawer. */
-.app-frame.is-mobile .sb-search-launch {
+.sb-start[data-drawer] .sb-search-launch {
   display: flex;
   flex: 1;
   align-items: center;
@@ -1933,13 +1820,13 @@ button.chat-more {
   height: 44px;
   padding: 0 14px;
   border: 0;
-  border-radius: 22px;
+  border-radius: var(--sb-row-radius);
   background: var(--surface-field);
   color: var(--text-2);
   font-size: 16px;
 }
 
-.app-frame.is-mobile .sb-search-launch svg { width: 18px; height: 18px; }
+.sb-start[data-drawer] .sb-search-launch svg { width: 18px; height: 18px; }
 
 /* Each tool is a tile, three to a row: its icon, and its name on one line. */
 .app-frame.is-mobile .sb-list .sb-tools {
@@ -1974,7 +1861,7 @@ button.chat-more {
 .app-frame.is-mobile .sb-list .sb-tools .sb-tool-tile.on { background: var(--surface-selected); }
 .app-frame.is-mobile .sb-list .sb-tools .sb-tool-tile::before { display: none; }
 .app-frame.is-mobile .sb-list .sb-tools .sb-tool-tile > :not(svg, .rma-scope-name) { position: absolute; top: 6px; right: 6px; margin: 0; }
-.app-frame.is-mobile .sb-start { margin-bottom: 8px; }
+.sb-start[data-drawer] { margin-bottom: 8px; }
 
 .app-frame.is-mobile .sb-foot-new {
   display: grid;
@@ -2014,12 +1901,7 @@ button.chat-more {
   padding-inline-start: 12px;
 }
 
-.app-frame.is-mobile .sb-needs-head {
-  padding-inline-start: calc(var(--rail-inset) + 12px);
-  font-size: 14px;
-}
-
-.app-frame.is-mobile :is(.chat-app, .project-caret, .sb-needs-head > .sb-mark) {
+.app-frame.is-mobile :is(.chat-app, .project-caret) {
   width: 22px;
 }
 

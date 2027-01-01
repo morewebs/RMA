@@ -15,7 +15,8 @@ globalThis.localStorage = {
 
 const {
   CHATS_PAGE,
-  CHAT_GROUPS,
+  SIDEBAR_STYLES,
+  sidebarSections,
   CHAT_SORTS,
   PROJECT_PAGE,
   STATUS_FILTERS,
@@ -30,7 +31,7 @@ const {
   holdFiltered,
   isFiltering,
   loadChatFilter,
-  loadChatGroup,
+  loadSidebarStyle,
   loadChatOrders,
   loadChatSort,
   loadPins,
@@ -50,7 +51,7 @@ const {
   sortOfList,
   splitPinnedRows,
   storeChatFilter,
-  storeChatGroup,
+  storeSidebarStyle,
   storeChatOrders,
   storeChatSort,
   storePins,
@@ -126,14 +127,38 @@ test('a worker under an App nests beneath its lead only when both run on it', ()
   assert.deepEqual(ids(kids.get('lead')), ['same'])
 })
 
+test('requests and live turns surface once and return to their pins after completion', () => {
+  const request = { id: 'ask', status: 'running', attention: { kind: 'question' } }
+  const pin = { id: 'pin', status: 'running', lastPromptAt: 5, updatedAt: 100 }
+  const worker = { id: 'worker', status: 'running', lastPromptAt: 8, parent: 'pin' }
+  const away = { id: 'away', status: 'running', offline: true }
+  const rows = [request, pin, worker, away]
+  const pins = ['ask', 'pin']
+  assert.deepEqual(sidebarSections(rows, pins, true), { running: [worker, pin], pinned: [], regular: [away] })
+  assert.deepEqual(sidebarSections(rows, pins, false), { running: [], pinned: [pin], regular: [worker, away] })
+  request.attention = null
+  request.status = 'idle'
+  pin.status = 'idle'
+  assert.deepEqual(sidebarSections(rows, pins, true), { running: [worker], pinned: [request, pin], regular: [away] })
+  for (const group of ['waiting', 'running', 'recent']) {
+    assert.equal(chatDropIntent({ id: 'a', group }, { id: 'b', group }), null)
+  }
+})
+
 test('the grouping survives a reload, and an App keeps an order made by hand', () => {
   store.clear()
-  assert.equal(loadChatGroup(), 'project')
-  storeChatGroup('app')
-  assert.equal(loadChatGroup(), 'app')
-  store.set('openremote-chat-group', 'machine')
-  assert.equal(loadChatGroup(), 'project')
-  assert.deepEqual(CHAT_GROUPS.map(({ label }) => label), ['Project', 'App'])
+  assert.equal(loadSidebarStyle(), 'activity')
+  store.set('openremote-chat-group', 'project')
+  assert.equal(loadSidebarStyle(), 'activity')
+  store.set('openremote-chat-group', 'app')
+  assert.equal(loadSidebarStyle(), 'app')
+  for (const id of ['activity', 'project', 'app']) {
+    storeSidebarStyle(id)
+    assert.equal(loadSidebarStyle(), id)
+  }
+  store.set('openremote-sidebar-style', 'machine')
+  assert.equal(loadSidebarStyle(), 'activity')
+  assert.deepEqual(SIDEBAR_STYLES.map(({ name }) => name), ['Activity', 'Projects', 'Apps'])
   storeChatOrders({ 'local:app:codex': ['b', 'a'], 'local:nonsense': ['a'] })
   assert.deepEqual(loadChatOrders(), { 'local:app:codex': ['b', 'a'] })
 })
@@ -429,13 +454,13 @@ test('the sidebar draws pins, the Show more line and the menu items from these r
   assert.match(sidebar, /const \[pins, setPins\] = useState\(loadPins\)|useState\(\(\) => loadPins\(\)\)/)
   assert.match(sidebar, /planList\(sortChatRows\(items, sortOfList\(chatSort, key\), chatOrders\[key\]\)/)
   assert.match(sidebar, /planFor\('flat', 'flat', grouped\.flat/)
-  assert.match(sidebar, /splitPinnedRows\(listed, pins\)/)
+  assert.match(sidebar, /sidebarSections\(listed, pins, activity\)/)
   assert.match(sidebar, /aria-label="Pinned chats"/)
   assert.match(sidebar, /pinned\.map\(\(row\) => chatRow\(row, PINNED\)\)/)
   // The line is drawn only while something is left out, and names it.
   assert.match(sidebar, /Show \{plan\.next\} more/)
   assert.match(sidebar, /moreLine\(project\.id, plan\)/)
-  assert.match(sidebar, /moreLine\('flat', flatPlan\)/)
+  assert.match(sidebar, /moreLine\(activity \? 'recent' : 'flat', flatPlan\)/)
   // The pin is in the row's own menu. A pinned row is only ever drawn under the
   // Pinned heading, which says it.
   assert.match(sidebar, /label: pinned \? 'Unpin' : 'Pin'/)

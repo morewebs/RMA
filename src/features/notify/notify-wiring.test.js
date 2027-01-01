@@ -43,7 +43,7 @@ test('a card that leaves by itself leaves its count in the bar', () => {
   for (const bar of ['../../TitleBar.jsx', '../../web/WebTitleBar.jsx', '../../phone/PhoneHeader.jsx']) {
     assert.equal(read(bar).match(/<NeedsYouMark visible=\{chatsInView\} \/>/g)?.length, 1, bar)
   }
-  assert.match(read('../../Sidebar.jsx'), /dockedChats\.set\(open && !botSlot \?/)
+  assert.match(read('../../Sidebar.jsx'), /useVisibleRequests\(listRef, open && !botSlot,/)
 })
 
 test('a focused window keeps its record fresh', () => {

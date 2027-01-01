@@ -4,18 +4,18 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { useConsole } from '../../state/console.jsx'
 import { openChat } from './notify.js'
-import { dockedChats, waitingElsewhere } from './waiting.js'
+import { visibleRequests, waitingElsewhere } from './waiting.js'
 import './needs-you-mark.css'
 
 /** `visible` is the ids of the chats on screen, joined by commas. */
 export default function NeedsYouMark({ visible = '' }) {
   const { sessions, sessionsAnswered, chats, archived, devices, thisDevice } = useConsole()
-  const docked = useSyncExternalStore(dockedChats.subscribe, dockedChats.read, dockedChats.read)
+  const inSidebar = useSyncExternalStore(visibleRequests.subscribe, visibleRequests.read, visibleRequests.read)
   const rows = useMemo(
     () => (sessionsAnswered
-      ? waitingElsewhere({ sessions, chats, archived, devices, thisDevice }, { visible: visible.split(','), docked })
+      ? waitingElsewhere({ sessions, chats, archived, devices, thisDevice }, { visible: visible.split(','), inSidebar })
       : []),
-    [sessions, sessionsAnswered, chats, archived, devices, thisDevice, visible, docked],
+    [sessions, sessionsAnswered, chats, archived, devices, thisDevice, visible, inSidebar],
   )
   if (!rows.length) return null
   const label = `${rows.length} ${rows.length === 1 ? 'chat needs' : 'chats need'} you. Open ${rows.length === 1 ? 'it' : 'the one waiting longest'}`
