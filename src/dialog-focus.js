@@ -71,6 +71,14 @@ export function captureOpener(el, doc = typeof document === 'undefined' ? null :
   return { node: el, tag: el.tagName ?? '', label: nameOf(el) }
 }
 
+/** A layer may fade out after the person has already clicked or tabbed into
+ *  another field. Hand the keyboard back only if the layer still has it, or
+ *  if removing its focused control left the keyboard on the page itself. */
+export function shouldRestoreFocus(panel, doc = document) {
+  const active = doc.activeElement
+  return !active || active === doc.body || Boolean(panel?.contains(active))
+}
+
 /**
  * Focus the opener again. If that node is gone, find the control that took
  * its place by tag and name and focus that instead: a re-rendered list has
@@ -215,6 +223,7 @@ export function useDialog(panelRef, onClose, { esc = true, open = true } = {}) {
     const restore = inertOthers(panel)
     return () => {
       restore()
+      if (!shouldRestoreFocus(panel)) return
       // Where the person was before the dialog. The body is not a place to
       // leave a keyboard user, and a list that re-rendered has not moved them.
       const landed = focusOpener(opener.current)

@@ -163,6 +163,15 @@ const onScreen = (node) => Boolean(node && !node.closest('[inert]') && node.getC
 const layerOpen = () => [...document.querySelectorAll(LAYER)].some(onScreen)
 const selecting = () => Boolean(document.getSelection()?.toString())
 
+/// The padding and the gaps in the row are part of the writing surface.
+/// Match those two nodes only: controls, the textarea's native selection
+/// and clicks bubbling out of a portal all have their own destinations.
+export function focusComposerSpace({ currentTarget: box, target, defaultPrevented }) {
+  const emptyRow = target.parentElement === box && target.matches('.cv-foot')
+  if (defaultPrevented || (target !== box && !emptyRow) || selecting()) return
+  box.querySelector(':scope > .cv-foot > textarea')?.focus({ preventScroll: true })
+}
+
 /// Whether the press that brought this pane to the front was inside it.
 export const pressedIn = (view) => last.by === 'pointer' && Boolean(view?.contains(last.at))
 

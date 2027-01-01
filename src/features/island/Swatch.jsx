@@ -16,7 +16,7 @@ export default function Swatch({ name, colour, changed, disabled, onChoose }) {
   useEffect(() => {
     if (!open) return undefined
     box.current?.querySelector('[aria-selected="true"], [role="option"]')?.focus()
-    const outside = (event) => { if (!box.current?.contains(event.target)) close() }
+    const outside = (event) => { if (!box.current?.contains(event.target)) setOpen(false) }
     window.addEventListener('pointerdown', outside)
     return () => window.removeEventListener('pointerdown', outside)
   }, [open])

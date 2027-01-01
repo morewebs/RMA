@@ -82,7 +82,7 @@ import { boardDrafts } from './board-draft.js'
 import { earlyChat, earlySource, useEarlyChat } from './early-start.js'
 import { composerChatId, scopedComposerKey } from './composer-scope.js'
 import { useComposerDraft, useOutbox, useSettled } from './useComposerDraft.js'
-import { focusAtEnd, holdTyping, hostCursor, isHosted } from './composer-cursor.js'
+import { focusAtEnd, focusComposerSpace, holdTyping, hostCursor, isHosted } from './composer-cursor.js'
 import { typedEffort } from './effort-picker.js'
 import { draftApp, draftChoices } from './draft-choices.js'
 import { keptPlaces } from './kept-place.js'
@@ -2649,7 +2649,8 @@ function NewChatPage({
             <ContextMenu anchor={moreRef.current} anchorSide="above" label="More choices for this chat" items={moreItems} onClose={() => setMoreOpen(false)} />
           )}
         </div>
-        <div className="cv-box nc-box" ref={boxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
+        <div className="cv-box nc-box" ref={boxRef}
+          onClick={focusComposerSpace} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
           {menus.element}
           {notices}
           <AttachmentChips composerKey={composerKey} takesImages={takesImages} app={harnessLabel(currentHarness) ?? 'This app'} />

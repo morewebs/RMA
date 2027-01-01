@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CaretLeft, CaretRight, Check } from '@phosphor-icons/react'
-import { captureOpener, focusOpener, keepMenuOpener } from './dialog-focus.js'
+import { captureOpener, focusOpener, keepMenuOpener, shouldRestoreFocus } from './dialog-focus.js'
 import { useBack } from './use-back.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { usePhoneSheet } from './phone/sheet.js'
@@ -63,18 +63,15 @@ export default function ContextMenu({ x, y, anchor = null, anchorSide = 'below',
 
   useEffect(() => {
     // The menu takes the keyboard while it is open and hands it back when it
-    // goes - Escape, a chosen row, a click elsewhere, or the opener
-    // unmounting. Captured before the focus below, which is the last moment
-    // the opener is the active element; the shared helper finds the control
+    // goes, unless another control took it. Capture the opener while it is
+    // still the active element; the shared helper finds the control
     // again when the row it was has been re-rendered under the menu. Once,
     // on open: a re-render must not pull the focus back out of a submenu.
     const opener = captureOpener(typeof document === 'undefined' ? null : document.activeElement)
     keepMenuOpener(ref.current, opener)
     ref.current?.focus()
     return () => {
-      // A row that opens a dialog focuses it in that dialog's own effect, so
-      // this hands the keyboard back before the dialog claims it.
-      focusOpener(opener)
+      if (shouldRestoreFocus(ref.current)) focusOpener(opener)
     }
   }, [])
 

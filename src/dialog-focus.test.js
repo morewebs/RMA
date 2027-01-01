@@ -5,7 +5,19 @@
 
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { captureOpener, focusables, focusOpener, inertOthers, keepMenuOpener, tabTarget } from './dialog-focus.js'
+import { captureOpener, focusables, focusOpener, inertOthers, keepMenuOpener, shouldRestoreFocus, tabTarget } from './dialog-focus.js'
+
+test('a closing layer restores focus only while it still owns the keyboard', () => {
+  const search = {}
+  const panel = { contains: node => node === search }
+  const doc = { body: {}, activeElement: search }
+  assert.equal(shouldRestoreFocus(panel, doc), true, 'Escape in the search field')
+  doc.activeElement = doc.body
+  assert.equal(shouldRestoreFocus(null, doc), true, 'focused row unmounted')
+  doc.activeElement = { tagName: 'TEXTAREA' }
+  assert.equal(shouldRestoreFocus(null, doc), false, 'outside click during the exit animation')
+  assert.equal(shouldRestoreFocus(panel, doc), false, 'another field already received focus')
+})
 
 test('Tab wraps at both ends and leaves the middle to the browser', () => {
   // Three stops, focus on the first: Shift+Tab wraps to the last.

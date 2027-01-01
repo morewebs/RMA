@@ -14,6 +14,7 @@ import { PERMISSION_MODES, permissionModeLabel } from './bots.js'
 import { outgoing, outgoingOrThrow, takesNoPictures, takesPictures } from './composer-attachments.js'
 import { COMPACT_CHAT_VIEW_WIDTH } from './compact-composer.js'
 import { advanceComposerDraft } from './composer-insert.js'
+import { focusComposerSpace } from './composer-cursor.js'
 import { HeldPictures } from './chat-images.jsx'
 import { ownModelRows } from './model-display.js'
 import { modelChoices, modelSections } from './models/model-sections.js'
@@ -179,7 +180,7 @@ export default function BotStart({
           <div className="cv-composer">
             {cards}
             {!config.backend && <BotRunNotice run={run} className="bp-trouble--composer" />}
-            <div className="cv-box" onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
+            <div className="cv-box" onClick={focusComposerSpace} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
               {menus.element}
               <ProblemNotice text={error} />
               <HeldMessages messages={held} canRetry={!disabled && !missing} canEdit={!text.trim() && !attached.length}

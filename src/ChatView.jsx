@@ -110,7 +110,7 @@ import FilesButton from './features/files/FilesButton.jsx'
 import ChatTerminal from './features/terminal/ChatTerminal.jsx'
 import TerminalButton from './features/terminal/TerminalButton.jsx'
 import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
-import { focusAtEnd } from './composer-cursor.js'
+import { focusAtEnd, focusComposerSpace } from './composer-cursor.js'
 import { claimInserter, advanceComposerDraft } from './composer-insert.js'
 import { hasArrived, outbox, placeIn } from './outbox.js'
 import { shownIn, waitingMessages } from './waiting-messages.js'
@@ -2568,7 +2568,8 @@ export default function ChatView({
           <TaskStrip api={chatApi} chatId={chat.id} status={chat.status} working={turnOpen} prompt={lastPrompt} canAct={reachable} />
         </ComponentBoundary>
         {leaves && <MovedLine chat={chat} move={move} reachable={reachable} />}
-        <div className="cv-box" hidden={bot?.deleted || leaves || undefined} ref={composerBoxRef} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
+        <div className="cv-box" hidden={bot?.deleted || leaves || undefined} ref={composerBoxRef}
+          onClick={focusComposerSpace} onDragOver={attachInput.onDragOver} onDrop={attachInput.onDrop}>
           {menus.element}
           <QuestionNotice question={openQuestion} attached={attached.length > 0} canDismiss={canDeliver}
             onDismiss={() => send('dismiss')} />

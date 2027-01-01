@@ -11,7 +11,7 @@ import './pickermenu.css'
 import './toggle.css'
 import './beta-tag.css'
 import { cursorAfterPick } from './composer-cursor.js'
-import { useDialog } from './dialog-focus.js'
+import { shouldRestoreFocus, useDialog } from './dialog-focus.js'
 import { usePhoneSheet } from './phone/sheet.js'
 
 function PickerQuery({ inputRef, value, onInput, hint, label }) {
@@ -137,10 +137,10 @@ export default function PickerMenu({
   useDialog(panelRef, onClose, { open: actions && phone, esc: false })
 
   // A pick for a message goes on in its box, where the next words belong.
-  // Closing without one gives the keyboard back to the button. A phone's
-  // keyboard never opens by itself.
+  // Escape gives the keyboard back to the button. A click into another
+  // field during the fade owns the caret, even after this menu unmounts.
   const handOn = () => {
-    if (handedOn.current) return
+    if (handedOn.current || !shouldRestoreFocus(panelRef.current)) return
     handedOn.current = true
     const from = triggerRef.current ?? openerRef.current
     if (pickedRef.current && !phone && !actions && cursorAfterPick(openerRef.current ?? from)) return
@@ -178,8 +178,9 @@ export default function PickerMenu({
       // In the capture phase, because React delegates its handlers at the root: a
       // dialog's backdrop close ran before a bubble-phase window listener in the same
       // press, so clicking the backdrop to dismiss this menu also closed the dialog
-      // that hosted it. The menu takes the press and stops it here.
-      e.stopPropagation()
+      // that hosted it. Only swallow the backdrop press, not an interaction
+      // with the next control.
+      if (e.target.matches?.('.dv-modal-backdrop, .si-backdrop, .kb-backdrop, .vp-backdrop, .ab-backdrop')) e.stopPropagation()
       closeRef.current()
     }
     window.addEventListener('mousedown', close, true)
