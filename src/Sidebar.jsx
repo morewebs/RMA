@@ -38,7 +38,6 @@ import {
 } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
 import AttentionRowContent from './AttentionRowContent.jsx'
-import { useSidebarStyle } from './use-sidebar-style.js'
 import MachinesBadge from './MachinesBadge.jsx'
 import SidebarFooter from './SidebarFooter.jsx'
 import SidebarTools, { ToolIcon } from './SidebarTools.jsx'
@@ -90,9 +89,9 @@ import { canCopyChat, chatMarkdown, copiedLine } from './chat-markdown.js'
 import { errorCopy } from './error-copy.js'
 import {
   CHATS_PAGE, SIDEBAR_STYLES, CHAT_SORTS, PROJECT_PAGE, STATUS_FILTERS, appSections, arrangeByHand, chatDropIntent, chatMark, filterIn, filterLine, followSort, holdFiltered,
-  isFiltering, loadChatFilter, loadChatOrders, loadChatSort, loadPins, markLabel, matchingIds, moreHint, nestTeams, normalizeFilter, ordersForManual,
+  isFiltering, loadChatFilter, loadChatOrders, loadChatSort, loadPins, loadSidebarStyle, markLabel, matchingIds, moreHint, nestTeams, normalizeFilter, ordersForManual,
   placePin, planList, promptedAt, relocatedChatsLine, reorderChatRows, runTitleParts, sortChatRows, sortOfList, sidebarSections, storeChatFilter, storeChatOrders,
-  storeChatSort, storePins, toggleFilter, togglePin, withoutBotChats,
+  storeChatSort, storePins, storeSidebarStyle, toggleFilter, togglePin, withoutBotChats,
 } from './sidebar-list.js'
 import { usePrivacyMode } from './privacy.js'
 import { useHint, useKeyLabel, useShortcut } from './keyboard.jsx'
@@ -410,7 +409,11 @@ export default function Sidebar({
   const [pins, setPins] = useState(loadPins)
   const [chatOrders, setChatOrders] = useState(loadChatOrders)
   const [chatSort, setChatSort] = useState(() => loadChatSort(chatOrders))
-  const [style, setStyle] = useSidebarStyle()
+  const [style, setStyle] = useState(loadSidebarStyle)
+  const chooseStyle = (next) => {
+    setStyle(next)
+    storeSidebarStyle(next)
+  }
   const activity = style === 'activity'
   const byApp = style === 'app'
   const byProject = style === 'project'
@@ -779,7 +782,7 @@ export default function Sidebar({
     }))
     return [
       { header: 'Sidebar style' },
-      ...SIDEBAR_STYLES.map(({ id, name }) => ({ label: name, checked: style === id, onSelect: () => setStyle(id) })),
+      ...SIDEBAR_STYLES.map(({ id, name }) => ({ label: name, checked: style === id, onSelect: () => chooseStyle(id) })),
       { divider: true },
       ...(!activity ? [{ label: 'Sort chats by', icon: <ArrowsDownUp size={14} />, submenu: choice(CHAT_SORTS, chatSort.sort, chooseChatSort) }] : []),
       ...(byProject ? [{ label: 'Sort projects by', icon: <FolderSimple size={14} />,

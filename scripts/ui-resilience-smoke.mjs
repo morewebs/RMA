@@ -636,6 +636,8 @@ try {
       await evalPage("document.querySelector('.sb-project-organize').click()")
       const projectsChoice = "[...document.querySelectorAll('[role=menuitemradio]')].find(b => b.textContent.trim() === 'Projects')"
       await wait("Boolean(" + projectsChoice + ")")
+      assert.deepEqual(await evalPage("[...document.querySelectorAll('[role=menuitemradio]')].map(b => b.textContent.trim())"),
+        ['Activity', 'Projects', 'Apps'], 'the sliders button offers every style directly')
       await evalPage("(" + projectsChoice + ").click()")
       await wait("localStorage.getItem('openremote-sidebar-style') === 'project'")
       await evalPage(`localStorage.setItem('openremote-prefs', JSON.stringify({
