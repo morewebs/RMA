@@ -291,10 +291,6 @@ button.nc-meta:not(:disabled) {
   align-items: center;
   gap: 8px;
   max-width: 240px;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-hover);
 }
 
 .ca-chip--element {
@@ -303,6 +299,19 @@ button.nc-meta:not(:disabled) {
 
 .ca-chip--off {
   opacity: 0.45;
+}
+
+.ca-picture-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
+.ca-picture-open .ca-thumb {
+  width: 48px;
+  height: 48px;
+  background: none;
 }
 
 .ca-thumb {

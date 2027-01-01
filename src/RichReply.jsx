@@ -5,6 +5,7 @@
 
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { webLinkTarget } from './platform.js'
 import { CaretRight } from '@phosphor-icons/react'
 import MotionFold from './MotionFold.jsx'
 import { renderMarkdown } from './markdown.js'
@@ -140,7 +141,7 @@ function Sources({ sources, item, chat }) {
           {rows.map((row) => (
             <li key={row.number}>
               <span className="cm-sources-number">{row.number}</span>
-              <a className="pv" href={row.url} target="_blank" rel="noopener noreferrer" title={row.url}>
+              <a className="pv" href={row.url} target={webLinkTarget} rel="noopener noreferrer" title={row.url}>
                 <strong>{row.site}</strong>
                 <span dir="ltr">{pathOf(row.url)}</span>
               </a>

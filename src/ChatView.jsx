@@ -86,7 +86,7 @@ import AddModels from './models/AddModels.jsx'
 import { actionWords, hitPlanLimit, openingModel, sourceRepair, voiceOnly } from './models/connections.js'
 import { followCheck } from './models/connect-flow.js'
 import { ChatGPTUsageLink } from './AppAccounts.jsx'
-import { hasTauri, isMobile } from './platform.js'
+import { hasTauri, isMobile, webLinkTarget } from './platform.js'
 import { useCompactComposer, usePhoneLayout } from './phone-layout.js'
 import { KEYBOARD_EVENT } from './phone/native.js'
 import { useComposerRoom } from './phone/use-composer-room.js'
@@ -572,7 +572,7 @@ function ShapeView({ shape, mono = false }) {
     )
   }
   if (shape.kind === 'url') {
-    return <span className="cv-json-val cv-json-val--mono pv" title={shape.href}>{shape.label}</span>
+    return <a className="cv-json-val cv-json-val--mono pv" href={shape.href} title={shape.href} target={webLinkTarget} rel="noopener noreferrer">{shape.label}</a>
   }
   if (shape.kind === 'folded') {
     return <FoldedText shape={shape} />

@@ -5,8 +5,13 @@
 
 import { requestBrowser } from './browser-placement.js'
 import { loadPrefs } from './settings.js'
+import { toastStore } from './toasts.js'
 
 export const hasTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__
+
+// Tauri's shell plugin intercepts _blank on body and prevents the click
+// before openLinksOutside sees it. Only the web console needs a new tab.
+export const webLinkTarget = hasTauri ? '_self' : '_blank'
 
 /** The app on an iPhone (the iOS app ships for iPhone only). */
 export function isIOSAgent(userAgent) {
@@ -85,7 +90,9 @@ export function openLinksOutside(doc) {
     if (!isIOS && loadPrefs().open_links_in === 'browser') {
       requestBrowser({ chatId: null, url: page })
     } else {
-      openExternal(page).catch(() => {})
+      openExternal(page).catch(() => {
+        toastStore.push({ tone: 'red', title: 'Could not open your browser', body: page })
+      })
     }
   })
 }

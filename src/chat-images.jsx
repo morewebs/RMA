@@ -6,12 +6,14 @@
 // every card showing it: a picture is named by its hash, so it never changes.
 
 import { useEffect, useRef, useState } from 'react'
-import { ImageBroken, X } from '@phosphor-icons/react'
+import { createPortal } from 'react-dom'
+import { CaretLeft, CaretRight, ImageBroken, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
 import { pictureKey, pictureMissing } from './chat-pictures.js'
 import './devices.css'
+import './chat-media.css'
 
 const urls = new Map()
 
@@ -70,28 +72,56 @@ function Thumb({ image, chat, label, onOpen }) {
   )
 }
 
-/** The large view: Esc, the backdrop or X closes it, like the other modals. */
-function ImageViewer({ image, chat, label, onClose }) {
-  const { url } = useChatImage(image, chat)
+/** One viewer for a draft, a sent picture and a tool's pictures or films. */
+export function MediaViewer({ label, caption, at = 0, count = 1, onStep, onClose, children }) {
   const panelRef = useRef(null)
   useBack(true, onClose)
   useDialog(panelRef, onClose)
-  // The modal family's backdrop: a browser page beside the chat steps out
-  // of view for it (browser-occlusion.js lists it).
-  return (
-    <div
-      className="dv-modal-backdrop ci-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
-      <div className="ci-viewer" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label}>
-        <button type="button" className="dv-modal-close ci-close" onClick={onClose} title="Close">
-          <X size={14} weight="bold" />
-        </button>
-        {url && <img className="pv" src={url} alt={label} />}
+  const step = (by) => { if (at + by >= 0 && at + by < count) onStep(at + by) }
+  const onKeyDown = (event) => {
+    if (event.target.tagName === 'VIDEO') return
+    if (event.key === 'ArrowLeft') step(-1)
+    else if (event.key === 'ArrowRight') step(1)
+  }
+  // The stage fills the screen even for a narrow portrait. Only the actual
+  // media, caption and controls should keep the viewer open.
+  const dismiss = (event) => {
+    if (!event.target.closest('img, video, button, .cm-viewer-foot span, [role="alert"]')) onClose()
+  }
+  return createPortal(
+    <div className="dv-modal-backdrop cm-viewer-back" onClick={dismiss}>
+      <div className="cm-viewer" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} onKeyDown={onKeyDown}>
+        <div className="cm-viewer-stage">{children}</div>
+        <div className="cm-viewer-foot">
+          <span className="cm-viewer-words pv" dir="auto">{caption}</span>
+          {count > 1 && (
+            <>
+              <button type="button" onClick={() => step(-1)} aria-disabled={at === 0} aria-label="Previous"><CaretLeft size={18} aria-hidden="true" /></button>
+              <span aria-live="polite">{at + 1} of {count}</span>
+              <button type="button" onClick={() => step(1)} aria-disabled={at === count - 1} aria-label="Next"><CaretRight size={18} aria-hidden="true" /></button>
+            </>
+          )}
+          <button type="button" onClick={onClose} aria-label="Close"><X size={18} aria-hidden="true" /></button>
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body,
+  )
+}
+
+export function LargePicture({ image, chat, label }) {
+  const { url, failed } = useChatImage(image, chat)
+  if (failed) return <p role="alert">{failed}</p>
+  return url && <img className="pv" src={url} alt={label} />
+}
+
+export function DraftViewer({ pictures, at, onSelect, onClose }) {
+  const picture = pictures[at]
+  const label = picture.name || picture.label || 'Attached picture'
+  return (
+    <MediaViewer label={label} at={at} count={pictures.length} onStep={(i) => onSelect(pictures[i].id)} onClose={onClose}>
+      <img className="pv" src={picture.dataUrl} alt={label} />
+    </MediaViewer>
   )
 }
 
@@ -110,23 +140,32 @@ export function ChatImages({ images, chat, label = 'Picture' }) {
           image={image}
           chat={chat}
           label={images.length > 1 ? `${label} ${i + 1}` : label}
-          onOpen={() => setOpen(image)}
+          onOpen={() => setOpen(i)}
         />
       ))}
-      {open && <ImageViewer image={open} chat={chat} label={label} onClose={() => setOpen(null)} />}
+      {open != null && images[open] && (
+        <MediaViewer label={label} at={open} count={images.length} onStep={setOpen} onClose={() => setOpen(null)}>
+          <LargePicture key={images[open].blob} image={images[open]} chat={chat} label={label} />
+        </MediaViewer>
+      )}
     </div>
   )
 }
 
 /** The pictures of a message that is still on its way, from the box it left. */
 export function HeldPictures({ items }) {
+  const [preview, setPreview] = useState(null)
   const pictures = items.filter((item) => item.kind === 'image' && item.dataUrl)
+  const at = pictures.findIndex((item) => item.id === preview)
   if (!pictures.length) return null
   return (
     <div className="ci-strip">
       {pictures.map((item) => (
-        <span key={item.id} className="ci-thumb"><img className="pv" src={item.dataUrl} alt={item.name || 'Attached picture'} /></span>
+        <button key={item.id} type="button" className="ci-thumb" onClick={() => setPreview(item.id)}>
+          <img className="pv" src={item.dataUrl} alt={item.name || 'Attached picture'} />
+        </button>
       ))}
+      {at >= 0 && <DraftViewer pictures={pictures} at={at} onSelect={setPreview} onClose={() => setPreview(null)} />}
     </div>
   )
 }

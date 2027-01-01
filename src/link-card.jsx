@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { webLinkTarget } from './platform.js'
 import { TRAIL_WORDS, siteOf } from './chat-sources.js'
 import { errorCopy } from './error-copy.js'
 import { useEscLayer } from './esc-layer.js'
@@ -93,7 +94,7 @@ export default function LinkCard({ hover, api, chat, trail = null }) {
     ...(above ? { bottom: window.innerHeight - link.top + 6 } : { top: link.bottom + 6 }),
   }
   return createPortal(
-    <a ref={card} className="cm-hover" style={place} href={link.href} target="_blank" rel="noopener noreferrer"
+    <a ref={card} className="cm-hover" style={place} href={link.href} target={webLinkTarget} rel="noopener noreferrer"
       tabIndex={-1} onPointerEnter={keep} onPointerLeave={leave}>
       {page?.picture && <img className="pv" src={page.picture} alt="" />}
       <span className="cm-quiet">{page?.site ?? siteOf(link.href)}</span>

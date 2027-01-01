@@ -1442,15 +1442,10 @@ html[data-reduce-motion] .cv-dev-chip {
   max-width: min(100%, 360px);
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 8px;
-  background: var(--surface-inset);
-  cursor: default;
-  transition: border-color 0.12s cubic-bezier(0.2, 0, 0, 1);
-}
-
-.ci-thumb:hover:not(:disabled) {
-  border-color: rgb(var(--ink-rgb) / 14%);
+  background: none;
+  cursor: zoom-in;
 }
 
 .ci-thumb img {
@@ -1476,53 +1471,6 @@ html[data-reduce-motion] .cv-dev-chip {
   border-radius: 8px;
   color: var(--text-3);
   font-size: 12px;
-}
-
-.ci-viewer {
-  position: relative;
-  display: grid;
-  place-items: center;
-  max-width: 100%;
-  max-height: 100%;
-}
-
-.ci-viewer img {
-  display: block;
-  max-width: min(92vw, 1600px);
-  max-height: 86vh;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--bg-app);
-}
-
-.ci-close {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 1;
-  background: var(--bg-side);
-}
-
-@media (max-width: 639px) {
-  .ci-backdrop {
-    align-items: center;
-    padding: 16px;
-  }
-
-  .ci-viewer img {
-    max-width: 100%;
-    max-height: 80vh;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ci-thumb {
-    transition: none;
-  }
-}
-
-html[data-reduce-motion] .ci-thumb {
-  transition: none;
 }
 
 /* A queued message's pictures: their count beside its words. */

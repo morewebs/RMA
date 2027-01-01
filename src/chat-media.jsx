@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  CaretLeft, CaretRight, File, FileHtml, FilePdf, FileText, Globe, ImageSquare, Play, SquaresFour, X,
+  File, FileHtml, FilePdf, FileText, Globe, ImageSquare, Play, SquaresFour, X,
 } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
@@ -19,13 +19,14 @@ import LinkCard, { useLinkHover } from './link-card.jsx'
 import { BLOB_PART } from './api/daemon.js'
 import { errorCopy } from './error-copy.js'
 import { renderMarkdown } from './markdown.js'
-import { useChatImage } from './chat-images.jsx'
+import { LargePicture, MediaViewer, useChatImage } from './chat-images.jsx'
+import MotionFold from './MotionFold.jsx'
+import { webLinkTarget } from './platform.js'
 import { ARTIFACT_KINDS, ArtifactView, PAGE_SANDBOX_ATTR, PAGE_STRICT_CSP, buildSandboxedPageSrcDoc } from './ArtifactPanel.jsx'
 import { fileAddress, linesAround, mediaKind, mediaWord, picturesOf, runsOf, sizeLabel } from './chat-shown.js'
 import { pathOf, siteOf } from './chat-sources.js'
 import './devices.css'
 import './composer-add.css'
-import './chat-media.css'
 
 // A web page is never among them: at a blob: address it would run as the
 // console itself.
@@ -156,36 +157,43 @@ function FilmTile({ media, chat }) {
   )
 }
 
-/** Pictures and films in one grid; each opens large, with the others a step
- *  away. `most` caps the tiles, and the last one says how many more there are. */
+/** Reveal the rest of a long run in place. The viewer always has the entire run. */
 export function Tiles({ items, chat, large = false, most = Infinity }) {
   const grid = useRef(null)
+  const moreButton = useRef(null)
   const near = useNear(grid)
   const [open, setOpen] = useState(null)
-  const drawn = items.slice(0, most)
-  const more = items.length - drawn.length
+  const [expanded, setExpanded] = useState(false)
+  const more = Math.max(0, items.length - most)
+  const tile = (media, i) => {
+    const Tile = mediaKind(media.mime) === 'video' ? FilmTile : PictureTile
+    const reveal = !expanded && more > 0 && i === most - 1
+    return (
+      <button key={`${media.blob}-${i}`} type="button" className="cm-tile" ref={i === most - 1 ? moreButton : null}
+        onClick={() => reveal ? setExpanded(true) : setOpen(i)}
+        aria-label={reveal ? `Show ${more} more ${more === 1 ? 'picture' : 'pictures'}` : `Open ${labelOf(media)}`} title={media.caption || undefined}>
+        {near && <Tile media={media} chat={chat} />}
+        {reveal && <span className="cm-tile-more">+{more}</span>}
+      </button>
+    )
+  }
   return (
-    <div className="cm-tiles" data-count={large ? Math.min(drawn.length, 3) : 3} ref={grid}>
-      {drawn.map((media, i) => {
-        const Tile = mediaKind(media.mime) === 'video' ? FilmTile : PictureTile
-        const last = more > 0 && i === drawn.length - 1
-        return (
-          <button key={`${media.blob}-${i}`} type="button" className="cm-tile" onClick={() => setOpen(i)}
-            aria-label={`Open ${labelOf(media)}${last ? `, and ${more} more` : ''}`} title={media.caption || undefined}>
-            {near && <Tile media={media} chat={chat} />}
-            {last && <span className="cm-tile-more">+{more}</span>}
-          </button>
-        )
-      })}
-      {open != null && <Viewer items={items} at={open} onStep={setOpen} chat={chat} onClose={() => setOpen(null)} />}
+    <div className="cm-tiles" data-count={large ? Math.min(items.length, 3) : 3} ref={grid}>
+      {items.slice(0, most).map(tile)}
+      {more > 0 && (
+        <MotionFold open={expanded}>
+          <div className="cm-tiles" data-count="3">
+            {expanded && items.slice(most).map((media, i) => tile(media, most + i))}
+          </div>
+          <button type="button" className="cv-fold" onClick={() => {
+            setExpanded(false)
+            moreButton.current?.focus()
+          }}>Show fewer pictures</button>
+        </MotionFold>
+      )}
+      {open != null && items[open] && <Viewer items={items} at={open} onStep={setOpen} chat={chat} onClose={() => setOpen(null)} />}
     </div>
   )
-}
-
-function LargePicture({ media, chat }) {
-  const { url, failed } = useChatImage(media, chat)
-  if (failed) return <p role="alert">{failed}</p>
-  return url && <img className="pv" src={url} alt={labelOf(media)} />
 }
 
 function LargeFilm({ media, chat }) {
@@ -197,37 +205,13 @@ function LargeFilm({ media, chat }) {
 }
 
 function Viewer({ items, at, onStep, chat, onClose }) {
-  const panelRef = useRef(null)
-  useDialog(panelRef, onClose)
-  useBack(true, onClose)
   const media = items[at]
-  const film = mediaKind(media.mime) === 'video'
-  const Large = film ? LargeFilm : LargePicture
-  const step = (by) => { if (items[at + by]) onStep(at + by) }
-  const onKeyDown = (e) => {
-    // A film's own arrows seek.
-    if (film && e.target.tagName === 'VIDEO') return
-    if (e.key === 'ArrowLeft') step(-1)
-    else if (e.key === 'ArrowRight') step(1)
-  }
-  return createPortal(
-    <div className="dv-modal-backdrop cm-viewer-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="cm-viewer" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={labelOf(media)} onKeyDown={onKeyDown}>
-        <div className="cm-viewer-stage"><Large key={media.blob} media={media} chat={chat} /></div>
-        <div className="cm-viewer-foot">
-          <span className="cm-viewer-words pv" dir="auto">{media.caption || media.name}</span>
-          {items.length > 1 && (
-            <>
-              <button type="button" onClick={() => step(-1)} aria-disabled={at === 0} aria-label="Previous"><CaretLeft size={18} aria-hidden="true" /></button>
-              <span aria-live="polite">{at + 1} of {items.length}</span>
-              <button type="button" onClick={() => step(1)} aria-disabled={at === items.length - 1} aria-label="Next"><CaretRight size={18} aria-hidden="true" /></button>
-            </>
-          )}
-          <button type="button" onClick={onClose} aria-label="Close"><X size={18} aria-hidden="true" /></button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+  return (
+    <MediaViewer label={labelOf(media)} caption={media.caption || media.name} at={at} count={items.length} onStep={onStep} onClose={onClose}>
+      {mediaKind(media.mime) === 'video'
+        ? <LargeFilm key={media.blob} media={media} chat={chat} />
+        : <LargePicture key={media.blob} image={media} chat={chat} label={labelOf(media)} />}
+    </MediaViewer>
   )
 }
 
@@ -259,7 +243,7 @@ export function WebPicture({ url, alt, chat }) {
   if (picture) {
     return (
       <div className="cm-tiles" data-count={1}>
-        <a ref={takeFocus} className="cm-tile" href={url} target="_blank" rel="noopener noreferrer" aria-label={`${alt || 'Picture'}. Open it at ${siteOf(url)}`}>
+        <a ref={takeFocus} className="cm-tile" href={url} target={webLinkTarget} rel="noopener noreferrer" aria-label={`${alt || 'Picture'}. Open it at ${siteOf(url)}`}>
           <img className="pv" src={picture} alt="" draggable={false} />
         </a>
       </div>
@@ -394,7 +378,7 @@ function LinkLine({ card, chat }) {
   return (
     <div ref={row} {...hover.on}>
       <Line as="a" icon={Globe} name={siteOf(card.url)} detail={<span dir="ltr">{pathOf(card.url)}</span>} caption={card.caption}
-        href={card.url} target="_blank" rel="noopener noreferrer" data-cite="" />
+        href={card.url} target={webLinkTarget} rel="noopener noreferrer" data-cite="" />
       {hover.link && <LinkCard hover={hover} api={api} chat={chat} />}
     </div>
   )

@@ -12,6 +12,7 @@
 
 import katex from 'katex'
 import { streamingMathCandidates } from './streaming-math.js'
+import { webLinkTarget } from './platform.js'
 import { isSource, sameAddress, siteOf } from './chat-sources.js'
 
 const ESCAPE = {
@@ -113,7 +114,7 @@ function paragraph(lines) {
 /// goes; the numbers are given once the whole reply is read, in its order.
 function webLink(href, label, rich, dir = '') {
   const link = (mark = '', cite = '') =>
-    `<a class="md-link" href="${href}" target="_blank" rel="noopener noreferrer"${dir}${cite}>${label}${mark}</a>`
+    `<a class="md-link" href="${href}" target="${webLinkTarget}" rel="noopener noreferrer"${dir}${cite}>${label}${mark}</a>`
   const url = rich.sources && unescapeHtml(href)
   if (!url || !isSource(url)) return link()
   rich.cited.push(url)
@@ -210,7 +211,7 @@ function inline(text, rich = {}) {
       const href = safeHref(url)
       return href == null
         ? match
-        : keep(`<a class="md-link" href="${href}" target="_blank" rel="noopener noreferrer">${alt}</a>`)
+        : keep(`<a class="md-link" href="${href}" target="${webLinkTarget}" rel="noopener noreferrer">${alt}</a>`)
     },
   )
   // Links, optional title in the parens - parsed before autolinking so a

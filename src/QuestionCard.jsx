@@ -52,6 +52,8 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
   const inFlight = useRef(false)
   const heading = useRef(null)
   const focusStep = useRef(false)
+  const custom = useRef(null)
+  const focusOther = useRef(false)
   const disabled = busy || sending || !reachable
   const groups = model.fields.map((field, i) => {
     const value = values[i]
@@ -70,6 +72,11 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
     heading.current?.focus({ preventScroll: true })
     heading.current?.closest('.cv-question')?.scrollIntoView({ block: 'start' })
   }, [step])
+  useLayoutEffect(() => {
+    if (!focusOther.current) return
+    focusOther.current = false
+    custom.current?.focus()
+  }, [value.other])
   const goTo = (next) => {
     focusStep.current = true
     setError(null)
@@ -98,7 +105,8 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
     <form className="cv-question-form" aria-label="Question from the App" aria-busy={sending}
       onSubmit={(event) => { event.preventDefault(); advance() }}
       onKeyDown={(event) => {
-        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+        if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.ctrlKey || event.metaKey || (value.other && event.target === custom.current && !event.altKey)) {
           event.preventDefault()
           if (!event.repeat) advance()
         }
@@ -123,14 +131,18 @@ function QuestionForm({ item, model, onAnswer, busy, reachable }) {
         {field.other && !field.textOnly && (
           <label className="cv-question-option">
             <input type={type} name={`${id}-${step}`} checked={value.other}
-              onChange={(event) => update({ other: event.target.checked, ...(!field.multiple && { selected: [] }) })} />
+              onClick={() => { if (!field.multiple && value.other) custom.current?.focus() }}
+              onChange={(event) => {
+                focusOther.current = event.target.checked
+                update({ other: event.target.checked, ...(!field.multiple && { selected: [] }) })
+              }} />
             <span>Other</span>
           </label>
         )}
         {(field.textOnly || value.other) && (
           <label className="cv-question-free-text">
             <span>Your answer</span>
-            <textarea className="cv-question-custom pv" dir="auto" rows={2} value={value.text}
+            <textarea ref={custom} className="cv-question-custom pv" dir="auto" rows={2} value={value.text}
               placeholder={field.placeholder || undefined}
               onChange={(event) => update({ text: event.target.value })} />
           </label>

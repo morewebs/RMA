@@ -20,6 +20,7 @@ import {
   XCircle,
 } from '@phosphor-icons/react'
 import PickerMenu from './PickerMenu.jsx'
+import { webLinkTarget } from './platform.js'
 import { errorCopy } from './error-copy.js'
 import {
   ISSUE_SOURCES,
@@ -474,7 +475,7 @@ export default function IssuesView({
             </div>
             <div className="op-btn-row">
               {notice.link && (
-                <a className="op-btn op-btn--sm" href={notice.link.url} target="_blank" rel="noreferrer">
+                <a className="op-btn op-btn--sm" href={notice.link.url} target={webLinkTarget} rel="noreferrer">
                   {notice.link.label} <ArrowSquareOut size={14} aria-hidden="true" />
                 </a>
               )}
@@ -536,7 +537,7 @@ export default function IssuesView({
                         <a
                           className="op-icon-btn"
                           href={issueHref}
-                          target="_blank"
+                          target={webLinkTarget}
                           rel="noreferrer"
                           aria-label={`Open ${issue.key} in browser`}
                           title="Open in browser"

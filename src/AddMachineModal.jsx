@@ -3,6 +3,7 @@
 
 import { useId, useMemo, useRef, useState } from 'react'
 import { X } from '@phosphor-icons/react'
+import { webLinkTarget } from './platform.js'
 import { useDialog } from './dialog-focus.js'
 import { errorCopy } from './error-copy.js'
 import MachineApps from './machines/MachineApps.jsx'
@@ -104,7 +105,7 @@ export default function AddMachineModal({ onClose, web = false, onNewChat = null
               <p>One command installs RMA there and adds it to your account.</p>
               <PasteCommand onJoined={(id) => { onAdded?.(id); setJoinedId(id); go('joined') }} />
             </section>
-            <p className="mc-quiet">On a computer you sit at, <a href={DOWNLOAD} target="_blank" rel="noreferrer">install the RMA app</a> and sign in instead.</p>
+            <p className="mc-quiet">On a computer you sit at, <a href={DOWNLOAD} target={webLinkTarget} rel="noreferrer">install the RMA app</a> and sign in instead.</p>
           </div>
         )}
 

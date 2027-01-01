@@ -172,7 +172,8 @@ const server = await createServer({
             mockWindows('main')
             localStorage.setItem('openremote-onboarded', '1')
             const ready = { url: location.origin + '/__fixture', token: 'fixture-only' }
-            mockIPC(cmd => {
+            mockIPC((cmd, args) => {
+              if (cmd === 'browser_open_external') (window.fixtureLinks ??= []).push(args.url)
               if (cmd === 'daemon_info') return ready
               if (cmd === 'browser_features') return {}
               return null
@@ -239,6 +240,10 @@ const server = await createServer({
             return <WebShell machine={null} peer={fixturePeer} tokens={fixtureTokens} target={fixtureTarget} />
           }
         `
+      }
+      if (id.endsWith('/src/App.jsx')) {
+        source += "\nimport ChatPreviewFixture from '/scripts/chat-preview-fixture.jsx'\n"
+        faults += "\nif (location.hash === '#fixture-media') return <ChatPreviewFixture />\n"
       }
       return source.replace(pattern, match[0] + faults)
     },
@@ -346,6 +351,76 @@ try {
       process.exitCode = 1
     }
   }
+
+  await check('chat links, hidden pictures and preview dismissal', async () => {
+    const click = selector => evalPage(`document.querySelector(${JSON.stringify(selector)}).click()`)
+    for (const [width, height] of [[1280, 800], [390, 730]]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+      await navigate('/', '#fixture-media')
+      await wait(visible('.cm-tile-more'))
+      // Tauri's shell script consumes _blank clicks at body, before the document listener.
+      await evalPage(`document.body.addEventListener('click', e => {
+        if (e.target.closest('a')?.target === '_blank') e.preventDefault()
+      })`)
+      await click('.md-link')
+      await wait('window.fixtureLinks?.length')
+      assert.deepEqual(await evalPage('window.fixtureLinks'), ['https://example.org/page?q=1#section'])
+      assert.equal(await evalPage("document.querySelector('.cm-tile-more').textContent"), '+7')
+      await click('.cm-tile-more')
+      await wait("document.querySelectorAll('.cm-tile').length === 13")
+      await click('[aria-label="Open Shot 13"]')
+      await wait("document.querySelector('.cm-viewer img')?.naturalWidth === 90")
+      await settled('.cm-viewer')
+      await click('.cm-viewer img')
+      await click('.cm-viewer [aria-label="Previous"]')
+      await wait("document.querySelector('.cm-viewer img[alt=\"Shot 12\"]')?.naturalWidth === 90")
+      await evalPage(`(() => {
+        const { left, top } = document.querySelector('.cm-viewer img').getBoundingClientRect()
+        document.elementFromPoint(left - 2, top + 20).click()
+      })()`)
+      await wait("!document.querySelector('.cm-viewer')")
+      await click('.ca-thumb')
+      await wait(visible('.cm-viewer img'))
+      await click('.cm-viewer [aria-label="Close"]')
+      await wait("!document.querySelector('.cm-viewer')")
+      assert.ok(await evalPage(visible('.ca-thumb')), 'previewing keeps the draft attachment')
+    }
+    await send('Emulation.clearDeviceMetricsOverride')
+  })
+
+  await check('a click from the model picker into the composer keeps the caret after the menu fades', async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
+    await navigate('/', '#new')
+    const model = "document.querySelector('.nc-foot [data-picker=model]')"
+    const field = "document.querySelector('.nc-foot textarea')"
+    await wait(visible('.nc-foot [data-picker=model]'))
+    await settled('.nc-foot')
+    // Programmatic clicks alone would leave the caret in the textarea and hide the bug.
+    await evalPage(`${model}.focus(); ${model}.click()`)
+    await wait(visible('.nc-menu'))
+    await settled('.nc-menu')
+    const point = await evalPage(`(() => {
+      const field = ${field}
+      const box = field.getBoundingClientRect()
+      const y = box.top + box.height / 2
+      for (let x = box.left + 8; x < box.right; x += 20) {
+        if (document.elementFromPoint(x, y) === field) return { x, y }
+      }
+    })()`)
+    assert.ok(point, 'part of the field stays visible with the picker open')
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+    }
+    await wait("!document.querySelector('.nc-menu')")
+    assert.equal(await evalPage(`document.activeElement === ${field}`), true)
+    await send('Input.insertText', { text: 'typing' })
+    assert.equal(await evalPage(`${field}.value`), 'typing')
+    await evalPage(`${field}.select()`)
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+    await wait(`${field}.value === ''`)
+    await send('Emulation.clearDeviceMetricsOverride')
+  })
 
   await check('desktop sidebar stays put on window restore', async () => {
     const resize = (width, height) => send('Emulation.setDeviceMetricsOverride', {
@@ -1178,10 +1253,16 @@ try {
       assert.equal(await evalPage("document.querySelector('.cv-composer textarea').value.trim()"), 'This is a draft')
       await evalPage("document.querySelectorAll('.cv-question input[type=radio]')[2].click()")
       await wait(visible('.cv-question-custom'))
-      await evalPage("document.querySelector('.cv-question-custom').focus()")
+      await wait("document.activeElement.matches('.cv-question-custom')")
+      const enterAnswer = async (modifiers = 0) => {
+        const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers }
+        await send('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text: '\r' })
+        await send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' })
+      }
       await send('Input.insertText', { text: 'A database, with replication' })
-      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 })
-      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 })
+      await enterAnswer(8)
+      assert.equal(await evalPage("document.querySelector('.cv-question-custom').value"), 'A database, with replication\n')
+      await enterAnswer()
       await wait("document.querySelector('.cv-question-progress')?.textContent === 'Question 2 of 2'")
       assert.equal(questionAnswerPosts, 0, 'Next never sends a partial answer')
       assert.equal(await evalPage("document.activeElement.matches('.cv-question legend')"), true)
@@ -1204,7 +1285,7 @@ try {
       await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false })
       await evalPage("document.querySelector('.cv-question-back').click()")
       await wait(visible('.cv-question-custom'))
-      assert.equal(await evalPage("document.querySelector('.cv-question-custom').value"), 'A database, with replication')
+      assert.equal(await evalPage("document.querySelector('.cv-question-custom').value"), 'A database, with replication\n')
       await evalPage("document.querySelector('.cv-question-submit').click()")
       await wait("document.querySelectorAll('.cv-question input[type=checkbox]:checked').length === 2")
       await evalPage("[...document.querySelectorAll('.chat-row')].find(el => el.textContent.includes('Simplify navigation')).click()")

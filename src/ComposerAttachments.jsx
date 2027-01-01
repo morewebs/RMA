@@ -13,6 +13,7 @@ import { takeFiles, cancelImports, retryImport, FILE_ACCEPT } from './document-i
 import { usePluginComposerActions } from './PluginComposerButtons.jsx'
 import ComposerAddMenu from './ComposerAddMenu.jsx'
 import DocumentPreview from './DocumentPreview.jsx'
+import { DraftViewer } from './chat-images.jsx'
 import { composerTarget } from './composer-insert.js'
 import { isMobile } from './platform.js'
 
@@ -45,7 +46,7 @@ function hostOf(url) {
   }
 }
 
-function Chip({ item, off, why, onRemove }) {
+function Chip({ item, off, why, onRemove, onPreview }) {
   const element = item.kind === 'element'
   const name = element ? item.label || 'Element' : item.name || 'Picture'
   return (
@@ -54,7 +55,9 @@ function Chip({ item, off, why, onRemove }) {
       title={why ?? (element ? `${name} · ${hostOf(item.url)}` : name)}
     >
       {item.dataUrl ? (
-        <img className="ca-thumb pv" src={item.dataUrl} alt="" draggable={false} />
+        <button type="button" className="ca-picture-open" onClick={onPreview} aria-label={`Preview ${name}`}>
+          <img className="ca-thumb pv" src={item.dataUrl} alt="" draggable={false} />
+        </button>
       ) : (
         <span className="ca-thumb ca-thumb--none">
           {element ? <CursorClick size={14} /> : <ImageSquare size={14} />}
@@ -82,6 +85,9 @@ export function AttachmentChips({ composerKey, takesImages = true, app = 'This a
   const items = useAttachments(composerKey)
   const [preview, setPreview] = useState(null)
   if (!items.length) return null
+  const pictures = items.filter((item) => item.dataUrl && item.kind !== 'document')
+  const at = pictures.findIndex((item) => item.id === preview)
+  const file = items.find((item) => item.id === preview && item.kind === 'document' && item.status === 'ready')
   return (
     <><div className="ca-row" aria-live="polite">
       {items.map((item) => {
@@ -102,13 +108,17 @@ export function AttachmentChips({ composerKey, takesImages = true, app = 'This a
           <Chip
             key={item.id}
             item={item}
+            onPreview={() => setPreview(item.id)}
             off={off}
             why={off ? `${app} doesn't read pictures` : null}
             onRemove={() => removeAttachment(composerKey, item.id)}
           />
         )
       })}
-    </div>{preview && items.find(i => i.id === preview && i.status === 'ready') && <DocumentPreview item={items.find(i => i.id === preview)} onClose={() => setPreview(null)} />}</>
+    </div>
+      {at >= 0 && <DraftViewer pictures={pictures} at={at} onSelect={setPreview} onClose={() => setPreview(null)} />}
+      {file && <DocumentPreview item={file} onClose={() => setPreview(null)} />}
+    </>
   )
 }
 
