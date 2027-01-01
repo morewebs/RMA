@@ -1715,6 +1715,10 @@ button.chat-more {
   color: var(--text-2);
 }
 
+.attention-more-count {
+  margin-inline-start: 0.3em;
+}
+
 .attention-a11y {
   position: absolute;
   width: 1px;
