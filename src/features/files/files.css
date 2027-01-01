@@ -258,7 +258,7 @@
 .fm-editor { flex: 1; min-height: 0; overflow: hidden; }
 .fm-editor > .cm-editor { height: 100%; }
 .fm-look { display: flex; flex: 1; align-items: center; justify-content: center; min-height: 0; padding: 8px 16px 16px; outline: none; }
-.fm-look > :is(img, video) { max-width: 100%; max-height: 100%; object-fit: contain; }
+.fm-look > video { max-width: 100%; max-height: 100%; object-fit: contain; }
 .fm-look--sound { flex: none; justify-content: stretch; }
 .fm-look--sound > audio { width: 100%; }
 .fm--phone .fm-look { padding: 0; }

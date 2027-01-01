@@ -216,7 +216,7 @@ test('only the fixed boot page ever becomes a blob: no plugin bytes are turned i
   assert.deepEqual(
     uses.filter(([file]) => !/^plugin|^Plugin/.test(file)),
     [
-      ['chat-images.jsx', 'url = api.blob(image.blob, { session, mime: image.mime, size: image.size }).then((bytes) => URL.createObjectURL(bytes))'],
+      ['chat-images.jsx', 'pending = api.blob(image.blob, { session, mime: image.mime, size: image.size }).then((bytes) => ({ bytes, url: URL.createObjectURL(bytes) }))'],
       ['chat-media.jsx', 'const url = playable(blob.type) ? URL.createObjectURL(blob) : null'],
       ['composer-attachments.js', 'const url = URL.createObjectURL(blob)'],
       ['features/files/OpenFile.jsx', 'made = URL.createObjectURL(new Blob(parts, { type: mimeOf(name) }))'],

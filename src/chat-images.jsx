@@ -11,27 +11,28 @@ import { CaretLeft, CaretRight, ImageBroken, X } from '@phosphor-icons/react'
 import { useConsole } from './state/console.jsx'
 import { useBack } from './use-back.js'
 import { useDialog } from './dialog-focus.js'
+import PicturePreview from './PicturePreview.jsx'
 import { pictureKey, pictureMissing } from './chat-pictures.js'
 import './devices.css'
 import './chat-media.css'
 
-const urls = new Map()
+const pictureCache = new Map()
 
-function objectUrl(api, image, session) {
+function loadPicture(api, image, session) {
   const key = pictureKey(api.pictures ?? api.prefix, session, image.blob)
-  let url = urls.get(key)
-  if (!url) {
-    url = api.blob(image.blob, { session, mime: image.mime, size: image.size }).then((bytes) => URL.createObjectURL(bytes))
+  let pending = pictureCache.get(key)
+  if (!pending) {
+    pending = api.blob(image.blob, { session, mime: image.mime, size: image.size }).then((bytes) => ({ bytes, url: URL.createObjectURL(bytes) }))
     // A picture that couldn't be fetched (its device offline) is asked
     // for again the next time it shows.
-    url.catch(() => urls.delete(key))
-    urls.set(key, url)
+    pending.catch(() => pictureCache.delete(key))
+    pictureCache.set(key, pending)
   }
-  return url
+  return pending
 }
 
 /**
- * A chat's picture as an object URL: `{ url, failed }`, url null while it
+ * A chat's picture: `{ url, bytes, failed }`, url null while it
  * loads, failed the sentence when it could not be fetched. A chat that runs
  * on another device is asked through that device (its chat-scoped route
  * answers only that chat's pictures).
@@ -43,8 +44,8 @@ export function useChatImage(image, chat) {
   useEffect(() => {
     let live = true
     setState({ url: null, failed: null })
-    objectUrl(apiFor(elsewhere), image, elsewhere ? chat.id : null)
-      .then((url) => live && setState({ url, failed: null }))
+    loadPicture(apiFor(elsewhere), image, elsewhere ? chat.id : null)
+      .then((picture) => live && setState({ ...picture, failed: null }))
       .catch((err) => live && setState({ url: null, failed: pictureMissing(err, Boolean(elsewhere)) }))
     return () => {
       live = false
@@ -77,7 +78,12 @@ export function MediaViewer({ label, caption, at = 0, count = 1, onStep, onClose
   const panelRef = useRef(null)
   useBack(true, onClose)
   useDialog(panelRef, onClose)
-  const step = (by) => { if (at + by >= 0 && at + by < count) onStep(at + by) }
+  const step = (by) => {
+    if (at + by < 0 || at + by >= count) return
+    // A focused image tool goes away when we step to the next item.
+    if (document.activeElement.closest('.picture-tools')) panelRef.current.focus({ preventScroll: true })
+    onStep(at + by)
+  }
   const onKeyDown = (event) => {
     if (event.target.tagName === 'VIDEO') return
     if (event.key === 'ArrowLeft') step(-1)
@@ -86,23 +92,23 @@ export function MediaViewer({ label, caption, at = 0, count = 1, onStep, onClose
   // The stage fills the screen even for a narrow portrait. Only the actual
   // media, caption and controls should keep the viewer open.
   const dismiss = (event) => {
-    if (!event.target.closest('img, video, button, .cm-viewer-foot span, [role="alert"]')) onClose()
+    if (!event.target.closest('img, video, button, .cm-viewer-head, .picture-tools, [role="alert"]')) onClose()
   }
   return createPortal(
     <div className="dv-modal-backdrop cm-viewer-back" onClick={dismiss}>
       <div className="cm-viewer" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} onKeyDown={onKeyDown}>
-        <div className="cm-viewer-stage">{children}</div>
-        <div className="cm-viewer-foot">
-          <span className="cm-viewer-words pv" dir="auto">{caption}</span>
+        <div className="cm-viewer-head">
+          <span className="cm-viewer-words pv" dir="auto">{caption || label}</span>
           {count > 1 && (
             <>
-              <button type="button" onClick={() => step(-1)} aria-disabled={at === 0} aria-label="Previous"><CaretLeft size={18} aria-hidden="true" /></button>
+              <button type="button" onClick={() => step(-1)} aria-disabled={at === 0} aria-label="Previous" title="Previous (Left)"><CaretLeft size={18} aria-hidden="true" /></button>
               <span aria-live="polite">{at + 1} of {count}</span>
-              <button type="button" onClick={() => step(1)} aria-disabled={at === count - 1} aria-label="Next"><CaretRight size={18} aria-hidden="true" /></button>
+              <button type="button" onClick={() => step(1)} aria-disabled={at === count - 1} aria-label="Next" title="Next (Right)"><CaretRight size={18} aria-hidden="true" /></button>
             </>
           )}
-          <button type="button" onClick={onClose} aria-label="Close"><X size={18} aria-hidden="true" /></button>
+          <button type="button" data-dialog-initial="" onClick={onClose} aria-label="Close" title="Close (Esc)"><X size={20} aria-hidden="true" /></button>
         </div>
+        <div className="cm-viewer-stage" key={at}>{children}</div>
       </div>
     </div>,
     document.body,
@@ -110,9 +116,9 @@ export function MediaViewer({ label, caption, at = 0, count = 1, onStep, onClose
 }
 
 export function LargePicture({ image, chat, label }) {
-  const { url, failed } = useChatImage(image, chat)
+  const { url, bytes, failed } = useChatImage(image, chat)
   if (failed) return <p role="alert">{failed}</p>
-  return url && <img className="pv" src={url} alt={label} />
+  return url && <PicturePreview key={url} src={url} alt={label} original={bytes} name={image.name} />
 }
 
 export function DraftViewer({ pictures, at, onSelect, onClose }) {
@@ -120,7 +126,7 @@ export function DraftViewer({ pictures, at, onSelect, onClose }) {
   const label = picture.name || picture.label || 'Attached picture'
   return (
     <MediaViewer label={label} at={at} count={pictures.length} onStep={(i) => onSelect(pictures[i].id)} onClose={onClose}>
-      <img className="pv" src={picture.dataUrl} alt={label} />
+      <PicturePreview key={picture.id} src={picture.dataUrl} alt={label} />
     </MediaViewer>
   )
 }

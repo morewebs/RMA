@@ -134,6 +134,16 @@ test('menus, pickers and dialogs are the one sheet on a phone', () => {
   assert.match(read('../ViewPopup.jsx'), /attachPage\(/)
 })
 
+test('a second finger on a picture cancels the pending file swipe', () => {
+  const target = { closest: (selector) => selector === '[data-pinch]' ? target : null, scrollWidth: 0, clientWidth: 0 }
+  const event = { pointerId: 1, isPrimary: true, pointerType: 'touch', button: 0, clientX: 0, clientY: 0, timeStamp: 0, target, currentTarget: { contains: () => true } }
+  const drag = createDrag({ may: () => true, start: () => true, move: () => assert.fail('unexpected swipe'), end: () => {} })
+  drag.onPointerDown(event)
+  drag.onPointerDown({ ...event, pointerId: 2, isPrimary: false })
+  drag.onPointerMove({ ...event, clientX: 40, timeStamp: 32 })
+  assert.equal(drag.active, false)
+})
+
 test('a drag that something inside has taken is left to it', () => {
   const seen = []
   const target = { closest: () => null, parentElement: null, scrollWidth: 0, clientWidth: 0 }

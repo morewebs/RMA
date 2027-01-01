@@ -20,6 +20,7 @@ import { BLOB_PART } from './api/daemon.js'
 import { errorCopy } from './error-copy.js'
 import { renderMarkdown } from './markdown.js'
 import { LargePicture, MediaViewer, useChatImage } from './chat-images.jsx'
+import PicturePreview from './PicturePreview.jsx'
 import MotionFold from './MotionFold.jsx'
 import { webLinkTarget } from './platform.js'
 import { ARTIFACT_KINDS, ArtifactView, PAGE_SANDBOX_ATTR, PAGE_STRICT_CSP, buildSandboxedPageSrcDoc } from './ArtifactPanel.jsx'
@@ -349,7 +350,7 @@ function PreviewBody({ blob, title, line }) {
     if (words) blob.text().then((read) => live && setText(read))
     return () => { live = false }
   }, [blob, words])
-  if (type.startsWith('image/')) return url && <img className="cm-preview-picture pv" src={url} alt={title} />
+  if (type.startsWith('image/')) return url && <PicturePreview key={url} src={url} alt={title} original={blob} name={title} />
   if (type === 'application/pdf') {
     if (navigator.pdfViewerEnabled === false) return <p className="cm-preview-note">This device can’t show a PDF here. Open the chat on a computer to read it.</p>
     return url && <iframe className="cm-preview-page" src={url} title={title} />

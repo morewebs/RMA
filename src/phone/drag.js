@@ -45,6 +45,11 @@ export function createDrag({ axis = 'x', may, start, move, end }) {
     onPointerDown(event) {
       // A finger on the app itself ends a drag a plugin's page was reporting.
       if (drag?.passed && !event.passed) finish({ pointerId: drag.id }, true)
+      // A single finger can still swipe between fitted pictures. As soon as
+      // the second lands, the picture owns the pinch, not the file or page.
+      if (drag && !event.isPrimary && event.pointerType === 'touch' && drag.target.closest?.('[data-pinch]')) {
+        finish({ pointerId: drag.id }, true)
+      }
       if (drag || !event.isPrimary || event.pointerType === 'mouse' || event.button !== 0) return
       // Something inside this frame follows the finger already.
       if ((event.nativeEvent ?? event).dragTaken) return

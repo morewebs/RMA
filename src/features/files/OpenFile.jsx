@@ -6,6 +6,7 @@ import { ArrowClockwise, ArrowLeft, CaretLeft, CaretRight, DotsThree, X } from '
 import { PhoneBack, usePhoneHeader } from '../../phone/PhoneHeader.jsx'
 import { renderMarkdown } from '../../markdown.js'
 import { StrictPage } from '../../chat-media.jsx'
+import PicturePreview from '../../PicturePreview.jsx'
 import { isAway, readWhole, fileProblem } from './client.js'
 import { drafts } from './drafts.js'
 import { joinPath } from './paths.js'
@@ -131,10 +132,10 @@ function Picture({ url, row, among, onError }) {
   const box = useRef(null)
   useEffect(() => { box.current.focus({ preventScroll: true }) }, [])
   return (
-    <div className="fm-look" tabIndex={-1} ref={box} onKeyDown={(event) => {
+    <div className="fm-look" data-picture-keys="" tabIndex={-1} ref={box} onKeyDown={(event) => {
       const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
       if (step && among) { event.preventDefault(); among.step(step) }
-    }}><img className="pv" src={url} alt={row.name} draggable={false} onError={onError} /></div>
+    }}><PicturePreview src={url} alt={row.name} onError={onError} /></div>
   )
 }
 
@@ -325,7 +326,7 @@ function Svg({ text, name }) {
     setUrl(made)
     return () => URL.revokeObjectURL(made)
   }, [text])
-  return <div className="fm-look">{url && <img className="pv" src={url} alt={name} />}</div>
+  return <div className="fm-look" data-picture-keys="">{url && <PicturePreview key={url} src={url} alt={name} />}</div>
 }
 
 /** A log or a dump that is too long to edit here: its end, or its beginning. */

@@ -1,0 +1,90 @@
+.picture-view {
+  --picture-control: 40px;
+  container-type: inline-size;
+  display: grid;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  grid-template: minmax(0, 1fr) var(--picture-control) / minmax(0, 1fr);
+  gap: 8px;
+  font: var(--type-ui) var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.picture-stage {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  place-items: center;
+  user-select: none;
+}
+
+/* Phone pages normally hand vertical drags to the browser, even on
+   descendants. The picture needs both axes throughout a pinch or pan. */
+.picture-stage, .picture-stage img { touch-action: none !important; }
+
+.picture-stage img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  max-height: none;
+  cursor: zoom-in;
+}
+.picture-stage[data-swipe-ignore] img { cursor: grab; }
+.picture-stage[data-swipe-ignore] img:active { cursor: grabbing; }
+
+.picture-tools {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.picture-dimensions {
+  position: absolute;
+  inset-inline-start: 8px;
+  opacity: 0.7;
+}
+
+.picture-tools button, .cm-viewer-head button {
+  display: grid;
+  width: var(--picture-control, 40px);
+  height: var(--picture-control, 40px);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  place-items: center;
+  cursor: pointer;
+}
+
+.picture-tools .picture-scale { width: 56px; }
+.picture-tools .picture-scale + button { margin-inline-end: 12px; }
+.picture-tools button:hover, .cm-viewer-head button:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.picture-tools button[aria-disabled='true'], .cm-viewer-head button[aria-disabled='true'] { background: none; opacity: 0.45; cursor: default; }
+.picture-tools button:focus-visible, .cm-viewer-head button:focus-visible { outline: 2px solid var(--focus-ring); }
+
+@media (hover: none), (pointer: coarse), (max-width: 600px) {
+  .picture-view, .cm-viewer-head { --picture-control: var(--control-touch); }
+}
+
+@container (max-width: 600px) {
+  .picture-dimensions { display: none; }
+}
+
+@container (max-width: 310px) {
+  .picture-tools { gap: 0; }
+  .picture-tools .picture-scale + button { margin-inline-end: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .picture-stage img[data-animate] {
+    transition: transform var(--motion-view) var(--motion-out);
+  }
+}
