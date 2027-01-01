@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { workRail } from '../quiet-rail.js'
+import { groupSentence, stepLine } from '../step-words.js'
 import { chatFromSession, chatStatus, firstPromptText, foldEvent, foldEvents, mergeSessionIntoChat, railItems, rowFromSession, titleFrom, vanishedChatIds, workspaceName } from './reducer.js'
 
 const session = (over = {}) => ({
@@ -646,6 +648,22 @@ test('vanished ids: only a chat a poll once carried and then lost counts as gone
   const beatWithFresh = [session({ id: 's1' }), session({ id: 's3' })]
   const polledAfter = new Set(['s1', 's2', 's3'])
   assert.deepEqual(vanishedChatIds({ s1: chats.s1, s3: chats.s3 }, beatWithFresh, polledAfter), [])
+})
+
+test('a Codex spawn returns before its named subagent works alongside the chat', () => {
+  const chat = chatFromSession(session({ harness: 'codex' }))
+  const send = (seq, payload) => foldEvent(chat, event(seq, { turn: 0, ...payload }))
+  send(1, { type: 'tool.started', name: 'spawn_agent', call_id: 'a', input: { agentPath: '/root/focus_sweep', model: 'gpt-test' } })
+  send(2, { type: 'tool.result', name: 'spawn_agent', call_id: 'a', output: '' })
+  send(3, { type: 'tool.started', name: 'commandExecution', call_id: 'main', input: { command: 'ls' } })
+  send(4, { type: 'tool.started', name: 'commandExecution', call_id: 'child', parent_call_id: 'a', input: { command: 'pwd' } })
+  send(5, { type: 'tool.result', name: 'commandExecution', call_id: 'child', parent_call_id: 'a', output: 'here' })
+  const [agent, main] = workRail(railItems(chat))
+  assert.equal(groupSentence(agent.items), 'Subagent: focus_sweep')
+  assert.equal(stepLine(agent.items[0]), 'Started subagent focus_sweep')
+  assert.deepEqual(agent.items.map(item => item.callId), ['a', 'child'])
+  assert.equal(agent.items[1].result, 'here')
+  assert.deepEqual(main.items.map(item => item.callId), ['main'])
 })
 
 test('parallel same-name tools in one turn pair, out-of-order completion included', () => {

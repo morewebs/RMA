@@ -135,6 +135,11 @@ function description(tool) {
   return typeof text === 'string' && text.trim() ? clip(text, 90) : null
 }
 
+function subagentName(tool) {
+  const path = tool?.input?.agentPath
+  return typeof path === 'string' ? path.trim().replace(/^\/root\//, '') : ''
+}
+
 function mcpServerLabel(server) {
   return server === 'openremote' ? 'RMA' : server
 }
@@ -160,7 +165,11 @@ export function stepLine(tool, live = false) {
     case 'fetch': return t ? `${live ? 'Fetching' : 'Fetched'} ${t}` : live ? 'Fetching a page' : 'Fetched a page'
     case 'web': return t ? `${live ? 'Searching' : 'Searched'} the web for ${t}` : live ? 'Searching the web' : 'Searched the web'
     case 'plan': return live ? 'Updating the plan' : 'Updated the plan'
-    case 'agent': return live ? 'Running an agent' : 'Ran an agent'
+    case 'agent': {
+      const name = subagentName(tool)
+      if (name) return `${live ? 'Starting' : 'Started'} subagent ${name}`
+      return live ? 'Running an agent' : 'Ran an agent'
+    }
     case 'skill': return t ? `${live ? 'Loading' : 'Loaded'} the ${t} skill` : live ? 'Loading a skill' : 'Loaded a skill'
     case 'browser': return t
     case 'show': return t ? `${live ? 'Showing' : 'Showed'} ${t}` : live ? 'Showing you something' : 'Showed you something'
@@ -216,6 +225,11 @@ const files = (n) => (n <= 1 ? 'a file' : `${n} files`)
 ///
 /// While the turn goes on (`atWork`), a call without a result still runs.
 export function groupSentence(tools, atWork = false) {
+  if (tools[0]?.name === 'spawn_agent') {
+    const name = subagentName(tools[0])
+    const label = name ? `Subagent: ${name}` : 'Subagent'
+    return tools[0].state === 'failed' ? `${label} failed to start` : label
+  }
   const order = []
   const groups = new Map()
   const done = tools.filter((tool) => !isHeld(tool))

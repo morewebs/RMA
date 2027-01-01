@@ -7,6 +7,16 @@ const prompt = { kind: 'message', id: 'prompt', role: 'user' }
 const activeStep = { kind: 'tool', id: 'step', name: 'Read', result: null }
 const currentActivity = (status, items, options) => railActivity(quietRail(items), status, options)
 
+test('parallel subagents keep separate steps without taking over the chat live line', () => {
+  const spawn = id => ({ kind: 'tool', id, callId: id, name: 'spawn_agent', result: '', input: { agentPath: '/root/' + id } })
+  const child = id => ({ ...activeStep, id: 'read-' + id, parentCallId: id })
+  const rail = workRail([prompt, spawn('a'), spawn('b'), child('b'), child('a')])
+  assert.deepEqual(rail.slice(1).map(group => group.items.map(item => item.id)), [['a', 'read-a'], ['b', 'read-b']])
+  assert.equal(railActivity(rail, 'working').label, 'Thinking')
+  assert.equal(workStep(rail[1].items[0]).hint, '/root/a')
+  assert.equal(workRail([child('missing')])[0].items[0].id, 'read-missing')
+})
+
 test('quiet active turns distinguish App startup from waiting on its response', () => {
   assert.deepEqual(currentActivity('starting', []), { label: 'Starting the App', waitKey: 'starting' })
   const first = currentActivity('working', [prompt])

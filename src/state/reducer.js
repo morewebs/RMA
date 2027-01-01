@@ -602,6 +602,8 @@ export function foldEvent(chat, event) {
         // is what pairs a result with this card when two calls of one tool
         // run at once. Older daemons and drivers without ids send none.
         callId: typeof payload.call_id === 'string' && payload.call_id ? payload.call_id : null,
+        ...(typeof payload.parent_call_id === 'string' && payload.parent_call_id
+          ? { parentCallId: payload.parent_call_id } : {}),
         input: payload.input,
         state: 'ok',
         result: null,
@@ -701,6 +703,9 @@ export function foldEvent(chat, event) {
         }
       }
       if (target) {
+        if (!target.parentCallId && typeof payload.parent_call_id === 'string' && payload.parent_call_id) {
+          target.parentCallId = payload.parent_call_id
+        }
         target.result = typeof payload.output === 'string' ? payload.output : JSON.stringify(payload.output)
         target.state = payload.is_error ? 'failed' : 'ok'
         // What the tool answered with besides words (an agent's

@@ -1,7 +1,8 @@
 //! A chat's running tasks: the commands its App left in the background, and
 //! those it has waited for a while. Kept in memory only, and forgotten with
 //! the App's process, so nothing is shown that the App has not said since.
-//! Agents and workers are never in the list; the team menu has those.
+//! Native subagents can be background tasks. RMA workers are separate chats
+//! and belong in the team menu instead.
 
 use std::time::Duration;
 

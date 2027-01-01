@@ -765,6 +765,12 @@ impl CodexFixture {
     fn end_subagent(&mut self, decision: &str) {
         crate::record("fixture-codex-calls", &format!("child {decision}"));
         self.notify(
+            "item/completed",
+            json!({"threadId": self.thread(), "item": {
+                "type": "subAgentActivity", "id": "child-end", "kind": "completed",
+                "agentThreadId": CHILD_THREAD, "agentPath": "/root/a"}}),
+        );
+        self.notify(
             "serverRequest/resolved",
             json!({"threadId": CHILD_THREAD, "requestId": APPROVAL_REQUEST_ID}),
         );

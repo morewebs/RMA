@@ -1,6 +1,5 @@
-// The commands a chat's App has running (`GET /sessions/{id}/tasks`), as the
-// strip above the message box shows them. The App decides what is in the
-// list; agents and workers never are. Pure: tested without a DOM.
+// The App's running commands and native subagents (`GET /sessions/{id}/tasks`).
+// RMA workers are separate chats and stay in the team menu.
 
 import { commandSummary, shellInner } from './command-card.js'
 

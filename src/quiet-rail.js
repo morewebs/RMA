@@ -126,6 +126,7 @@ function withApprovals(items) {
 /// front of the user stands outside the group, right after it.
 export function workRail(items) {
   const out = []
+  const agents = new Map()
   let run = []
   const place = cardPlacer()
   const flush = () => {
@@ -138,7 +139,19 @@ export function workRail(items) {
       const cards = place(item)
       // The card says all there is to say of a `show` that worked, or of an
       // artifact made here.
-      if (!cards.length || !(isShowTool(item.name) || isArtifactTool(item.name))) run.push(item)
+      if (item.kind === 'tool' && item.name === 'spawn_agent') {
+        // The spawn returns right away. Later steps belong with its named
+        // row even when the chat has already replied or started another turn.
+        flush()
+        const group = { kind: 'work', id: `work-${item.id}`, subagent: true, items: [item] }
+        out.push(group)
+        if (item.callId) agents.set(item.callId, group)
+      } else if (!cards.length || !(isShowTool(item.name) || isArtifactTool(item.name))) {
+        // Keep orphan steps in view when the spawn predates the loaded history.
+        const owner = agents.get(item.parentCallId)
+        if (owner) owner.items.push(item)
+        else run.push(item)
+      }
       if (!cards.length) continue
       flush()
       // Things shown one after another stand together.
@@ -337,7 +350,7 @@ export function railActivity(items, status, { reachable = true } = {}) {
       replyId ||= item.id ?? ''
     }
     if (hasReply || reasoningId != null || workId != null) continue
-    if (item.kind === 'work') {
+    if (item.kind === 'work' && !item.subagent) {
       pastWork = true
       // The last group of the turn stays the live line between its steps,
       // the way a person keeps talking while they look for the next thing.
@@ -367,6 +380,10 @@ export function groupsAtWork(items, status, { reachable = true } = {}) {
 export function toolHint(item) {
   const input = item.input
   if (!input || typeof input !== 'object') return null
+  if (item.name === 'spawn_agent') {
+    return [input.agentPath, input.model, input.reasoningEffort, input.prompt]
+      .filter(value => typeof value === 'string' && value.trim()).join(' · ') || null
+  }
   if (typeof input.url === 'string') return urlLabel(input.url)
   if (typeof input.file_path === 'string') return input.file_path
   if (typeof input.command === 'string') return shellInner(input.command)

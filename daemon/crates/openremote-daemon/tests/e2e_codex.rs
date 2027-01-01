@@ -1112,6 +1112,14 @@ async fn a_codex_subagent_outlives_the_turn_and_its_approval_is_still_answered()
     // Asked with no turn open: the chat waits for the user, then rests.
     let waiting = until_status(&daemon, &id, &["waiting"]).await;
     assert_eq!(waiting["status"], "waiting");
+    let tasks = format!("/sessions/{id}/tasks");
+    let listed = call(&daemon, "GET", &tasks, None).await;
+    let running = listed.body["tasks"].as_array().unwrap();
+    assert_eq!(running.len(), 1, "the agent, not its commands");
+    assert_eq!(running[0]["title"], "Subagent: a");
+    assert_eq!(running[0]["state"], "running");
+    assert_eq!(running[0]["output"], "child output");
+    assert_eq!(running[0]["can_stop"], false);
     let decision = of("decision.requested")[0]["decision"]["id"]
         .as_str()
         .expect("decision id")
@@ -1127,6 +1135,8 @@ async fn a_codex_subagent_outlives_the_turn_and_its_approval_is_still_answered()
     until_status(&daemon, &id, &["idle"]).await;
     let calls = std::fs::read_to_string(ws.path().join("fixture-codex-calls")).unwrap();
     assert!(calls.contains("child accept"), "{calls}");
+    let listed = call(&daemon, "GET", &tasks, None).await;
+    assert_eq!(listed.body["tasks"], json!([]));
 
     // A second one, still open when the user goes on: the message starts a
     // turn of its own, and Stop turns the request down.

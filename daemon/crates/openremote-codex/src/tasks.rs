@@ -1,4 +1,4 @@
-//! The commands Codex has running. A command's item stays open until its
+//! The commands and subagents Codex has running. A command's item stays open until its
 //! process ends, also when the agent went on without it and after the turn is
 //! over (seen on 0.179.0). Its output keeps arriving meanwhile, and
 //! `thread/backgroundTerminals/terminate` ends it by its process id.
@@ -7,6 +7,64 @@ use std::collections::HashMap;
 
 use openremote_harness::tasks::{TaskOutcome, TaskReport, TaskStart, keep_tail};
 use serde_json::Value;
+
+/// A completed "started" item acknowledges the launch, not the agent's end.
+/// Each lifecycle item has a different call id; the thread stays the same.
+pub(crate) fn subagent_activity(item: &Value) -> Option<TaskReport> {
+    if item["type"] != "subAgentActivity" {
+        return None;
+    }
+    let id = format!("subagent:{}", item["agentThreadId"].as_str()?);
+    match item["kind"].as_str()? {
+        "started" => {
+            let path = item["agentPath"].as_str().unwrap_or_default().trim();
+            let name = path.strip_prefix("/root/").unwrap_or(path);
+            Some(TaskReport::Started(TaskStart {
+                id,
+                call_id: item["id"].as_str().map(String::from),
+                title: Some(if name.is_empty() {
+                    "Subagent".into()
+                } else {
+                    format!("Subagent: {name}")
+                }),
+                background: true,
+                ..Default::default()
+            }))
+        }
+        "completed" => Some(TaskReport::Ended {
+            id,
+            outcome: TaskOutcome::Completed,
+        }),
+        "interrupted" => Some(TaskReport::Ended {
+            id,
+            outcome: TaskOutcome::Stopped,
+        }),
+        _ => None,
+    }
+}
+
+/// A child can take several turns. Neither its turn end nor the parent's
+/// ends the agent. Only an already listed agent can receive these updates.
+pub(crate) fn child_reports(thread: &str, method: &str, params: &Value) -> Vec<TaskReport> {
+    match method {
+        "thread/closed" => vec![TaskReport::Ended {
+            id: format!("subagent:{thread}"),
+            outcome: TaskOutcome::Stopped,
+        }],
+        "item/completed" if params["item"]["type"] == "commandExecution" => {
+            let Some(output) = params["item"]["aggregatedOutput"].as_str() else {
+                return Vec::new();
+            };
+            let mut text = String::new();
+            keep_tail(&mut text, output);
+            vec![TaskReport::Tail {
+                id: format!("subagent:{thread}"),
+                text,
+            }]
+        }
+        _ => Vec::new(),
+    }
+}
 
 /// The chat's own commands with no end yet, by item id.
 #[derive(Default)]

@@ -1600,7 +1600,7 @@ async fn read_stdout(
             if shared.titles.read(&method, &params) {
                 continue;
             }
-            for report in command_reports(&method, &params, &shared.chat) {
+            for report in task_reports(&method, &params, &shared.chat) {
                 if tx.send(DriverEvent::Task(report)).await.is_err() {
                     return;
                 }
@@ -2108,15 +2108,20 @@ fn answer_result(choice: &str, request: &Value) -> Value {
     }
 }
 
-/// What a notification says of the chat's own running commands. A subagent's
-/// are its own work, and leave the list with it.
-fn command_reports(
+/// Native subagents have no separate RMA chat. Show the agent itself, not
+/// another background task for each of the commands it runs.
+fn task_reports(
     method: &str,
     params: &Value,
     chat: &ChatState,
 ) -> Vec<openremote_harness::tasks::TaskReport> {
-    if chat.threads.lock().unwrap().other(params).is_some() {
-        return Vec::new();
+    if method == "item/completed" {
+        if let Some(report) = crate::tasks::subagent_activity(&params["item"]) {
+            return vec![report];
+        }
+    }
+    if let Some(thread) = chat.threads.lock().unwrap().other(params) {
+        return crate::tasks::child_reports(thread, method, params);
     }
     chat.commands.lock().unwrap().read(method, params)
 }
@@ -3073,6 +3078,38 @@ mod tests {
                 },
             ) => (name, tool_use_id, parent_call_id),
             other => panic!("expected a tool event, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_named_subagent_stays_visible_after_spawn_until_its_own_end() {
+        use openremote_harness::tasks::{TaskOutcome, TaskReport};
+
+        let chat = running_chat();
+        let activity = |kind: &str| {
+            json!({"threadId": "main", "item": {"type": "subAgentActivity", "id": kind,
+                "kind": kind, "agentThreadId": "child", "agentPath": "/root/focus_sweep"}})
+        };
+        let reports = |kind| task_reports("item/completed", &activity(kind), &chat);
+        let started = reports("started");
+        let [TaskReport::Started(start)] = started.as_slice() else {
+            panic!("missing subagent: {started:?}");
+        };
+        assert_eq!(start.title.as_deref(), Some("Subagent: focus_sweep"));
+        assert!(start.background && !start.can_stop);
+        assert!(reports("interacted").is_empty());
+        assert!(task_reports("turn/completed", &json!({"threadId": "main"}), &chat).is_empty());
+        for (kind, outcome) in [
+            ("completed", TaskOutcome::Completed),
+            ("interrupted", TaskOutcome::Stopped),
+        ] {
+            assert_eq!(
+                reports(kind),
+                [TaskReport::Ended {
+                    id: start.id.clone(),
+                    outcome
+                }]
+            );
         }
     }
 
