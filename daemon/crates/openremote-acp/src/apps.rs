@@ -135,16 +135,24 @@ impl App {
             "devin" if cfg!(windows) => {
                 openremote_harness::paths::local_app_data().map(|p| p.join("devin/cli/bin"))
             }
+            "kimi" => std::env::var_os("KIMI_INSTALL_DIR")
+                .map(std::path::PathBuf::from)
+                .or_else(|| home_dir().map(|p| p.join(".kimi-code")))
+                .map(|p| p.join("bin")),
+            "droid" if cfg!(windows) => home_dir().map(|p| p.join("bin")),
             "droid" => home_dir().map(|p| p.join(".factory/bin")),
             "kiro" => home_dir().map(|p| p.join(".kiro/bin")),
             _ => None,
         };
-        if let Some(path) = dir
-            .filter(|p| p.is_absolute())
-            .map(|p| p.join(binary))
-            .filter(|p| p.is_file())
-        {
-            return Resolution::Executable(path);
+        if let Some(dir) = dir.filter(|p| p.is_absolute()) {
+            let path = dir.join(binary);
+            if path.is_file() {
+                return Resolution::Executable(path);
+            }
+            #[cfg(windows)]
+            if self.id == "cursor-agent" {
+                return cursor_package(&dir);
+            }
         }
         // On Windows npm puts an extensionless POSIX script next to a .cmd.
         // Neither is an executable. Run the package's declared bin with Node.
@@ -158,6 +166,33 @@ impl App {
         }
         Resolution::Unavailable
     }
+}
+
+// Cursor's Windows installer can ship a .cmd launcher rather than an
+// executable. Use its bundled Node and entry point from one complete release,
+// never the generic "agent" command another product might own.
+#[cfg(any(windows, test))]
+fn cursor_package(dir: &Path) -> Resolution {
+    let Ok(versions) = std::fs::read_dir(dir.join("versions")) else {
+        return Resolution::Unavailable;
+    };
+    versions
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            // Release names are date-prefixed, e.g. 2026.12.29-c9d2c23.
+            let (date, build) = name.split_once('-')?;
+            if date.len() != 10 || build.is_empty() || !build.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return None;
+            }
+            let node = entry.path().join("node.exe");
+            let script = entry.path().join("index.js");
+            (node.is_file() && script.is_file())
+                .then_some((name, Resolution::NodeScript { node, script }))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map_or(Resolution::Unavailable, |(_, launch)| launch)
 }
 
 #[cfg(any(windows, test))]
@@ -200,6 +235,32 @@ mod tests {
             assert_eq!(config.args, expected);
         }
         assert_eq!(find("kiro").unwrap().command, "kiro-cli");
+    }
+
+    #[test]
+    fn cursor_uses_a_complete_windows_release_not_a_staged_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let versions = dir.path().join("versions");
+        for name in [
+            "2026.12.29-c9d2c23",
+            "2026.12.30-abcd",
+            "2026.12.31-abcd.previous",
+        ] {
+            let path = versions.join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("node.exe"), "").unwrap();
+            if name != "2026.12.30-abcd" {
+                std::fs::write(path.join("index.js"), "").unwrap();
+            }
+        }
+        let release = versions.join("2026.12.29-c9d2c23");
+        assert_eq!(
+            cursor_package(dir.path()),
+            Resolution::NodeScript {
+                node: release.join("node.exe"),
+                script: release.join("index.js"),
+            }
+        );
     }
 
     #[test]

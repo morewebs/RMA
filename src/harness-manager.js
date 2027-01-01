@@ -153,7 +153,7 @@ export function harnessRows(capabilities, installable) {
         ready: false,
         installing: spec.installing === true,
         installCommand: spec.command,
-        detail: problem ?? spec.note ?? null,
+        detail: problem ?? (nativeAcp(h.id) ? spec.note ?? null : null),
         detailKind: 'note',
         // A harness that needs a runtime set up first waits for the
         // human's go-ahead; the daemon refuses it otherwise.
