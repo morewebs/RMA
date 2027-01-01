@@ -57,7 +57,7 @@ import ChatSendActions from './ChatSendActions.jsx'
 import DecisionCard, { BrowserFacts, TeamFacts } from './DecisionCard.jsx'
 import QuestionCard from './QuestionCard.jsx'
 import { activeQuestions, chatQuestion, submitQuestion } from './chat-question.js'
-import { chatSendActions, composerDelivery } from './chat-send.js'
+import { chatSendActions, composerDelivery, followUpDelivery } from './chat-send.js'
 import { acceptsText, answerWith } from './composer-answer.js'
 import { BoxNotice, HeldMessages, ProblemNotice, QuestionNotice } from './ComposerNotices.jsx'
 import LimitNotice from './LimitNotice.jsx'
@@ -1834,10 +1834,8 @@ export default function ChatView({
     const { run, ...message } = readMessage(words, items)
     for (const command of run) await runCommand(command)
     if (!message.message && !message.attachments.length) return
-    let way = chosen === 'dismiss' && pendingQuestion ? 'dismiss' : chosen === 'steer' ? delivery.steer : delivery.send
+    const way = chosen === 'dismiss' && pendingQuestion ? 'dismiss' : followUpDelivery(delivery, chosen, behind)
     if (!way) throw consoleError('This question takes only the answers it lists.')
-    // The message before this one started a reply the chat may not show yet.
-    if (behind && way === 'prompt') way = 'queue'
     outbox.note(id, { said: message.message, going: way })
     if (way === 'answer') return answerQuestion(message.message)
     await resumeForSend()
@@ -1877,7 +1875,7 @@ export default function ChatView({
     setText('')
   }
   const send = async (chosen = null) => {
-    if (canWait && !chosen) return holdMessage()
+    if (canWait && chosen !== 'dismiss') return holdMessage()
     if (!(chosen === 'dismiss' ? canDeliver : canSend)) return
     try {
       readMessage(text, attached)
@@ -1911,7 +1909,7 @@ export default function ChatView({
   // On its way: shown where it will stand, until the chat itself shows it.
   const onItsWay = held.filter((message) => message.state !== 'failed' && message.going !== 'answer'
     && message.said !== '' && !(message.said != null && hasArrived(message, { timeline: chat.timeline, queue })))
-  const queues = (message) => message.going === 'queue' || (!message.going && message.id !== onItsWay[0].id)
+  const queues = (message) => message.going === 'queue' || (!message.going && message.way === 'queue' && (turnOpen || message.id !== onItsWay[0].id))
   const toQueue = onItsWay.filter(queues)
   const toChat = onItsWay.filter((message) => !queues(message))
 
@@ -2073,14 +2071,10 @@ export default function ChatView({
         : null,
     focused,
   )
-  // Steer (Ctrl+Enter): into the running turn now; with nothing running
-  // it is an ordinary send.
-  const steerNow = async () => {
-    if (!canSend) return false
-    if (delivery.steer !== 'steer') return send()
-    return send('steer')
-  }
-  useShortcut('steer', steerNow, focused)
+  useShortcut('steer', () => {
+    if (!canSend && !canWait) return false
+    return send('queue')
+  }, focused)
   // Keep the draft and queue unchanged if a picture can't be recovered
   // or the queued message already started on another device.
   const pullBack = (message) => {
@@ -2102,7 +2096,7 @@ export default function ChatView({
   // The row's Steer button says what it will do: steer, interrupt and
   // send (one process per prompt), or simply send when nothing runs.
   const steerButton = turnOpen ? (INTERRUPT_STEER.has(chat.harness) ? 'Interrupt + send' : 'Steer') : 'Send now'
-  const hintSteer = useHint('steer')
+  const hintQueue = useHint('steer')
   const hintModel = useHint('pick-model')
   const hintPermission = useHint('pick-permission')
 
@@ -2686,7 +2680,7 @@ export default function ChatView({
                     <button
                       type="button"
                       className="cv-queue-steer"
-                      title={blockingQuestion ? 'This message stays queued while the App waits for an answer' : hintSteer(steerLabel)}
+                      title={blockingQuestion ? 'This message stays queued while the App waits for an answer' : steerLabel}
                       disabled={!reachable || Boolean(blockingQuestion)}
                       onClick={() => control(() => steerQueued(chat.id, message.id))}
                     >
@@ -2750,7 +2744,7 @@ export default function ChatView({
                   return
                 }
                 // A phone's keyboard Enter is a new line; the send button sends.
-                // Ctrl/Cmd+Enter is Steer's (the keyboard catalog's).
+                // The keyboard catalog handles Ctrl/Cmd+Enter to queue.
                 if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !phone && !e.nativeEvent.isComposing) {
                   e.preventDefault()
                   send()
@@ -2767,9 +2761,9 @@ export default function ChatView({
                   ? bot && !pendingDecision && !turnOpen ? `Message ${bot.name}` : delivery.send === 'answer'
                     ? 'Type an answer' : delivery.send == null ? 'Choose an answer above'
                     : pendingDecision
-                    ? 'Decide above - or queue a message'
+                    ? 'Decide above - or send a message'
                     : turnOpen
-                      ? changesApp ? `Queue a message for ${runAppText}` : 'Queue a message'
+                      ? changesApp ? `Send a message to ${runAppText}` : 'Send a follow-up'
                       : 'Send a message'
                   : 'This chat never started. Start a new chat to try again.')
               }
@@ -2920,9 +2914,9 @@ export default function ChatView({
                 runAction={runAction}
                 showSend={showSend}
                 canSend={canSend || canWait}
-                sendLabel={canHold ? 'Send when it is back' : delivery.send === 'queue' ? 'Queue message' : delivery.send === 'answer' ? 'Send answer' : 'Send message'}
+                sendLabel={canHold ? 'Send when it is back' : delivery.send === 'steer' ? steerLabel : delivery.send === 'answer' ? 'Send answer' : 'Send message'}
                 sendHint={bound || (canHold ? `Goes when ${access === 'offline' ? blockedDevice : 'this device'} is back` : delivery.send === 'answer' ? 'Answer the question'
-                  : turnOpen ? `Queue (Enter) - ${hintSteer(steerLabel)}` : 'Send')}
+                  : delivery.send === 'steer' ? `${steerLabel} (Enter) - ${hintQueue('Queue')}` : 'Send')}
                 onSend={() => send()}
                 onInterrupt={interruptReply}
               />

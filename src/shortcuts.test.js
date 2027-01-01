@@ -43,6 +43,13 @@ const key = (code, mods = {}) => ({
   ...mods,
 })
 
+test('Ctrl+Enter queues from the composer and leaves plain Enter to the field', () => {
+  const combo = comboFromEvent(key('Enter', { ctrlKey: true }), false)
+  assert.equal(ACTIONS.find((action) => action.keys === combo)?.label, 'Queue message')
+  assert.equal(firesWhileTyping(combo), true)
+  assert.equal(firesWhileTyping('Enter'), false)
+})
+
 test('the default map has no two actions on one key', () => {
   const seen = new Map()
   for (const a of ACTIONS) {

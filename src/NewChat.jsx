@@ -1722,7 +1722,7 @@ function NewChatPage({
     },
     focused,
   )
-  // Steer with nothing running is an ordinary send: Ctrl+Enter starts the chat.
+  // With nothing running, Ctrl+Enter starts the chat.
   useShortcut(
     'steer',
     () => {

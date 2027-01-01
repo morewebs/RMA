@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chatSendActions } from './chat-send.js'
+import { chatSendActions, composerDelivery, followUpDelivery } from './chat-send.js'
+
+test('Enter steers and the queue shortcut waits, even before the status catches up', () => {
+  for (const status of ['working', 'running', 'waiting', 'idle']) {
+    const delivery = composerDelivery(status)
+    const behind = status === 'idle'
+    assert.equal(followUpDelivery(delivery, null, behind), 'steer')
+    assert.equal(followUpDelivery(delivery, 'queue', behind), 'queue')
+  }
+  for (const chosen of [null, 'queue']) {
+    assert.equal(followUpDelivery(composerDelivery('idle'), chosen, false), 'prompt')
+    assert.equal(followUpDelivery(composerDelivery('running', { takesText: true }), chosen, true), 'answer')
+    assert.equal(followUpDelivery(composerDelivery('running', { blocking: true }), chosen, true), null)
+  }
+})
 
 test('the send spot stops a live reply but makes room for a draft', () => {
   for (const status of ['starting', 'running', 'working', 'waiting']) {

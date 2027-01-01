@@ -59,7 +59,8 @@ export const ACTIONS = [
   // FeatureShortcuts in src/features/index.jsx.
   ...FEATURES.actions,
   { id: 'focus-composer', group: 'chat', label: 'Focus the composer', keys: 'Mod+L' },
-  { id: 'steer', group: 'chat', label: 'Steer', keys: 'Mod+Enter' },
+  // Keep the original shortcut ID so saved alternate-send bindings still work.
+  { id: 'steer', group: 'chat', label: 'Queue message', keys: 'Mod+Enter' },
   { id: 'interrupt', group: 'chat', label: 'Interrupt the turn', keys: 'Esc' },
   { id: 'stop', group: 'chat', label: 'Stop the session', keys: 'Mod+Shift+X' },
   { id: 'archive', group: 'chat', label: 'Archive the chat', keys: 'Mod+Shift+A', navigates: true },

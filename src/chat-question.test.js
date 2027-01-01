@@ -140,17 +140,17 @@ test('a message answers the open question, or waits; only an explicit choice clo
     ...decision.harness_request, openremote_nonblocking_question: true,
   } }
   const state = chat([{ type: 'decision.requested', decision: optional }])
-  assert.deepEqual(composerDelivery(state.status, { blocking: true, takesText: true }), { send: 'answer', steer: 'answer' })
-  assert.deepEqual(composerDelivery(state.status, { blocking: true, takesText: false }), { send: null, steer: null },
+  assert.deepEqual(composerDelivery(state.status, { blocking: true, takesText: true }), { send: 'answer', queue: 'answer' })
+  assert.deepEqual(composerDelivery(state.status, { blocking: true, takesText: false }), { send: null, queue: null },
     'a question that takes no text is never closed by Enter')
-  assert.deepEqual(composerDelivery('working', { blocking: false, takesText: false }), { send: 'queue', steer: 'steer' })
-  assert.deepEqual(composerDelivery('working', { blocking: false, takesText: true }), { send: 'answer', steer: 'answer' })
+  assert.deepEqual(composerDelivery('working', { blocking: false, takesText: false }), { send: 'steer', queue: 'queue' })
+  assert.deepEqual(composerDelivery('working', { blocking: false, takesText: true }), { send: 'answer', queue: 'answer' })
   foldEvents(state, [{ type: 'decision.retired', decision_id: 'choice' }, { type: 'session.status_changed', status: 'working' }])
   assert.equal(state.pendingDecisionId, 'optional')
   assert.equal(questionOutcome(state.timeline[0], chatQuestion(state.timeline[0])).label, 'Closed by the App')
   foldEvents(state, [{ type: 'decision.retired', decision_id: 'optional', by: 'person' }])
   assert.equal(questionOutcome(state.timeline[1], chatQuestion(state.timeline[1])).label, 'Dismissed by you')
-  assert.deepEqual(composerDelivery(state.status, null), { send: 'queue', steer: 'steer' })
+  assert.deepEqual(composerDelivery(state.status, null), { send: 'steer', queue: 'queue' })
 })
 
 test('answer draft lives outside the mounted card and clears per decision', () => {
