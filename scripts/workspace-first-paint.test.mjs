@@ -98,8 +98,8 @@ test('what the startup screen draws for real is what the app draws', () => {
   says('src/TitleBar.jsx', /<SidebarSimple weight="duotone"/)
   says('src/TitleBar.jsx', /<Layout size=\{18\}/)
   says('src/InfoBadge.jsx', /<Info size=\{16\} aria-hidden/)
-  for (const file of ['src/NewChat.jsx', 'src/web/ConsoleSkeleton.jsx']) says(file, />New chat<|'New chat'\}<\/h1>/)
-  draws('>New chat</span>')
+  assert.doesNotMatch(template, /startup-heading/)
+  assert.doesNotMatch(read('src/web/ConsoleSkeleton.jsx'), /nc-greeting/)
   says('src/NewChat.jsx', /: !unresolvedProject \? 'Home folder'/)
   says('src/workspace-boot.css', /\.startup-place::before \{ content: 'Home folder';/)
   says('src/NewChat.jsx', /<DotsThree size=\{18\} weight="bold"/)
@@ -152,17 +152,14 @@ test('the line on the box names the project that opens, or shows a bar, and neve
 test('the startup message box stands where New chat and a chat have theirs', () => {
   const css = read('src/workspace-boot.css')
   assert.match(css, /\.startup-composer \{\s*flex: none;\s*width: min\(740px, 100% - 72px\);\s*height: 98px;\s*margin-bottom: 32px;/)
-  assert.match(css, /\.startup-heading \{\s*position: absolute;\s*inset: 0 0 var\(--startup-foot\);/)
   assert.match(css, /--startup-foot: 168px;/)
-  // New chat's headline ends where the message box starts, whose resting height
-  // is that foot (the sum in the next test).
   assert.match(read('src/newchat.css'), /\n\.nc-welcome \{\s*flex: 1 1 0;\s*min-height: 0;[^}]*align-items: flex-end;/)
   assert.match(css, /\.startup-workspace \{ --startup-foot: 178px; \}/)
   assert.match(read('src/newchat.css'), /\.is-phone \{ --nc-rest: 178px; \}/)
   assert.match(read('src/chatview.css'), /--cv-gutter: 28px;\s*--cv-measure: 740px;/)
 })
 
-test('the slow-start words are measured from the same foot as the headline, never from the message box', () => {
+test('the slow-start words are measured from the reserved composer height, never from the message box', () => {
   const css = read('src/workspace-boot.css')
   const [, notice] = css.match(/\n\.startup-notice \{\s*(position: absolute;[^}]*)\}/)
   assert.match(notice, /inset: calc\(50% \+ \(var\(--startup-bar\) - var\(--startup-foot\)\) \/ 2 \+ 32px\) 20px auto/)

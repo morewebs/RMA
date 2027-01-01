@@ -2503,14 +2503,10 @@ function NewChatPage({
   return (
     <div ref={viewRef} className={`newchat${phone ? ' is-phone' : ''}`} data-home-state={mobileStatus?.kind}>
       {!mobileStatus && <div className="nc-backdrop" aria-hidden="true"><MarkOutline /></div>}
-      {/* The headline stands on the message box and shares its left edge, so the
-          two read as one thing. It has the space over a resting box, whatever
-          the box does, so nothing written or chosen there moves it. */}
       <div className="nc-welcome">
         {short && !mobileStatus ? <h1 className="nc-said">New chat</h1> : (
           <div className="nc-headline">
-            {/* A phone's header already says it. */}
-            <h1 className={phone && !mobileStatus ? 'nc-said' : 'nc-greeting'}>{mobileStatus?.title ?? 'New chat'}</h1>
+            <h1 className={mobileStatus ? 'nc-greeting' : 'nc-said'}>{mobileStatus?.title ?? 'New chat'}</h1>
             <div className="nc-beneath">
               {mobileStatus ? (
                 <div className="nc-mobile-guidance" role="status">

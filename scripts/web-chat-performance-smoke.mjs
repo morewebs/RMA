@@ -175,15 +175,13 @@ try {
       await send('Page.navigate', { url: `${url.href}?signed-in=${width}x${height}` })
       await waitFor(`location.search === '?signed-in=${width}x${height}' && window.release?.['device-registry'] && document.querySelector('.web-boot-title')`, 'workspace should open the link and preload its code', 180)
       assert.equal(await evaluate(assets), 2, 'returning account loads the workspace code and CSS')
-      const anchor = 'Array.from(document.querySelectorAll(".startup-heading, .startup-composer, .startup-brand")).filter((node) => node.getClientRects().length || !node.matches(".startup-heading")).map((node) => node.getBoundingClientRect().toJSON())'
+      const anchor = 'Array.from(document.querySelectorAll(".startup-composer, .startup-brand"), (node) => node.getBoundingClientRect().toJSON())'
       const before = await evaluate(anchor)
       assert.ok(before.every((item) => item.width > 0 && item.height > 0), 'entire workspace stays visible while React connects')
       await waitFor('document.querySelector(\'.startup-action-row[data-visible="true"]\')', 'show delayed recovery', 300)
-      assert.deepEqual(await evaluate(anchor), before, `${width}×${height}: delayed actions do not shift the mark or heading`)
+      assert.deepEqual(await evaluate(anchor), before, `${width}×${height}: delayed actions do not shift the mark or composer`)
 
       const bootComposer = await evaluate('document.querySelector(".startup-composer").getBoundingClientRect().toJSON()')
-      const headlineTop = (selector) => evaluate(`(() => { const range = document.createRange(); range.selectNodeContents(document.querySelector(${JSON.stringify(selector)})); return range.getBoundingClientRect().top })()`)
-      const bootHeadline = await headlineTop('.startup-heading')
       await evaluate(`(() => {
         const field = document.querySelector('[data-startup-draft]')
         field.focus()
@@ -204,12 +202,11 @@ try {
       for (const edge of ['left', 'width', 'bottom']) {
         assert.ok(Math.abs(bootComposer[edge] - liveComposer[edge]) < 1, `composer ${edge}: ${bootComposer[edge]} -> ${liveComposer[edge]}`)
       }
-      const liveHeadline = await headlineTop('.newchat h1')
-      assert.ok(Number.isFinite(bootHeadline) && Number.isFinite(liveHeadline), 'both startup and live headings render')
+      assert.ok(await evaluate('Boolean(document.querySelector(".newchat h1.nc-said"))'), 'the new chat heading is for screen readers only')
       assert.ok(await evaluate('Boolean(document.querySelector(\'[data-skeleton="projects"]\'))'), 'projects show a skeleton while pending')
       assert.ok(await evaluate('Boolean(document.querySelector(\'[data-skeleton="chats"]\'))'), 'history shows a skeleton while pending')
       await evaluate('document.fonts.ready.then(() => true)')
-      const composerAnchor = 'Array.from(document.querySelectorAll(".newchat h1, .newchat textarea, .nc-send"), (node) => node.getBoundingClientRect().toJSON())'
+      const composerAnchor = 'Array.from(document.querySelectorAll(".newchat textarea, .nc-send"), (node) => node.getBoundingClientRect().toJSON())'
       const composerBefore = await evaluate(composerAnchor)
       const chatListAnchor = 'document.querySelector(".sb-chats-title").getBoundingClientRect().toJSON()'
       const beforeProjects = await evaluate(chatListAnchor)

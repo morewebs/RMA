@@ -10,7 +10,7 @@
 /* The shapes' look and light are skeleton.css's. The whole placeholder is
    their field, so nothing inside it may be one. */
 .console-skeleton { position: relative; }
-.console-skeleton :is(.nc-above, .nc-headline, .nc-greeting, .nc-meta, .cv-box, .cv-foot, .cv-composer, .cv-scroll, .cv-thread, .cv-user, .ch) { position: static; }
+.console-skeleton :is(.nc-above, .nc-meta, .cv-box, .cv-foot, .cv-composer, .cv-scroll, .cv-thread, .cv-user, .ch) { position: static; }
 .console-skeleton-line { flex: 0 1 auto; }
 .console-skeleton-known { opacity: .6; }
 

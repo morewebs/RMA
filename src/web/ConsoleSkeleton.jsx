@@ -75,11 +75,7 @@ export function NewChatSkeleton({ phone = false, children }) {
   return (
     <div className={`newchat console-skeleton${phone ? ' is-phone' : ''}`} data-skeleton="new-chat">
       <Status>{children}</Status>
-      <div className="nc-welcome" aria-hidden="true">
-        <div className="nc-headline">
-          {!phone && <div className="nc-greeting"><span className="console-skeleton-known">New chat</span></div>}
-        </div>
-      </div>
+      <div className="nc-welcome" aria-hidden="true" />
       <div className="cv-composer" aria-hidden="true">
         <div className="nc-above">
           <span className="nc-meta">

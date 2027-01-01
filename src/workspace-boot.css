@@ -42,7 +42,7 @@
   --startup-quiet: var(--text-secondary, #b3b3b3);
   --startup-bar: var(--chrome-height, 36px);
   --startup-row: 30px;
-  /* The room New chat keeps under its headline: strip, message box, margin. */
+  /* Strip, message box and bottom margin. */
   --startup-foot: 168px;
   position: absolute;
   inset: 0;
@@ -172,21 +172,6 @@ html[data-boot='web'] .startup-phone-link { display: none; }
   align-items: center;
   overflow: hidden;
 }
-/* On the composer and at its left edge, as in New chat (newchat.css). */
-.startup-heading {
-  position: absolute;
-  inset: 0 0 var(--startup-foot);
-  display: flex;
-  align-items: flex-end;
-  width: min(740px, 100% - 72px);
-  margin-inline: auto;
-  padding: 0 15px 14px;
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 36px;
-  letter-spacing: -.02em;
-  white-space: nowrap;
-}
 .startup-folder { display: flex; align-items: center; gap: 7px; min-width: 0; margin-left: 11px; }
 html[data-boot-mode='cloud'] .startup-folder { margin-left: 29px; }
 /* No project opens in the home folder. Otherwise the name of the last one, or
@@ -275,7 +260,7 @@ html[data-boot-pane='none'] :is(.startup-sidebar, .startup-bar > :not(.startup-b
 
 /* One line of words with its buttons under it, in a box of fixed height, so
    neither moves the other or anything else as it arrives. It stands in the
-   open room under New chat's headline, measured from the same foot, so it
+   open room above the composer, measured from the same foot, so it
    stays clear of the message box wherever that goes. */
 .startup-notice {
   position: absolute;
@@ -331,10 +316,10 @@ html[data-boot-pane='none'] .startup-notice { left: 20px; }
 
 /* No light, no fades: bars in place at once when the wait is long enough. */
 @media (prefers-reduced-motion: reduce) {
-  :is(.startup-workspace .skeleton-shape, .startup-notice, .startup-heading) { animation-duration: 0s; }
+  :is(.startup-workspace .skeleton-shape, .startup-notice) { animation-duration: 0s; }
   :is(.startup-action-row, .startup-native-actions) { transition: none; }
 }
-html[data-reduce-motion] :is(.startup-workspace .skeleton-shape, .startup-notice, .startup-heading) { animation-duration: 0s; }
+html[data-reduce-motion] :is(.startup-workspace .skeleton-shape, .startup-notice) { animation-duration: 0s; }
 html[data-reduce-motion] :is(.startup-action-row, .startup-native-actions) { transition: none; }
 
 #ui-recovery .boot-drag-region { z-index: 2; }
@@ -357,7 +342,6 @@ html[data-reduce-motion] :is(.startup-action-row, .startup-native-actions) { tra
   html:not([data-boot='desktop']) .startup-brand { visibility: hidden; }
   html[data-boot='web'] .startup-home { padding-bottom: var(--safe-bottom); }
   /* The page's header says it. */
-  .startup-heading { display: none; }
   .startup-context { width: calc(100% - 24px); height: 48px; padding: 0 10px 4px; font-size: 13px; line-height: 16px; }
   .startup-composer { width: calc(100% - 24px); height: 102px; margin-bottom: 26px; padding: 20px 12px 8px; border-radius: 22px; }
   .startup-composer textarea { height: 24px; padding: 0 8px; font-size: 16px; line-height: 24px; }
@@ -401,12 +385,9 @@ html[data-reduce-motion] :is(.startup-action-row, .startup-native-actions) { tra
   .startup-bot-head > :is(.startup-bot-back, .startup-bot-more) { display: grid; width: 44px; height: 44px; }
   .startup-bot-head > .startup-face { margin-left: -2px; }
 }
-/* Too short for both: the words take the headline's place, which clears. */
 @media (max-height: 459px) {
   html:not([data-boot-pane]) .startup-notice { inset-block: calc(50% + (var(--startup-bar) - var(--startup-foot)) / 2 - 28px) auto; }
-  .startup-heading { animation: startup-clear 240ms linear 3000ms both; }
 }
-@keyframes startup-clear { to { opacity: 0; } }
 @media (max-width: 480px) {
   html[data-boot='desktop'] .startup-bar { grid-template-columns: auto minmax(0, 1fr) auto; padding-inline: 7px; }
   html[data-boot='desktop'] .startup-bar-left { gap: 14px; }

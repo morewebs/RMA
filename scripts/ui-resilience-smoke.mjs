@@ -487,7 +487,7 @@ try {
               return true
             }
             const list = document.querySelector('.startup-bots').getBoundingClientRect()
-            const drawn = [...document.querySelectorAll('.startup-bar, .startup-heading > *, .startup-context, .startup-composer, .startup-chat-head, .startup-bot-head, .startup-bots-head, .startup-bots-find, .startup-bot-row')].filter(seen)
+            const drawn = [...document.querySelectorAll('.startup-bar, .startup-context, .startup-composer, .startup-chat-head, .startup-bot-head, .startup-bots-head, .startup-bots-find, .startup-bot-row')].filter(seen)
             return [...document.querySelectorAll('.startup-notice .startup-note, .startup-notice button')].flatMap((el) => {
               const word = el.getBoundingClientRect()
               const out = word.left < 0 || word.right > innerWidth || word.top < 0 || word.bottom > innerHeight
@@ -606,7 +606,7 @@ try {
       }
 
       const model = "document.querySelector('.nc-foot [data-picker=model]')"
-      const toolbarPositions = `[...document.querySelectorAll('.nc-greeting, .nc-foot :is(.ca-attach, [data-picker], .nc-send)')]
+      const toolbarPositions = `[...document.querySelectorAll('.nc-foot :is(.ca-attach, [data-picker], .nc-send)')]
         .map(el => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round) })`
       for (const height of [620, 490]) {
         await resize(390, height)
@@ -619,11 +619,11 @@ try {
         await evalPage(`${model}.click()`)
         await wait(visible('.nc-menu.is-phone'))
         assert.equal(await evalPage(`${model}.getAttribute('aria-expanded')`), 'true')
-        assert.deepEqual(await evalPage(toolbarPositions), toolbar, 'Opening the model menu must not move the headline or the toolbar')
+        assert.deepEqual(await evalPage(toolbarPositions), toolbar, 'Opening the model menu must not move the toolbar')
         await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
         await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
         await wait("!document.querySelector('.nc-menu')")
-        assert.deepEqual(await evalPage(toolbarPositions), toolbar, 'Closing the model menu must not move the headline or the toolbar')
+        assert.deepEqual(await evalPage(toolbarPositions), toolbar, 'Closing the model menu must not move the toolbar')
       }
     } finally {
       await send('Emulation.clearDeviceMetricsOverride')
