@@ -26,7 +26,7 @@ test('a task is named by the App, then by its command', () => {
   assert.deepEqual(named, { id: 'a', title: 'Start the dev server', titleIsCommand: false, command: 'npm run dev', failed: false, forMs: 5000, output: 'ready', canStop: true })
   assert.equal(plain.title, 'npm test')
   assert.equal(plain.titleIsCommand, true)
-  assert.equal(plain.command, '')
+  assert.equal(plain.command, 'npm test')
   assert.equal(plain.canStop, false)
   assert.equal(bare.title, 'Background command')
   assert.equal(bare.titleIsCommand, false)
@@ -35,18 +35,17 @@ test('a task is named by the App, then by its command', () => {
   assert.equal(over.canStop, false, 'one that is over has nothing to stop')
 })
 
-test('long task labels preserve the difference after shared shell setup', () => {
-  const setup = 'cd Projects/RMA/RMA-app; ' + '$env:PREVIEW_OPTION="default"; '.repeat(7)
-  const commands = ['npm run dev -- --port 5186', 'node scripts/sidebar-browser-preview.mjs'].map((run) => setup + run)
-  const tasks = readTasks({ tasks: commands.map((command, index) => ({ id: String(index), command, state: 'running' })) })
+test('task labels skip simple shell setup while the inspector keeps the command', () => {
+  const launch = 'node scripts/sidebar-browser-preview.mjs'
+  const command = `cd 'Projects/RMA; Preview'; $env:PREVIEW_OPTION = "default; local"; ${launch}\nWrite-Output 'done'`
+  const [task] = readTasks({ tasks: [{ id: 'a', command, state: 'running' }] })
+  assert.equal(taskCommandLabel(task.title), launch)
+  assert.equal(task.command, command)
+  assert.equal(taskCommandLabel('cd preview && npm run dev'), 'npm run dev')
   assert.equal(taskCommandLabel('npm run dev'), 'npm run dev')
-  for (const [index, task] of tasks.entries()) {
-    assert.equal(task.title, commands[index], 'the unabridged label is still available')
-    const label = taskCommandLabel(task.title)
-    assert.match(label, /^cd Projects\/RMA\/RMA-app; … /)
-    assert.ok(label.endsWith(commands[index].slice(setup.length)))
-    assert.ok(label.length <= 112)
-  }
+  assert.equal(taskCommandLabel('cd preview;'), 'cd preview;')
+  assert.equal(taskCommandLabel('cd preview\\; npm run dev'), 'cd preview\\; npm run dev')
+  assert.equal(taskCommandLabel('$env:PORT = (Get-Port); npm run dev'), '$env:PORT = (Get-Port); npm run dev')
 })
 
 test('an answer that is no list shows nothing', () => {
@@ -104,9 +103,10 @@ test('the strip follows privacy mode and both reduced-motion switches', () => {
   assert.doesNotMatch(outside, /animation|transition/)
   for (const rule of css.matchAll(/^ {2}(html[^{]*)\{/gm)) assert.match(rule[1], /html:not\(\[data-reduce-motion\]\)/)
   const jsx = source('TaskStrip.jsx')
-  for (const part of ['task.title', 'task.command', 'task.output']) {
+  for (const part of ['task.title', 'preview']) {
     assert.match(jsx, new RegExp(`className="[^"]*\\bpv\\b[^"]*" title=\\{privacy \\? undefined : ${part.replace('.', '\\.')}\\}`), `${part} is veiled`)
   }
+  for (const part of ['task.command', 'output']) assert.ok(jsx.includes(`<code className="pv">{${part}}</code>`), `${part} details are veiled`)
 })
 
 test('a new prompt asks for the tasks too, for a turn that ended before its status was heard', () => {

@@ -2,25 +2,18 @@
 // strip above the message box shows them. The App decides what is in the
 // list; agents and workers never are. Pure: tested without a DOM.
 
-import { commandSummary } from './command-card.js'
+import { commandSummary, shellInner } from './command-card.js'
 
 export const SEEN_KEY = 'openremote-seen-failed-tasks'
 const SEEN_KEPT = 200
 
-// Long launch commands tend to start with the same directory and environment
-// setup. Keep the invocation and its last arguments visible as well.
+// Recognize literal setup steps at the start of a shell command. More complex
+// steps stay in the label; the inspector always keeps the complete command.
+const SETUP_WORD = /(?:'[^']*'|"(?:[^"\\`$]|\\[-\w.])*"|[-\w.:/~]+(?:\\[-\w.:/~]+)*)/.source
+const SETUP_PREFIX = new RegExp(`^(?:(?:cd ${SETUP_WORD}|\\$env:[\\w]+ *= *${SETUP_WORD}) *(?:;|&&) *)+`, 'i')
+
 export function taskCommandLabel(command) {
-  const chars = Array.from(command)
-  const head = 35
-  const tail = 74
-  if (chars.length <= head + tail + 3) return command
-  const tailAt = chars.length - tail
-  // Prefer gaps between words, but don't drop most of a long path or argument.
-  const headGap = chars.lastIndexOf(' ', head)
-  const tailGap = chars.indexOf(' ', tailAt)
-  const end = headGap >= head / 2 ? headGap : head
-  const start = chars[tailAt - 1] !== ' ' && tailGap >= 0 && tailGap - tailAt < tail / 2 ? tailGap + 1 : tailAt
-  return `${chars.slice(0, end).join('').trimEnd()} … ${chars.slice(start).join('').trimStart()}`
+  return command.replace(SETUP_PREFIX, '') || command
 }
 
 // The answer as rows, or null for one that is no list.
@@ -29,13 +22,14 @@ export function readTasks(answer) {
   return answer.tasks
     .filter((task) => typeof task?.id === 'string' && (task.state === 'running' || task.state === 'failed'))
     .map((task) => {
-      const command = commandSummary(task.command, Infinity)
+      const command = typeof task.command === 'string' ? shellInner(task.command).trim() : ''
+      const summary = commandSummary(task.command, Infinity)
       const title = typeof task.title === 'string' ? task.title.trim() : ''
       return {
         id: task.id,
-        title: title || command || 'Background command',
-        titleIsCommand: !title && Boolean(command),
-        command: title && command !== title ? command : '',
+        title: title || summary || 'Background command',
+        titleIsCommand: !title && Boolean(summary),
+        command,
         failed: task.state === 'failed',
         forMs: Number.isFinite(task.for_ms) ? Math.max(0, task.for_ms) : 0,
         output: typeof task.output === 'string' ? task.output : '',

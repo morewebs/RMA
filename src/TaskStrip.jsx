@@ -3,7 +3,7 @@
 // it, so the message box never moves.
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CaretUp, Circle, TerminalWindow, WarningCircle } from '@phosphor-icons/react'
+import { CaretRight, CaretUp, TerminalWindow, WarningCircle } from '@phosphor-icons/react'
 import MotionFold from './MotionFold.jsx'
 import { errorCopy } from './error-copy.js'
 import { useEscLayer } from './esc-layer.js'
@@ -13,11 +13,36 @@ import { roomAbove } from './room-above.js'
 import { elapsedLabel } from './step-words.js'
 import { useBack } from './use-back.js'
 import { useRunningTasks } from './use-running-tasks.js'
+import { animateMotion, motionAllowed } from './workspace-motion.js'
 import './task-strip.css'
 
-function TaskRow({ task, readAt, now, canAct, onStop }) {
+function TaskOutput({ output }) {
+  const ref = useRef(null)
+  useLayoutEffect(() => {
+    const box = ref.current
+    const line = box.firstElementChild
+    let height = line.offsetHeight
+    let movement
+    const watch = new ResizeObserver(() => {
+      const next = line.offsetHeight
+      if (next === height) return
+      const from = movement?.playState === 'running' ? box.getBoundingClientRect().height : height
+      height = next
+      movement?.cancel()
+      if (motionAllowed()) movement = animateMotion(box, [{ height: `${from}px` }, { height: `${next}px` }], {
+        duration: 160, easing: 'ease-out',
+      })
+    })
+    watch.observe(line)
+    return () => { watch.disconnect(); movement?.cancel() }
+  }, [])
+  return <dd className="ts-detail-output" ref={ref}><span>{output ? <code className="pv">{output}</code> : 'No output yet'}</span></dd>
+}
+
+function TaskRow({ task, expanded, onInspect, readAt, now, canAct, onStop }) {
   const [stopping, setStopping] = useState(false)
   const [problem, setProblem] = useState(null)
+  const id = useId()
   // The blur does not reach a tooltip.
   const privacy = usePrivacyMode()
   const stop = async () => {
@@ -31,26 +56,36 @@ function TaskRow({ task, readAt, now, canAct, onStop }) {
     }
   }
   const time = elapsedLabel(ranFor(task, readAt, now))
+  const name = task.titleIsCommand ? taskCommandLabel(task.title) : task.title
+  const preview = task.output || (!task.titleIsCommand && task.command !== name ? task.command : '')
   return (
     <li className="ts-row" data-failed={task.failed || undefined}>
-      <span className="ts-name pv" title={privacy ? undefined : task.title} data-command={task.titleIsCommand || undefined}>
-        {task.titleIsCommand ? taskCommandLabel(task.title) : task.title}
-      </span>
-      {task.command && <code className="ts-command pv" title={privacy ? undefined : task.command}>{taskCommandLabel(task.command)}</code>}
-      <code className="ts-output pv" title={privacy ? undefined : task.output}>{task.output}</code>
-      <div className="ts-meta">
-        <span className="ts-state">
-          {task.failed ? <WarningCircle size={14} aria-hidden="true" /> : <Circle size={8} weight="fill" aria-hidden="true" />}
-          {task.failed ? 'Failed' : 'Running'}
-        </span>
-        <span aria-hidden="true">·</span>
-        <span className="ts-time">{time}</span>
+      <div className="ts-row-bar">
+        <button type="button" className="ts-inspect" aria-expanded={expanded} aria-controls={`${id}-details`}
+          aria-labelledby={`${id}-name`} aria-describedby={`${id}-state`} onClick={onInspect}>
+          <CaretRight className="ts-disclosure" size={12} aria-hidden="true" />
+          <span className="ts-name pv" title={privacy ? undefined : task.title} id={`${id}-name`} data-command={task.titleIsCommand || undefined}>{name}</span>
+          <span className="ts-time" id={`${id}-state`}>
+            {task.failed && <WarningCircle size={13} aria-hidden="true" />}
+            {task.failed ? `Failed · ${time}` : time}
+          </span>
+          <code className="ts-preview pv" title={privacy ? undefined : preview}>{preview}</code>
+        </button>
         {task.canStop && (
           <button type="button" className="ts-stop" disabled={stopping || !canAct} onClick={stop} aria-label="Stop this task">
             {stopping ? 'Stopping' : 'Stop'}
           </button>
         )}
       </div>
+      <MotionFold open={expanded} id={`${id}-details`}>
+        <dl className="ts-details">
+          {task.command && <div><dt>Command</dt><dd><code className="pv">{task.command}</code></dd></div>}
+          <div>
+            <dt>Latest output</dt>
+            <TaskOutput output={task.output} />
+          </div>
+        </dl>
+      </MotionFold>
       {problem && <p className="ts-problem" role="alert">{problem}</p>}
     </li>
   )
@@ -58,6 +93,7 @@ function TaskRow({ task, readAt, now, canAct, onStop }) {
 
 function TaskList({ id, tasks, readAt, canAct, onStop, onClose, stripRef }) {
   const ref = useRef(null)
+  const [inspected, setInspected] = useState(null)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 1000)
@@ -77,10 +113,11 @@ function TaskList({ id, tasks, readAt, canAct, onStop, onClose, stripRef }) {
     return () => window.removeEventListener('pointerdown', outside)
   }, [onClose, stripRef])
   return (
-    <div className="ts-list" id={id} ref={ref} role="group" aria-labelledby={`${id}-title`}>
-      <h2 className="ts-heading" id={`${id}-title`}>Background tasks</h2>
+    <div className="ts-list" id={id} ref={ref} role="group" aria-label="Background tasks">
       <ul>
-        {tasks.map((task) => <TaskRow key={task.id} task={task} readAt={readAt} now={Math.max(now, readAt)} canAct={canAct} onStop={onStop} />)}
+        {tasks.map((task) => <TaskRow key={task.id} task={task} readAt={readAt} now={Math.max(now, readAt)}
+          expanded={inspected === task.id} onInspect={() => setInspected((current) => current === task.id ? null : task.id)}
+          canAct={canAct} onStop={onStop} />)}
       </ul>
     </div>
   )
