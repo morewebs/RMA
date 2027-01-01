@@ -13,6 +13,7 @@ import {
   X,
 } from '@phosphor-icons/react'
 import { HarnessMark } from './brand-marks.jsx'
+import { nativeAcp } from './harness-names.js'
 import { useDialog } from './dialog-focus.js'
 import { usePhoneLayout } from './phone-layout.js'
 import { useBack } from './use-back.js'
@@ -149,7 +150,7 @@ export default function AcpManagerSection({
 
   const configuredIds = useMemo(() => new Set(configs.map((entry) => entry.id)), [configs])
   const availablePresets = useMemo(
-    () => ACP_PRESETS.filter((preset) => !configuredIds.has(preset.id)),
+    () => ACP_PRESETS.filter((preset) => !configuredIds.has(preset.id) && !nativeAcp(preset.id)),
     [configuredIds],
   )
   const exportedJson = useMemo(() => exportAcpConfigJson(configs, { wrapped: true }), [configs])
@@ -232,6 +233,11 @@ export default function AcpManagerSection({
     )
     if (!checked.ok) {
       setFieldErrors(checked.errors)
+      return
+    }
+
+    if (checked.config.id !== editingId && nativeAcp(checked.config.id)) {
+      setFieldErrors({ id: 'This App is already built in. Choose a different ID for a custom command.' })
       return
     }
 
@@ -566,7 +572,7 @@ export default function AcpManagerSection({
                 setImportError(null)
                 setImportDraft(e.target.value)
               }}
-              placeholder='[{"id": "cursor-agent", "label": "Cursor Agent", "command": "cursor-agent", "args": ["acp"]}]'
+              placeholder='[{"id": "my-cursor", "label": "Cursor Agent", "command": "cursor-agent", "args": ["acp"]}]'
               spellCheck={false}
             />
           </label>

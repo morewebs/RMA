@@ -10,7 +10,7 @@
 <h1 align="center">One workspace for all your coding agents.</h1>
 
 <p align="center">
-  RMA is the open-source, end-to-end encrypted workspace and remote control for your AI coding agents. Run Claude Code, Codex, OpenCode, Pi Agent, Grok Build, Antigravity, Kilo Code, Muse Code (beta), Freehand (beta), or any ACP or plugin agent on your own machines, steer them from desktop, browser, Android or opt-in Cloud MCP, and manage your team in one place. Free under MPL-2.0 on every machine you own.
+  RMA is the open-source, end-to-end encrypted workspace and remote control for your AI coding agents. Run any of 21 built-in Apps or your own ACP or plugin agent on your own machines, steer them from desktop, browser, Android or opt-in Cloud MCP, and manage your team in one place. Free under MPL-2.0 on every machine you own.
 </p>
 
 <h3 align="center">Claude delegates. Codex reports. You approve.</h3>
@@ -158,7 +158,9 @@ Claude Code, Codex and OpenCode chats get RMA's team tools over MCP, with delega
 
 ## Works with
 
-**9 built-in Apps:** Claude Code, Codex, Grok Build, Pi Agent, OpenCode, Antigravity, Kilo Code, Muse Code (beta) and Freehand (beta). Add any ACP agent or a [plugin App](docs/harness-plugins.md). Missing one? RMA installs it with the vendor's own installer.
+**21 built-in Apps:** Claude Code, Codex, Grok Build, Pi Agent, OpenCode, Antigravity, Kilo Code, Muse Code (beta), Freehand (beta), Gemini CLI, Auggie, Qwen Code, Kimi Code, Kiro CLI, Devin CLI, GitHub Copilot, Cursor Agent, FX, Factory Droid, CodeBuddy Code and Goose.
+
+Open **Settings > Apps** to install an App where the vendor offers an installer for your platform. For Apps that handle sign-in in the terminal, run the command shown there once on the machine that will run your chats. RMA discovers the CLI and starts it directly. No extra plugin or custom configuration is required. You can also add another ACP agent or a [plugin App](docs/harness-plugins.md).
 
 **ACP presets:** Cursor Agent, GitHub Copilot and Hermes.
 

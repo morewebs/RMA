@@ -2772,7 +2772,12 @@ where
     // swapped in live: it waits for an install from Plugins, where the
     // review shows it. A copy that would not pass is refused for the same
     // reason - the last copy stays, and the note says what happened.
-    let harness_ids: Vec<String> = HARNESS_IDS.iter().map(|id| id.to_string()).collect();
+    let harness_ids: Vec<String> = HARNESS_IDS
+        .iter()
+        .copied()
+        .chain(openremote_acp::apps::APPS.iter().map(|app| app.id))
+        .map(String::from)
+        .collect();
     let fresh_manifest = match read_manifest(&fresh, &harness_ids) {
         Ok(manifest) => manifest,
         Err(e) => {

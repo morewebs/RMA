@@ -13,6 +13,15 @@ const spec = (harnessId, extra = {}) => ({
   ...extra,
 })
 
+test('native ACP Apps do not claim a verified login from an installed binary', () => {
+  const [kiro, gemini] = harnessRows(cap([{ id: 'kiro', available: true }, { id: 'gemini', available: false }]),
+    [spec('gemini', { note: 'Requires npm.' })])
+  assert.equal(kiro.terminalSetup, 'kiro-cli')
+  assert.equal(kiro.statusLabel, 'Installed')
+  assert.equal(gemini.action, 'install')
+  assert.equal(gemini.detail, 'Requires npm.')
+})
+
 test('installed Kilo distinguishes a CLI install from provider setup', () => {
   const [row] = harnessRows(cap([{ id: 'kilo', available: true }]), [])
   assert.equal(row.statusLabel, 'Installed')

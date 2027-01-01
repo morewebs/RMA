@@ -30,13 +30,14 @@ fn main() {
         .expect("tokio runtime");
 
     runtime.block_on(async {
+        test_builtin_app_transports().await;
         test_real_stdio_session_lifecycle().await;
         test_handshake_crash_surfaces_stderr_promptly().await;
         test_an_account_wins_over_every_other_credential().await;
         test_an_app_the_person_added_refuses_an_account().await;
     });
 
-    println!("stdio_process: 4 passed, 0 failed");
+    println!("stdio_process: 5 passed, 0 failed");
 }
 
 fn write_stdout(value: &Value) {
@@ -217,6 +218,46 @@ async fn next_non_stderr(rx: &mut tokio::sync::mpsc::Receiver<DriverEvent>) -> D
     })
     .await
     .expect("timed out waiting for driver event")
+}
+
+async fn test_builtin_app_transports() {
+    let exe = std::env::current_exe().unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    for app in openremote_acp::apps::APPS {
+        let mut config = app.config();
+        config.env.insert(MOCK_ENV_KEY.into(), "serve".into());
+        let opts = SpawnOptions {
+            cwd: temp.path().to_path_buf(),
+            ..Default::default()
+        };
+        let (mut driver, mut rx) = Driver::spawn(&config, &app.resolve(Some(&exe)), opts)
+            .await
+            .unwrap_or_else(|err| panic!("{}: {err}", app.id));
+        assert!(matches!(
+            next_non_stderr(&mut rx).await,
+            DriverEvent::Initialized { .. }
+        ));
+        driver
+            .send_prompt(&Prompt::text("wait-for-cancel"))
+            .await
+            .unwrap();
+        assert!(
+            matches!(next_non_stderr(&mut rx).await, DriverEvent::TextDelta { ref text } if text == "working...")
+        );
+        driver.interrupt().await.unwrap();
+        assert!(matches!(
+            next_non_stderr(&mut rx).await,
+            DriverEvent::AssistantText { .. }
+        ));
+        assert!(matches!(
+            next_non_stderr(&mut rx).await,
+            DriverEvent::TurnCompleted {
+                coarse: TurnOutcome::Interrupted,
+                ..
+            }
+        ));
+        driver.shutdown().await.unwrap();
+    }
 }
 
 async fn test_real_stdio_session_lifecycle() {

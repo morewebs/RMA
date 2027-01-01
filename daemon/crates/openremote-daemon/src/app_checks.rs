@@ -317,6 +317,7 @@ pub struct Found {
     /// Whether to boot WSL to look: only when the user asked for Freehand.
     pub(crate) start_wsl: bool,
     pub(crate) plugins: Vec<HarnessSpec>,
+    pub(crate) built_in_acp: Vec<crate::registry::AcpBackend>,
     pub(crate) acp: Vec<FoundAcp>,
 }
 
@@ -328,6 +329,30 @@ impl Found {
         codex_choice: Option<CodexKind>,
     ) -> Self {
         let forced = |id: &str| overrides.get(id).map(PathBuf::as_path);
+        // An earlier preset may have a pinned executable or environment.
+        // Retain it, but never treat a different launch as the vendor App.
+        let built_in_acp: Vec<_> = openremote_acp::apps::APPS
+            .iter()
+            .filter_map(|app| {
+                let saved = acp.iter().find(|config| config.id == app.id);
+                if saved.is_some_and(|config| !config.is_known_app() || config.validate().is_err())
+                {
+                    return None;
+                }
+                let mut config = app.config();
+                let mut path = forced(app.id);
+                if let Some(saved) = saved {
+                    config.env.clone_from(&saved.env);
+                    if Path::new(&saved.command).is_absolute() {
+                        path = path.or(Some(Path::new(&saved.command)));
+                    }
+                }
+                Some(crate::registry::AcpBackend {
+                    config,
+                    resolution: app.resolve(path),
+                })
+            })
+            .collect();
         let freehand = crate::freehand::resolve(forced(crate::freehand::ID));
         let wsl = (!freehand.is_available() && forced(crate::freehand::ID).is_none())
             .then(crate::freehand::wsl)
@@ -360,6 +385,7 @@ impl Found {
                 .iter()
                 .filter(|config| {
                     ![crate::kilo::ID, crate::freehand::ID, "muse"].contains(&config.id.as_str())
+                        && !built_in_acp.iter().any(|app| app.config.id == config.id)
                 })
                 .map(|config| {
                     let valid = config.validate().map_err(|err| err.to_string());
@@ -374,6 +400,7 @@ impl Found {
                     }
                 })
                 .collect(),
+            built_in_acp,
             overrides: overrides.clone(),
         }
     }
@@ -539,6 +566,12 @@ fn asks(found: &Found) -> Vec<Ask<'_>> {
             asks.push((id, Box::pin(ask_program(id, resolution, fixture))));
         }
     }
+    for app in &found.built_in_acp {
+        let id = app.config.id.as_str();
+        if app.resolution.is_available() && !found.is_fixture(id) {
+            asks.push((id, Box::pin(ask_program(id, &app.resolution, false))));
+        }
+    }
     for codex in &found.codex_installs {
         // One that was refused is tried again here, so that it comes back by
         // itself once the system lets it start.
@@ -572,7 +605,7 @@ fn asks(found: &Found) -> Vec<Ask<'_>> {
     asks
 }
 
-async fn ask_program(id: &'static str, resolution: &Resolution, fixture: bool) -> Learned {
+async fn ask_program(id: &str, resolution: &Resolution, fixture: bool) -> Learned {
     let mut facts = AppFacts {
         program: program(resolution),
         ..AppFacts::default()
@@ -827,6 +860,7 @@ mod tests {
             wsl: wsl.then(|| PathBuf::from("wsl.exe")),
             start_wsl: false,
             plugins: Vec::new(),
+            built_in_acp: Vec::new(),
             acp: Vec::new(),
         }
     }

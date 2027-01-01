@@ -22,6 +22,7 @@
 import { useId, useState } from 'react'
 import { siClaudecode, siMeta, siOpencode } from 'simple-icons'
 import codexUrl from './assets/codex.png'
+import { ACP_MARKS } from './acp-marks.jsx'
 import { useHarnessIcon } from './harness-icons.js'
 
 // simple-icons dropped the OpenAI mark in v12; this is their last
@@ -239,6 +240,9 @@ export function HarnessMark({ harness, size = 14 }) {
   // hasOwn, not a plain lookup: a harness id is an arbitrary word, and one
   // like "constructor" would otherwise resolve to Object's own member.
   const mark = Object.hasOwn(MARKS, harness) ? MARKS[harness] : null
+  if (Object.hasOwn(ACP_MARKS, harness)) {
+    return <span className="brand-mark-box" style={{ width: size, height: size }}>{ACP_MARKS[harness]}</span>
+  }
   if (!mark) return <MonogramMark harness={harness} size={size} />
   return (
     <span

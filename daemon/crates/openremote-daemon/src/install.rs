@@ -139,6 +139,9 @@ const OFFICIAL_COMMANDS: &[(&str, &str, &str)] = &[
 /// The install for one harness on one platform. `avx2` picks the baseline
 /// Windows build on x64 CPUs without it, the same choice the Unix scripts make.
 pub fn recipe_for(harness_id: &str, os: Os, arch: Arch, avx2: bool) -> Option<Recipe> {
+    if let Some(app) = openremote_acp::apps::find(harness_id) {
+        return acp_recipe(app, os);
+    }
     let (_, unix, windows) = OFFICIAL_COMMANDS
         .iter()
         .find(|(id, _, _)| *id == harness_id)?;
@@ -189,6 +192,38 @@ pub fn recipe_for(harness_id: &str, os: Os, arch: Arch, avx2: bool) -> Option<Re
     })
 }
 
+/// The installers run only after confirmation and never start an interactive setup.
+fn acp_recipe(app: &openremote_acp::apps::App, os: Os) -> Option<Recipe> {
+    let windows = os == Os::Windows;
+    let command = if let Some(package) = app.npm {
+        let npm = if windows { "npm.cmd" } else { "npm" };
+        format!("{npm} install -g {package}")
+    } else {
+        match (app.id, windows) {
+            ("kimi", false) => "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
+            ("kimi", true) => "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
+            ("kiro", false) => "curl -fsSL https://cli.kiro.dev/install | bash",
+            ("kiro", true) => "irm https://cli.kiro.dev/install.ps1 | iex",
+            ("devin", false) => "curl -fsSL https://cli.devin.ai/install.sh | bash",
+            ("devin", true) => "irm https://static.devin.ai/cli/setup.ps1 | iex",
+            ("cursor-agent", false) => "curl -fsSL https://cursor.com/install | bash",
+            ("cursor-agent", true) => "irm 'https://cursor.com/install?win32=true' | iex",
+            ("fx", false) => "curl -fsSL https://fx.sh/setup.sh | bash",
+            ("droid", false) => "curl -fsSL https://app.factory.ai/cli | bash",
+            ("droid", true) => "irm https://app.factory.ai/cli/windows | iex",
+            ("goose", false) => "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash",
+            ("goose", true) => "$env:CONFIGURE='false'; irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 | iex",
+            _ => return None,
+        }.to_string()
+    };
+    Some(Recipe {
+        script: command.clone(),
+        command,
+        source: OFFICIAL,
+        note: app.npm.map(|_| "Requires Node.js and npm on this machine."),
+    })
+}
+
 /// The command shown for a harness on this machine.
 pub fn command_for(harness_id: &str) -> Option<String> {
     recipe_for(harness_id, this_os(), this_arch()?, avx2()).map(|r| r.command)
@@ -213,6 +248,12 @@ fn installable_for(
 ) -> Vec<InstallSpec> {
     HARNESSES
         .iter()
+        .copied()
+        .chain(
+            openremote_acp::apps::APPS
+                .iter()
+                .map(|app| (app.id, app.name)),
+        )
         .filter(|(id, _)| !installed.iter().any(|i| i == id))
         .filter_map(|(id, name)| {
             let recipe = recipe_for(id, os, arch, avx2)?;
@@ -223,7 +264,7 @@ fn installable_for(
                 command: recipe.command,
                 source: recipe.source.to_string(),
                 note: recipe.note.map(String::from),
-                needs_runtime: *id == "pi" && !node_ready,
+                needs_runtime: id == "pi" && !node_ready,
             })
         })
         .collect()
@@ -485,6 +526,11 @@ pub async fn install_with(
             }
         }
     }
+    if openremote_acp::apps::find(harness_id).is_some() {
+        if let Some(path) = openremote_harness::paths::search_path() {
+            cmd.env("PATH", path);
+        }
+    }
     detach(&mut cmd);
     let run = cmd
         .stdin(std::process::Stdio::null())
@@ -661,6 +707,24 @@ mod tests {
     }
 
     #[test]
+    fn acp_install_commands_match_platform_support() {
+        for app in openremote_acp::apps::APPS {
+            for os in [Os::Windows, Os::Linux, Os::Macos] {
+                let recipe = recipe_for(app.id, os, Arch::X64, true);
+                if app.id == "fx" && os == Os::Windows {
+                    assert!(recipe.is_none());
+                    continue;
+                }
+                let recipe = recipe.unwrap();
+                assert_eq!(recipe.script, recipe.command);
+                if let Some(package) = app.npm {
+                    assert!(recipe.command.ends_with(package));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_commands_are_the_owners_own() {
         let unix = |id| recipe_for(id, Os::Linux, Arch::X64, true).unwrap();
         let win = |id| recipe_for(id, Os::Windows, Arch::X64, true).unwrap();
@@ -745,15 +809,17 @@ mod tests {
             false,
         );
         let ids: Vec<&str> = rows.iter().map(|r| r.harness_id.as_str()).collect();
-        assert_eq!(
-            ids,
-            ["codex", "pi", "opencode", "agy", "kilo", "muse", "freehand"]
-        );
+        let expected: Vec<_> = ALL
+            .into_iter()
+            .filter(|id| !matches!(*id, "claude" | "grok"))
+            .chain(openremote_acp::apps::APPS.iter().map(|app| app.id))
+            .collect();
+        assert_eq!(ids, expected);
         for row in &rows {
             assert_eq!(row.needs_runtime, row.harness_id == "pi");
         }
         let ready = installable_for(&[], Os::Linux, Arch::X64, true, true);
-        assert_eq!(ready.len(), ALL.len());
+        assert_eq!(ready.len(), ALL.len() + openremote_acp::apps::APPS.len());
         assert!(ready.iter().all(|r| !r.needs_runtime));
     }
 

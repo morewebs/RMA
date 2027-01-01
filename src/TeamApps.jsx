@@ -3,13 +3,12 @@ import PickerMenu from './PickerMenu.jsx'
 import { useId, useRef, useState } from 'react'
 import { ArrowSquareOut, CaretDown, DotsThree, PencilSimple, Trash, X } from '@phosphor-icons/react'
 import { HarnessMark } from './brand-marks.jsx'
-import { appTag, harnessLabel } from './harness-names.js'
+import { appTag, harnessLabel, BUILT_IN_APPS } from './harness-names.js'
 import { openExternal } from './platform.js'
 import { seg } from './shape.js'
 import { APP_METHODS, guideRows, methodName, methodsFor, safeLink, stateWords } from './cloud-teams.js'
 import { useTeamAction } from './use-team.js'
 
-const BUILT_IN = ['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'kilo', 'muse', 'freehand']
 const ACTION = { ready: 'Manage', 'signed-out': 'Sign in', missing: 'Install' }
 
 function hostOf(url) {
@@ -33,7 +32,7 @@ function appState(app) {
 
 function GuideEditor({ guide, taken, harnesses, pending, onSave, onCancel }) {
   const id = useId()
-  const apps = [...new Set([...BUILT_IN, ...(harnesses ?? []).map((row) => row.id)])]
+  const apps = [...new Set([...BUILT_IN_APPS, ...(harnesses ?? []).map((row) => row.id)])]
     .filter((app) => app === guide?.app || !taken.has(app))
   const [app, setApp] = useState(guide?.app ?? apps[0] ?? 'claude')
   const [method, setMethod] = useState(guide?.method ?? methodsFor(guide?.app ?? apps[0])[0])

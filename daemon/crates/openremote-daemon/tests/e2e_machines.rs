@@ -287,6 +287,11 @@ async fn kilo_is_a_builtin_installable_app_without_an_acp_config() {
 }
 
 #[tokio::test]
+async fn gemini_is_a_builtin_installable_app_without_an_acp_config() {
+    check_install_materializes("gemini", "Gemini CLI", "@google/gemini-cli").await;
+}
+
+#[tokio::test]
 async fn muse_is_a_builtin_installable_app() {
     check_install_materializes("muse", "Muse Code", "https://dev.meta.ai/install.").await;
 }
@@ -316,6 +321,14 @@ async fn check_install_materializes(id: &str, name: &str, source: &str) {
         (
             "OPENREMOTE_KILO_PATH",
             if id == "kilo" {
+                staged.display().to_string()
+            } else {
+                fixture_str.clone()
+            },
+        ),
+        (
+            "OPENREMOTE_GEMINI_PATH",
+            if id == "gemini" {
                 staged.display().to_string()
             } else {
                 fixture_str.clone()

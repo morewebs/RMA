@@ -6,7 +6,7 @@
 // Install button.
 
 import { accountSupport } from './app-accounts.js'
-import { harnessLabel } from './harness-names.js'
+import { harnessLabel, nativeAcp } from './harness-names.js'
 
 // The harnesses whose own login command or OAuth flow the daemon can drive -
 // the rest sign in through their own setup.
@@ -107,7 +107,7 @@ export function harnessRows(capabilities, installable) {
       const chatGptSignIn = CHATGPT_SIGNIN_HARNESSES.has(h.id)
       const nativeSettings = NATIVE_SETTINGS_HARNESSES.has(h.id)
       const usingApiKey = h.using_api_key && h.signed_in !== true
-      const needsProviderSetup = h.id === 'kilo' && h.signed_in == null
+      const needsProviderSetup = (h.id === 'kilo' || nativeAcp(h.id)) && h.signed_in == null
       const defaultSignin = usingApiKey ? 'Using API key' : signedOut ? 'Not signed in' : needsProviderSetup ? 'Installed' : 'Ready'
       const accounts = accountSupport(h)
       return {
@@ -129,6 +129,7 @@ export function harnessRows(capabilities, installable) {
         chatGptSignIn,
         nativeSettings,
         providerSetup: h.id === 'kilo',
+        terminalSetup: nativeAcp(h.id) && !h.signed_in ? (h.id === 'kiro' ? 'kiro-cli' : h.id) : null,
         // On or off where the App can suggest the next message, else null.
         suggestions: h.prompt_suggestions ?? null,
         // Which Codex it is, where there is more than one to choose from.
@@ -152,7 +153,7 @@ export function harnessRows(capabilities, installable) {
         ready: false,
         installing: spec.installing === true,
         installCommand: spec.command,
-        detail: problem,
+        detail: problem ?? spec.note ?? null,
         detailKind: 'note',
         // A harness that needs a runtime set up first waits for the
         // human's go-ahead; the daemon refuses it otherwise.

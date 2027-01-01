@@ -244,6 +244,11 @@ impl Driver {
         if !config.is_known_app() {
             opts.refuse_account()?;
         }
+        // Devin ignores ACP server descriptors and takes MCP configuration
+        // from its own settings instead. Do not send unused launch details.
+        if config.id == "devin" && config.is_known_app() {
+            opts.mcp_servers.clear();
+        }
         let connection = opts
             .endpoint
             .take()

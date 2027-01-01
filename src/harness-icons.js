@@ -4,8 +4,9 @@
 // as inline markup, so nothing inside an SVG can run.
 
 import { useSyncExternalStore } from 'react'
+import { BUILT_IN_APPS } from './harness-names.js'
 
-const BUILT_IN = new Set(['claude', 'codex', 'grok', 'pi', 'opencode', 'agy', 'muse'])
+const BUILT_IN = new Set(BUILT_IN_APPS)
 const IMAGE = /^data:image\/(svg\+xml|png);base64,/
 
 // source -> { remote, icons: Map<id, data URL> }

@@ -882,6 +882,9 @@ function AppDetails({
         {said && <p className="dv-apps-account-help" role="status">{said}</p>}
         {note && <p className="dv-apps-account-help">{note}</p>}
         {noAccounts && <p className="dv-apps-account-help">{noAccounts}</p>}
+        {row.terminalSetup && <p className="dv-apps-account-help">
+          Run <code>{row.terminalSetup}</code> in a terminal on this machine to set up the App or sign in. RMA uses that setup.
+        </p>}
         {row.providerSetup && <p className="dv-apps-account-help">{providerSetup}</p>}
       </> : (
         <div className="dv-apps-overview">

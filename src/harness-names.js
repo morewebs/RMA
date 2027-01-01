@@ -2,6 +2,25 @@
 // ids are stable; display names are the harnesses' own spellings. Each
 // harness's real brand mark lives in brand-marks.jsx.
 
+// These Apps speak ACP natively. Keep their names available even when a
+// synced chat's machine is offline.
+const ACP_NAMES = {
+  gemini: 'Gemini CLI',
+  auggie: 'Auggie',
+  qwen: 'Qwen Code',
+  kimi: 'Kimi Code',
+  kiro: 'Kiro CLI',
+  devin: 'Devin CLI',
+  copilot: 'GitHub Copilot',
+  'cursor-agent': 'Cursor Agent',
+  fx: 'FX',
+  droid: 'Factory Droid',
+  codebuddy: 'CodeBuddy Code',
+  goose: 'Goose',
+}
+
+export const nativeAcp = (id) => Object.hasOwn(ACP_NAMES, id)
+
 const NAMES = {
   claude: 'Claude Code',
   codex: 'Codex',
@@ -12,7 +31,10 @@ const NAMES = {
   kilo: 'Kilo Code',
   muse: 'Muse Code',
   freehand: 'Freehand',
+  ...ACP_NAMES,
 }
+
+export const BUILT_IN_APPS = Object.freeze(Object.keys(NAMES))
 
 // Apps RMA runs but does not call finished yet. Freehand has no Windows version
 // of its own, so RMA runs it through WSL there: it leaves this list when

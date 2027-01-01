@@ -800,6 +800,13 @@ fn honors(id: &str, version: Option<&str>) -> openremote_core::HarnessHonors {
             effort: true,
             ..acp_honors()
         },
+        _ if openremote_acp::apps::find(id).is_some() => openremote_core::HarnessHonors {
+            // The driver also checks promptCapabilities.image at session start.
+            attachments: id != "cursor-agent",
+            // Devin does not consume session/new MCP descriptors.
+            mcp: id != "devin",
+            ..Default::default()
+        },
         crate::freehand::ID => openremote_core::HarnessHonors {
             effort: true,
             fast: false,
@@ -1083,6 +1090,19 @@ impl HarnessRegistry {
                 backend: freehand
                     .is_available()
                     .then_some(Backend::Freehand(freehand)),
+            });
+        }
+        for app in &found.built_in_acp {
+            let id = &app.config.id;
+            let version = facts(id, &app.resolution).and_then(|facts| facts.version);
+            let mut harness =
+                harness_from(id, &app.config.label, &app.resolution, version.as_deref());
+            harness.settings_live = true;
+            entries.push(RegistryEntry {
+                backend: harness
+                    .available
+                    .then(|| Backend::Acp(Box::new(app.clone()))),
+                harness,
             });
         }
         for entry in &mut entries {
@@ -1450,7 +1470,11 @@ pub fn env_overrides() -> HashMap<String, PathBuf> {
             continue;
         };
         if !harness.is_empty() {
-            map.insert(harness.to_ascii_lowercase(), PathBuf::from(value));
+            let id = match harness {
+                "CURSOR_AGENT" => "cursor-agent".into(),
+                _ => harness.to_ascii_lowercase(),
+            };
+            map.insert(id, PathBuf::from(value));
         }
     }
     map
@@ -2080,6 +2104,35 @@ mod tests {
         let row = plugin_honors(&spec);
         assert!(row.attachments && row.fast && row.mcp);
         assert!(!row.effort && !row.plugins && !row.tools);
+    }
+
+    #[test]
+    fn native_acp_apps_register_once_and_keep_existing_presets() {
+        let exe = std::env::current_exe().unwrap();
+        let apps = openremote_acp::apps::APPS;
+        let overrides = apps
+            .iter()
+            .map(|app| (app.id.to_owned(), exe.clone()))
+            .collect();
+        let mut saved = openremote_acp::find_preset("copilot").unwrap();
+        saved.env.insert("EXAMPLE".into(), "saved".into());
+        let found = Found::look(&overrides, &[], &[saved.clone()], None);
+        let registry = HarnessRegistry::build(&found, &Checks::default());
+        let rows = registry.harnesses();
+        for app in apps {
+            assert_eq!(rows.iter().filter(|row| row.id == app.id).count(), 1);
+            let row = rows.iter().find(|row| row.id == app.id).unwrap();
+            assert!(row.available && row.settings_live && row.plugin.is_none());
+            assert_eq!(row.honors.mcp, app.id != "devin");
+            let Some(Backend::Acp(backend)) = registry.backend(app.id) else {
+                panic!("missing {}", app.id);
+            };
+            assert!(backend.config.is_known_app());
+            assert_eq!(backend.config.args, app.args);
+            if app.id == "copilot" {
+                assert_eq!(backend.config.env, saved.env);
+            }
+        }
     }
 
     #[tokio::test]

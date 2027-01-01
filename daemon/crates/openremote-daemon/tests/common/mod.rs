@@ -157,6 +157,10 @@ pub async fn spawn_daemon_process(extra_env: &[(&str, String)]) -> TestDaemon {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
+    for app in openremote_acp::apps::APPS {
+        let name = app.id.to_ascii_uppercase().replace('-', "_");
+        command.env(format!("OPENREMOTE_{name}_PATH"), fixture_agent());
+    }
     for (key, value) in extra_env {
         command.env(key, value);
     }
@@ -349,7 +353,10 @@ async fn start_daemon_in(
     let mut filled: Vec<(&str, PathBuf)> = Vec::new();
     for id in [
         "claude", "codex", "grok", "pi", "opencode", "agy", "kilo", "muse", "freehand",
-    ] {
+    ]
+    .into_iter()
+    .chain(openremote_acp::apps::APPS.iter().map(|app| app.id))
+    {
         if !overrides.iter().any(|(k, _)| *k == id) {
             filled.push((id, fixture.clone()));
         }

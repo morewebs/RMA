@@ -85,6 +85,11 @@ Bundled by Vite into every artifact:
   Copyright (c) 2017-2019, The xterm.js authors; (c) 2014-2016,
   SourceLair Private Company; (c) 2012-2013, Christopher Jeffrey.
 
+The monochrome App marks in `src/acp-marks.jsx` use the paths from the
+[ACP registry](https://github.com/agentclientprotocol/registry) (Apache-2.0,
+adapted for JSX and theme colors), except for [FX](https://fx.sh/brand/fx-logo-black.svg).
+The marks remain trademarks of their respective owners.
+
 ## The fonts
 
 The fonts below ride in every artifact, shipped unmodified; the SIL

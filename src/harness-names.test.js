@@ -19,6 +19,18 @@ const BUILT_IN = {
   kilo: 'Kilo Code',
   muse: 'Muse Code',
   freehand: 'Freehand',
+  gemini: 'Gemini CLI',
+  auggie: 'Auggie',
+  qwen: 'Qwen Code',
+  kimi: 'Kimi Code',
+  kiro: 'Kiro CLI',
+  devin: 'Devin CLI',
+  copilot: 'GitHub Copilot',
+  'cursor-agent': 'Cursor Agent',
+  fx: 'FX',
+  droid: 'Factory Droid',
+  codebuddy: 'CodeBuddy Code',
+  goose: 'Goose',
 }
 
 test('only Freehand and Muse Code are marked beta, and a name stays its own', () => {

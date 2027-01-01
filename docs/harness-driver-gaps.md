@@ -11,6 +11,17 @@ plugin driver seam.
 
 ---
 
+## Built-in ACP Apps
+
+Gemini CLI, Auggie, Qwen Code, Kimi Code, Kiro CLI, Devin CLI, GitHub Copilot,
+Cursor Agent, FX, Factory Droid, CodeBuddy Code and Goose run as local child
+processes. See [the launch catalog](../daemon/crates/openremote-acp/src/apps.rs).
+ACP negotiates models, mode changes, images and session loading with the
+installed CLI. The Apps use the machine's own sign-in; Cursor and Copilot
+also retain their added accounts. Install status does not verify login.
+Devin does not take MCP servers over ACP. FX has no Windows install recipe.
+Use each vendor's own updater.
+
 ## Status on 2026-12-27: Muse Code
 
 `openremote-muse` drives `muse serve` over the protocol Meta publishes (MSP, `muse-code-sdk` 1.5).

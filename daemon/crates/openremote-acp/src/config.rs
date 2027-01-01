@@ -125,6 +125,12 @@ impl AcpHarnessConfig {
         if self.id == "kilo" {
             return same("kilo", &["acp".to_string()]);
         }
+        if let Some(app) = crate::apps::find(&self.id) {
+            return Path::new(&self.command)
+                .file_stem()
+                .is_some_and(|name| name == app.command)
+                && self.args == app.args;
+        }
         find_preset(&self.id).is_some_and(|preset| same(&preset.command, &preset.args))
     }
 }
@@ -157,22 +163,8 @@ pub fn builtin_presets() -> Vec<AcpHarnessConfig> {
             env: BTreeMap::new(),
             icon: Some("opencode".to_string()),
         },
-        AcpHarnessConfig {
-            id: "cursor-agent".to_string(),
-            label: "Cursor Agent".to_string(),
-            command: "cursor-agent".to_string(),
-            args: vec!["acp".to_string()],
-            env: BTreeMap::new(),
-            icon: Some("cursor".to_string()),
-        },
-        AcpHarnessConfig {
-            id: "copilot".to_string(),
-            label: "GitHub Copilot".to_string(),
-            command: "copilot".to_string(),
-            args: vec!["--acp".to_string()],
-            env: BTreeMap::new(),
-            icon: Some("copilot".to_string()),
-        },
+        crate::apps::find("cursor-agent").unwrap().config(),
+        crate::apps::find("copilot").unwrap().config(),
         AcpHarnessConfig {
             id: "hermes".to_string(),
             label: "Hermes".to_string(),

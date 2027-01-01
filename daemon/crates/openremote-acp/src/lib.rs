@@ -12,6 +12,7 @@
 //! and invalid UTF-8 decodes lossily instead of exhausting memory or breaking
 //! the session.
 
+pub mod apps;
 pub mod config;
 mod connection;
 pub mod driver;
