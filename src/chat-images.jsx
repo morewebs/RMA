@@ -96,7 +96,7 @@ export function MediaViewer({ label, caption, at = 0, count = 1, onStep, onClose
   }
   return createPortal(
     <div className="dv-modal-backdrop cm-viewer-back" onClick={dismiss}>
-      <div className="cm-viewer" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} onKeyDown={onKeyDown}>
+      <div className="cm-viewer" data-picture-keys="" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={label} onKeyDown={onKeyDown}>
         <div className="cm-viewer-head">
           <span className="cm-viewer-words pv" dir="auto">{caption || label}</span>
           {count > 1 && (

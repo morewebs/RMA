@@ -122,7 +122,7 @@ export default function PicturePreview({ src, alt, onError, original, name }) {
   useEffect(() => {
     const box = stage.current
     // The gallery arrows and close button live outside the picture.
-    const host = box.closest('[role="dialog"], [data-picture-keys]') ?? box
+    const host = box.closest('[data-picture-keys]') ?? box
     const observer = new ResizeObserver(() => measure())
     observer.observe(box)
     box.addEventListener('wheel', wheel, { passive: false })

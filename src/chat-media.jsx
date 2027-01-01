@@ -328,7 +328,7 @@ function Dialog({ title, detail = null, onClose, children }) {
   useBack(true, onClose)
   return createPortal(
     <div className="dv-modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="dv-modal cm-preview" data-phone-screen={phone ? '' : undefined} ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Preview ${title}`}>
+      <div className="dv-modal cm-preview" data-picture-keys="" data-phone-screen={phone ? '' : undefined} ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`Preview ${title}`}>
         <div className="dv-modal-head">
           <h2 className="dv-modal-title pv" title={detail ?? undefined}>{title}</h2>
           <button type="button" className="dv-modal-close" onClick={onClose} aria-label="Close preview"><X size={18} /></button>
