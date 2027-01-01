@@ -60,7 +60,7 @@ export function searchViewRows(ids, pluginViews = []) {
   ]
 }
 
-const PAIRED_WEB_SETTINGS = new Set(['appearance', 'appearance-density', 'appearance-motion', 'appearance-privacy', 'appearance-sidebar-search'])
+const PAIRED_WEB_SETTINGS = new Set(['appearance', 'appearance-density', 'appearance-motion', 'appearance-privacy', 'appearance-sidebar-search', 'sidebar-style'])
 
 export function searchSettingRows({ mobile = false, web = false, paired = false, browser = false, archived, chats, plugins } = {}) {
   const groups = visibleSettingGroups(mobile, { web })

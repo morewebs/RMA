@@ -630,6 +630,14 @@ try {
       assert.ok(renamed.ok, 'name the fixture chat for search')
       const flatRow = query(`[data-chat-row="${id}"]`)
 
+      // Switch through the actual menu. The reload below must keep Projects.
+      await navigate('/', '#new')
+      await wait("document.querySelector('.sb-projects-head')?.textContent.includes('Recent')", 'Activity is the default')
+      await evalPage("document.querySelector('.sb-project-organize').click()")
+      const projectsChoice = "[...document.querySelectorAll('[role=menuitemradio]')].find(b => b.textContent.trim() === 'Projects')"
+      await wait("Boolean(" + projectsChoice + ")")
+      await evalPage("(" + projectsChoice + ").click()")
+      await wait("localStorage.getItem('openremote-sidebar-style') === 'project'")
       await evalPage(`localStorage.setItem('openremote-prefs', JSON.stringify({
         ...JSON.parse(localStorage.getItem('openremote-prefs') || '{}'), sidebar_search: 'inline',
       }))`)
@@ -692,6 +700,7 @@ try {
       await wait(`matchMedia('(any-hover: none)').matches && ${opacity(organize, 1)} && ${opacity(add, 1)} && ${opacity(rowAction, 1)}`)
     } finally {
       await evalPage(`localStorage.removeItem('openremote-collapsed-chats')
+        localStorage.removeItem('openremote-sidebar-style')
         if (${JSON.stringify(prefs)} === null) localStorage.removeItem('openremote-prefs')
         else localStorage.setItem('openremote-prefs', ${JSON.stringify(prefs)})`)
       await send('Emulation.setTouchEmulationEnabled', { enabled: false })
@@ -1062,30 +1071,23 @@ try {
       await evalPage("localStorage.setItem('openremote-prefs', JSON.stringify({ sidebar_search: 'inline' }))")
       decisionReads = 0
       await navigate('/', '#new')
-      await wait("document.querySelector('.sb-needs-head')?.getAttribute('aria-expanded') === 'false'", 'Needs you starts folded')
-      assert.equal(await evalPage("document.querySelector('.sb-needs').getBoundingClientRect().height"), 34)
-      assert.equal(await evalPage("document.querySelector('.sb-needs-count').textContent"), '2')
-      const tops = "JSON.stringify([...document.querySelectorAll('.sb-list [data-chat-row]')].map(el => el.getBoundingClientRect().top))"
-      const placed = await evalPage(tops)
-      await evalPage("document.querySelector('.sb-needs-head').click()")
-      await wait("document.querySelectorAll('.sb-needs [data-attention-row]').length === 2")
-      assert.equal(await evalPage(tops), placed, 'it opens without moving the rows above it')
-      assert.deepEqual(await evalPage("[...document.querySelectorAll('.sb-needs [data-attention-row]')].map(el => el.dataset.attentionRow)"),
+      await wait("document.querySelectorAll('.sb-requests [data-attention-row]').length === 2", 'both requests surface without expanding a dock')
+      assert.deepEqual(await evalPage("[...document.querySelectorAll('.sb-requests [data-attention-row]')].map(el => el.dataset.attentionRow)"),
         ['design-review', 'navigation'])
       assert.deepEqual(await evalPage("[...document.querySelectorAll('.attention-prompt')].map(el => el.textContent)"),
-        ['Which storage should the first version use?', 'Review the requested action'])
+        ['Which storage should the first version use?', 'Review action'])
       assert.equal(await evalPage("document.querySelector('.attention-more-count [aria-hidden]').textContent"), '+1')
       assert.equal(await evalPage("document.querySelectorAll('[data-chat-row=design-review]').length"), 1)
-      assert.equal(await evalPage("document.querySelector('[data-project-id=rma] [data-chat-row=design-review] .sb-mark').dataset.mark"),
-        'waiting', 'a chat that waits keeps its place, with an amber mark')
-      assert.equal(await evalPage(`[...document.querySelectorAll('.attention-prompt, .attention-title')].every(el =>
+      assert.equal(await evalPage("document.querySelector('.sb-requests [data-chat-row=design-review] .sb-mark').dataset.mark"),
+        'waiting', 'the one waiting row carries its amber mark')
+      assert.equal(await evalPage(`[...document.querySelectorAll('.attention-prompt, .sb-requests .chat-title')].every(el =>
         el.scrollHeight <= el.clientHeight + 1)`), true, 'the question and title fit in the compact sidebar')
       assert.equal(decisionReads, 0, 'the sidebar needed only the sessions response')
       await shot('desktop')
       await evalPage("document.querySelector('[aria-label=\"Search projects and chats\"]').focus()")
       await send('Input.insertText', { text: 'an unrelated search' })
       await wait("document.querySelector('[aria-label=\"Search projects and chats\"]').value === 'an unrelated search'")
-      assert.equal(await evalPage("document.querySelectorAll('.attention-item').length"), 2)
+      assert.equal(await evalPage("document.querySelectorAll('.sb-requests [data-chat-row]').length"), 2)
       await evalPage("document.querySelector('.sidebar [aria-label=\"Clear search\"]').click()")
       await wait("document.activeElement.matches('[aria-label=\"Search projects and chats\"]') && document.activeElement.value === ''",
         'clearing sidebar search restores the empty field and its focus')
@@ -1112,7 +1114,7 @@ try {
         el.scrollWidth <= el.clientWidth)`), true, 'the narrow sidebar keeps the content inside the row')
       await shot('narrow')
     } finally {
-      await evalPage("localStorage.removeItem('openremote-prefs'); localStorage.removeItem('openremote-needs-you-open')")
+      await evalPage("localStorage.removeItem('openremote-prefs')")
       await send('Emulation.clearDeviceMetricsOverride')
       // The narrow sidebar was open as an overlay with its own history entry.
       // Leaving the narrow layout traverses it back; let that finish so it
@@ -1217,7 +1219,7 @@ try {
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 })
       await wait("document.querySelector('.cv-question-history summary')?.textContent.includes('Answered')")
       assert.equal(questionAnswerPosts, 2, 'one final request and one retry')
-      await wait("!document.querySelector('.sb-needs') && document.querySelector('[data-chat-row=design-review]')?.querySelector('.sb-mark').dataset.mark !== 'waiting'")
+      await wait("!document.querySelector('.sb-requests') && document.querySelector('[data-chat-row=design-review]')?.querySelector('.sb-mark').dataset.mark !== 'waiting'")
       assert.equal(await evalPage("document.querySelector('.cv-composer textarea').value.trim()"), 'This is a draft')
       assert.equal(questionDraftPosts, 0)
       await openQuestionChat()
@@ -1394,6 +1396,7 @@ try {
   await check('Android drawer shows synced chats from three computers while one project catalog retries', async () => {
     phoneProjects = 'failed'
     try {
+      await evalPage("localStorage.setItem('openremote-sidebar-style', 'project')")
       await send('Emulation.setDeviceMetricsOverride', {
         width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
       })
@@ -1433,6 +1436,7 @@ try {
       await wait("document.querySelector('main')?.innerText.includes('Shared Project') && document.querySelector('main')?.innerText.includes('WORKSTATION')")
     } finally {
       phoneProjects = null
+      await evalPage("localStorage.removeItem('openremote-sidebar-style')")
       await send('Emulation.clearDeviceMetricsOverride')
     }
   })

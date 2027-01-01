@@ -97,9 +97,10 @@ own `Plugin.jsx`, while that built-in plugin is on
 
 ## What still waits
 
-A card is news and leaves. A request stays in the sidebar's "Needs you" bar,
-and in the title bar's "Needs you" count (`NeedsYouMark.jsx`) while that bar is
-not on screen or does not list the chat. Pressing the count opens the chat that
+A card is news and leaves. A request stays at the top of the sidebar's chat
+list under "Needs you", even if its project or App is folded. The title bar
+counts requests outside the open chats when their rows are out of sight
+(`NeedsYouMark.jsx`). Pressing the count opens the chat that
 has waited longest. In Bots on a phone there is no title bar, so there the card
 stays until it is answered or closed.
 

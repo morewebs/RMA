@@ -139,8 +139,8 @@ try {
   }
   await device(1240, 820)
   await cdp('Page.navigate', { url: 'http://127.0.0.1:' + server.httpServer.address().port + '/#new' })
-  await wait('Boolean(document.querySelector(".sb-chats-title"))', 'The existing Chats list did not render')
-  const chatHeader = () => evaluate('document.querySelector(".sb-chats-title").getBoundingClientRect().y')
+  await wait('Boolean(document.querySelector(".sb-projects-head"))', 'The existing Chats list did not render')
+  const chatHeader = () => evaluate('document.querySelector(".sb-projects-head").getBoundingClientRect().y')
   const before = await chatHeader()
   await evaluate('window.releaseCatalog()')
   await wait('Boolean(document.querySelector(".sb-existing-history button"))')

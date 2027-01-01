@@ -91,7 +91,7 @@ test('what the startup screen draws for real is what the app draws', () => {
   says('src/Sidebar.jsx', /<Plus size=\{20\} weight="bold" \/>\s*New chat/)
   draws('{{icon Plus bold}}<span>New chat</span>')
   says('src/Sidebar.jsx', /<SlidersHorizontal size=\{16\} weight="bold" \/>/)
-  draws('<span>Projects</span>{{icon SlidersHorizontal bold}}{{icon Plus bold}}')
+  draws('class="startup-section"><i class="skeleton-shape"')
   says('src/SidebarTools.jsx', /<DotsThree size=\{18\} weight="bold"/)
   says('src/SidebarFooter.jsx', /label="Account"/)
   draws('>Account</span>')
@@ -121,7 +121,7 @@ test('what the startup screen draws for real is what the app draws', () => {
 test('bars stand only for what is not known, and nothing else on the screen is one', () => {
   const template = read('src/workspace-boot.html')
   const sidebar = template.slice(template.indexOf('<aside'), template.indexOf('startup-bots"'))
-  assert.equal(sidebar.match(/skeleton-shape/g).length, 8)
+  assert.equal(sidebar.match(/skeleton-shape/g).length, 7)
   const home = template.slice(template.indexOf('startup-home'), template.indexOf('startup-open-chat'))
   // The project and the computer are bars only where they are not known.
   assert.equal(home.match(/skeleton-shape/g).length, 5)

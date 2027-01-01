@@ -76,7 +76,7 @@ test('a registered project with no chats keeps its row and says so', () => {
   // words. The count holds the workers nested under a lead, so it matches the
   // rows, and waiting chats are among the project's own.
   assert.ok(
-    source.includes('const chatCount = pinnedCount + items.reduce((n, row) => n + 1 + teamSize(row), 0)'),
+    source.includes('const chatCount = waitingCount + pinnedCount + items.reduce((n, row) => n + 1 + teamSize(row), 0)'),
     'the head counts pinned chats and workers too',
   )
   assert.ok(source.includes('{held && ('), 'and draws it only when there is something to say')
@@ -105,8 +105,8 @@ test('the generic empty lines yield to a registered project', () => {
     'with a project on screen, its own line is the one that speaks',
   )
   assert.ok(
-    source.includes('grouped.flat.length === 0 && listRows.length > 0'),
-    'and no line talks about chats outside projects when there are no chats at all',
+    source.includes('byProject && (grouped.flat.length > 0 || !projects?.length || dragging)'),
+    'empty unfiled chats do not take a section under registered projects',
   )
 })
 
@@ -140,7 +140,7 @@ test('a row that vanishes under the keyboard hands its place to its neighbour', 
   // held the keyboard has gone and focus was dropped to the body - a focus
   // that landed on another control clears the memory instead, so a list nobody
   // has touched never takes the keyboard.
-  assert.ok(source.includes("const orderKey = order.join('|')"), 'one effect per order, not per render')
+  assert.ok(source.includes("const orderKey = [style, needs.count, running.length, pinned.length, ...order].join('|')"), 'one effect per order, not per render')
   assert.ok(
     source.includes('if (!held || (order.includes(held) && focusedRowNode.current?.isConnected)) return'),
     'a row that is still mounted is left exactly where it is',
@@ -240,16 +240,11 @@ test('a row whose stream is between attempts says reconnecting in its tooltip', 
 })
 test('the attention section uses the chat list without reading per-chat decisions', () => {
   assert.match(source, /attention: attentionForSession\(session, live\)/)
-  assert.match(source, /<NeedsYouDock count=\{needs\.count\}>\{needs\.chats\.map\(attentionItem\)\}<\/NeedsYouDock>/)
+  assert.match(source, /needs\.chats\.map\(row => chatRow\(row, 'waiting'\)\)/)
+  assert.ok(source.indexOf('className="sb-requests"') < source.indexOf('aria-label="Running"'))
   assert.doesNotMatch(source, /api.decisions\(|missingLines|rememberLine/)
 })
-test('nothing that happens in the background takes room from the rows', () => {
-  // Needs you is a sibling of the list, after it, so it takes its height from
-  // the end. The list keeps that height at its end while the dock is away, or
-  // one read to the bottom would drop when the last request is answered.
-  assert.ok(source.indexOf('<NeedsYouDock') > source.indexOf('</nav>'))
-  assert.match(css, /\.sidebar:not\(:has\(> \.sb-needs\)\) > \.sb-list \{\s*padding-bottom: calc\(var\(--space-2\) \+ var\(--sb-dock-height\)\)/)
-  assert.match(css, /--sb-dock-height: 34px/)
+test('notes and marks never push the rows aside', () => {
   // The archive's and the copy's lines lie over the list's end.
   assert.match(css, /\.sb-notes \{[^}]*height: 0;/)
   // The slot is drawn with nothing in it too, so a mark never shortens a name.
@@ -279,7 +274,7 @@ test('a menu of a sidebar button starts at the button and closes when the list s
 
 test('grouped by App, the projects keep their own folds and a row says which project it is in', () => {
   assert.match(source, /storeCollapsed\(next, APPS_COLLAPSED_KEY\)/)
-  assert.match(source, /\{byApp && group && [^\n]*<span className="chat-place pv">/)
+  assert.match(source, /className="chat-context"[\s\S]{0,320}contextLine\(row, group\)/)
   assert.match(source, /grouped\.apps\.flatMap\(\(\{ app \}\) => appFolded\(app\) \? \[\] : appPlans\.get\(app\)\.shown\.flatMap\(walk\)\)/, 'the keyboard walks the sections')
 })
 
@@ -318,9 +313,10 @@ test('the keyboard shows a cut-off name in full, as the tooltip does for the poi
 
 test('the menu is a few rows that open their choices, and a drag makes one list Manual', () => {
   const menu = source.slice(source.indexOf('const organizationItems = (choices) => {'), source.indexOf('const openedBySearch'))
-  const rows = ["label: 'Sort chats by'", "label: 'Sort projects by'", "label: 'Group chats by'", "label: 'Filter by'", "'Expand' : 'Collapse'"].map((text) => menu.indexOf(text))
-  assert.ok(rows.every((at, i) => at > (rows[i - 1] ?? 0)), 'chats, projects, groups, filter, folds, in that order')
-  assert.match(menu, /byApp \? \{ disabled: true, hint: 'Grouped by App' \}/, 'the project sort says why it is off')
+  assert.match(menu, /header: 'Sidebar style'/)
+  assert.match(menu, /!activity \? \[\{ label: 'Sort chats by'/)
+  assert.match(menu, /byProject \? \[\{ label: 'Sort projects by'/)
+  assert.match(menu, /!activity && foldable\.length/)
   assert.match(menu, /submenu: choice\(CHAT_SORTS, chatSort\.sort, chooseChatSort\)/)
   assert.match(menu, /many: true, keepOpen: true, checked: filter\[part\]\.includes\(id\)/)
   assert.match(source, /setChatSort\(\(current\) => arrangeByHand\(current, key\)\)/)

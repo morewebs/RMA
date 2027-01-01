@@ -1,27 +1,25 @@
-// Which waiting chats already have a place on screen in the sidebar's "Needs
-// you" bar. The title bar counts the others, so a request is always shown
-// once and never lost with its card.
+// The title bar covers requests outside the visible sidebar and chat panes.
 
 import { signalRows } from './signals.js'
 
-let docked = Object.freeze([])
+let inSidebar = Object.freeze([])
 const listeners = new Set()
 
-export const dockedChats = {
-  read: () => docked,
+export const visibleRequests = {
+  read: () => inSidebar,
   subscribe(fn) {
     listeners.add(fn)
     return () => listeners.delete(fn)
   },
   set(ids) {
-    if (ids.length === docked.length && ids.every((id, at) => id === docked[at])) return
-    docked = Object.freeze([...ids])
+    if (ids.length === inSidebar.length && ids.every((id, at) => id === inSidebar[at])) return
+    inSidebar = Object.freeze([...ids])
     for (const fn of [...listeners]) fn()
   },
 }
 
-/** Chats that wait for an answer and are neither in view nor in the bar, longest waiting first. */
-export function waitingElsewhere(source, { visible = [], docked: shown = [] } = {}) {
+/** Chats that wait for an answer and are neither in view nor in the sidebar, longest waiting first. */
+export function waitingElsewhere(source, { visible = [], inSidebar: shown = [] } = {}) {
   const here = new Set([...visible, ...shown])
   return signalRows(source)
     .filter((row) => row.attention && !row.offline && !row.archived && !here.has(row.id))

@@ -27,6 +27,6 @@ test('a computer\'s name never takes room from a title', () => {
   // Two letters, and only when the chats run on several computers.
   assert.match(sidebar, /return ids\.length > 1 \? machineMarks\(/)
   assert.match(sidebar, /!phone && namesMachine\(row, group\) && \(\s*<span className="chat-machine pv" role="img" aria-label=\{`On \$\{row\.device\}`\}/)
-  assert.match(sidebar, /phone && mode === 'cloud' && \(namesMachine\(row, group\)/)
+  assert.match(sidebar, /phone && mode === 'cloud' && namesMachine\(row, group\)/)
   assert.doesNotMatch(css, /\.chat-row > \.chat-device/)
 })

@@ -103,6 +103,7 @@ try {
         : localStorage.removeItem(`openremote-web-${key}`)
       configure('tokens', { access: 'fixture-access' })
       localStorage.removeItem('openremote-web-device')
+      localStorage.setItem('openremote-sidebar-style', 'project')
       window.__OPENREMOTE_CLOUD__ = { api: `${location.origin}/fixture` }
       const fetch = window.fetch
       const gates = {}

@@ -151,9 +151,8 @@ html:not([data-boot-search='inline']) .startup-find { display: none; }
 .startup-section { display: flex; align-items: center; gap: 10px; height: 28px; margin-top: 15px; padding-inline: 8px; color: var(--text-muted, #8f8f8f); font-size: 12px; font-weight: 500; line-height: 16px; }
 .startup-section svg { width: 16px; height: 16px; }
 .startup-section > :nth-child(2) { margin-left: auto; }
-.startup-project > svg { margin-inline: 1px; width: 14px; height: 14px; color: var(--text-muted, #8f8f8f); opacity: .6; }
-.startup-chat { padding-left: 16px; }
-.startup-mark { width: 14px; height: 14px; margin-inline: 1px; --skeleton-radius: 7px; }
+.startup-row.startup-chat { flex-direction: column; align-items: flex-start; justify-content: center; height: calc(var(--startup-row) + 20px); gap: 7px; }
+.startup-chat > :last-child { opacity: .72; }
 .startup-account { display: flex; align-items: center; gap: 6px; flex: none; height: 41px; padding: 0 18px 0 14px; border-top: 1px solid var(--startup-edge); }
 .startup-avatar { display: grid; place-items: center; width: 30px; height: 30px; color: var(--startup-quiet); }
 .startup-avatar svg { width: 18px; height: 18px; }

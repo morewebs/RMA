@@ -10,7 +10,7 @@ const PIN_KEY = 'openremote-pinned-chats'
 const ORDER_KEY = 'openremote-chat-order'
 const SORT_KEY = 'openremote-chat-sort'
 const FILTER_KEY = 'openremote-chat-filter'
-const GROUP_KEY = 'openremote-chat-group'
+const STYLE_KEY = 'openremote-sidebar-style'
 const validIds = (value) => [...new Set((Array.isArray(value) ? value : []).filter((id) => typeof id === 'string' && id))]
 
 // Five per project: a head, its chats and the next head within one glance; a
@@ -153,27 +153,42 @@ export function ordersForManual(orders, shown) {
   return next
 }
 
-// ---- what the chats are grouped by ----
-
-/** The groupings the menu offers. */
-export const CHAT_GROUPS = [
-  { id: 'project', label: 'Project' },
-  { id: 'app', label: 'App' },
+// The old group was written even when the person had never chosen it.
+// Only App was an explicit departure from the former default.
+export const SIDEBAR_STYLES = [
+  { id: 'activity', name: 'Activity' },
+  { id: 'project', name: 'Projects' },
+  { id: 'app', name: 'Apps' },
 ]
 
-export function loadChatGroup() {
-  try { return localStorage.getItem(GROUP_KEY) === 'app' ? 'app' : 'project' } catch { return 'project' }
+export function loadSidebarStyle() {
+  try {
+    const saved = localStorage.getItem(STYLE_KEY)
+    if (saved == null && localStorage.getItem('openremote-chat-group') === 'app') return 'app'
+    if (SIDEBAR_STYLES.some(({ id }) => id === saved)) return saved
+  } catch { /* Storage is optional. */ }
+  return 'activity'
 }
 
-export function storeChatGroup(group) {
-  try { localStorage.setItem(GROUP_KEY, group) } catch { /* Keep this run's grouping. */ }
+export function storeSidebarStyle(style) {
+  try { localStorage.setItem(STYLE_KEY, style) } catch { /* Keep this window's choice. */ }
 }
 
-/**
- * The chats by the App each runs on, from every project: `{ app, name, items }`,
- * in the order of the Apps' names, so no chat's work can move a section. The
- * rows of each keep the order given.
- */
+// Actionable requests always have their own row, even for a bot, a worker or
+// a pin. In Activity, live turns likewise leave their usual place until done.
+// Only a prompt changes the order, never a stream event.
+export function sidebarSections(listed, pins, activity) {
+  const available = listed.filter(row => !isAttentionRow(row))
+  if (!activity) return { running: [], ...splitPinnedRows(available, pins) }
+  const running = []
+  const idle = []
+  for (const row of available) {
+    if (chatMark([row]) === 'running') running.push(row)
+    else idle.push(row)
+  }
+  return { running: sortChatRows(running, 'recent'), ...splitPinnedRows(idle, pins) }
+}
+
 export function appSections(rows, nameOf = (app) => app) {
   const byApp = new Map()
   for (const row of rows ?? []) {
@@ -320,6 +335,7 @@ export function chatDropIntent(source, target, searching = false) {
   if (searching || !source?.id || !target?.group || source.id === target.id) return null
   if (target.id != null && !['before', 'after'].includes(target.side)) return null
   if (target.group === 'pinned') return 'pin'
+  if (target.group === 'recent' || target.group === 'running' || target.group === 'waiting') return null
   return source.group === target.group && target.id ? 'reorder' : null
 }
 
