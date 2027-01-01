@@ -21,17 +21,34 @@
 .cm-sound { display: block; width: 100%; max-width: 420px; height: 40px; }
 
 /* ── tiles ── */
-.cm-tiles { display: grid; gap: 4px; }
+@property --cm-ratio {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+.cm-tiles { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .cm-tiles > .motion-fold { grid-column: 1 / -1; }
 .cm-tiles[data-count='1'] { max-width: 560px; }
 .cm-tiles[data-count='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cm-tiles[data-count='3'] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .cv-work > .cm-tiles { margin-top: 6px; }
-.cm-tile { position: relative; display: grid; aspect-ratio: 1; overflow: hidden; padding: 0; border: 0; border-radius: var(--radius-compact); background: none; place-items: center; cursor: pointer; }
-.cm-tiles[data-count='1'] > .cm-tile { aspect-ratio: 16 / 10; }
-.cm-tiles[data-count='2'] > .cm-tile { aspect-ratio: 4 / 3; }
-.cm-tile > :is(img, video) { display: block; width: 100%; height: 100%; min-height: 0; grid-area: 1 / 1; object-fit: cover; object-position: top; }
-.cm-tile > img[data-small] { object-fit: scale-down; object-position: 0 0; }
+/* Start at a common height. Flex shrinks the pictures together to fit their
+   row, so a phone and a desktop can sit side by side without a crop. */
+.cm-tile-row { display: flex; align-items: start; gap: 4px; }
+.cm-tile { position: relative; display: grid; aspect-ratio: var(--cm-ratio, 1); overflow: hidden; padding: 0; border: 0; border-radius: 0; background: none; place-items: center; cursor: pointer; }
+.cm-tile:has(> video, > .cm-artifact-scale) { border-radius: var(--radius-compact); }
+.cm-tiles[data-count='1'] .cm-tile { --cm-ratio: 1.6; }
+.cm-tiles[data-count='2'] .cm-tile { --cm-ratio: 1.3333; }
+.cm-tile-row > .cm-tile, a.cm-tile {
+  width: calc(350px * var(--cm-ratio, 1));
+  max-width: min(100%, var(--cm-width, 100%));
+  min-width: 44px;
+  min-height: 44px;
+  max-height: 350px;
+}
+.cm-tile > :is(img, video) { display: block; width: 100%; height: 100%; min-height: 0; grid-area: 1 / 1; }
+.cm-tile > img { object-fit: scale-down; }
+.cm-tile > video { object-fit: cover; object-position: top; }
 .cm-tile:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .cm-tile-mark { z-index: 1; grid-area: 1 / 1; color: #fff; filter: drop-shadow(0 1px 4px rgb(0 0 0 / 60%)); }
 /* Its shade is what makes the count readable over the picture. */
@@ -118,6 +135,9 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .cm-tile {
+    transition: --cm-ratio var(--motion-view) var(--motion-out), max-width var(--motion-view) var(--motion-out);
+  }
   html:not([data-reduce-motion]) .cm-tile > :is(img, video) { animation: ui-settle var(--motion-view) var(--motion-out); }
   html:not([data-reduce-motion]) .cm-hover { animation: ui-settle var(--motion-menu) var(--motion-out); }
   html:not([data-reduce-motion]) .cm-sources-head > svg { transition: rotate var(--motion-feedback) var(--motion-out); }

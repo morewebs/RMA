@@ -358,6 +358,10 @@ try {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
       await navigate('/', '#fixture-media')
       await wait(visible('.cm-tile-more'))
+      await wait(`[...document.querySelectorAll('.cm-tile img')].filter(img => {
+        const { width, height } = img.getBoundingClientRect()
+        return img.naturalHeight && height > 0 && Math.abs(width - height * img.naturalWidth / img.naturalHeight) < 1
+      }).length === 6`, 'portrait and landscape previews fit the whole picture before opening')
       // Tauri's shell script consumes _blank clicks at body, before the document listener.
       await evalPage(`document.body.addEventListener('click', e => {
         if (e.target.closest('a')?.target === '_blank') e.preventDefault()

@@ -3,8 +3,8 @@
 // preview a file reference opens. The plain half is chat-shown.js.
 //
 // A file, sound or link is one line; pictures and films are tiles in one grid
-// that open large. A tile has its size before its picture arrives, so nothing
-// moves. They load near the screen; sound and large films only when asked for.
+// that open large. They load near the screen; sound and large films only
+// when asked for.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -138,12 +138,19 @@ function SoundLine({ media, chat }) {
 
 // ---- Tiles: pictures and films, side by side ----
 
+// The blob reference has no dimensions. Once the picture arrives, give it
+// its share of the row by shape, without enlarging small originals.
+function fitPicture({ currentTarget: picture }) {
+  const { naturalWidth, naturalHeight, parentElement } = picture
+  if (!naturalWidth || !naturalHeight) return
+  parentElement.style.setProperty('--cm-ratio', naturalWidth / naturalHeight)
+  parentElement.style.setProperty('--cm-width', `${naturalWidth}px`)
+}
+
 function PictureTile({ media, chat }) {
   const { url, failed } = useChatImage(media, chat)
   if (failed) return <span className="cm-quiet" title={failed}>Picture unavailable</span>
-  // A picture smaller than its tile is shown as it is, never blown up.
-  return url && <img className="pv" src={url} alt="" draggable={false}
-    onLoad={(e) => { if (e.target.naturalWidth < e.target.clientWidth / 2) e.target.dataset.small = '' }} />
+  return url && <img className="pv" src={url} alt="" draggable={false} onLoad={fitPicture} />
 }
 
 function FilmTile({ media, chat }) {
@@ -177,13 +184,25 @@ export function Tiles({ items, chat, large = false, most = Infinity }) {
       </button>
     )
   }
+  const rows = (start, end) => {
+    const result = []
+    for (let i = start; i < end; i += 3) {
+      const row = items.slice(i, Math.min(i + 3, end))
+      result.push(
+        <div className="cm-tile-row" key={i} style={{ gridColumn: `span ${row.length}` }}>
+          {row.map((media, offset) => tile(media, i + offset))}
+        </div>
+      )
+    }
+    return result
+  }
   return (
     <div className="cm-tiles" data-count={large ? Math.min(items.length, 3) : 3} ref={grid}>
-      {items.slice(0, most).map(tile)}
+      {rows(0, Math.min(most, items.length))}
       {more > 0 && (
         <MotionFold open={expanded}>
           <div className="cm-tiles" data-count="3">
-            {expanded && items.slice(most).map((media, i) => tile(media, most + i))}
+            {expanded && rows(most, items.length)}
           </div>
           <button type="button" className="cv-fold" onClick={() => {
             setExpanded(false)
@@ -244,7 +263,7 @@ export function WebPicture({ url, alt, chat }) {
     return (
       <div className="cm-tiles" data-count={1}>
         <a ref={takeFocus} className="cm-tile" href={url} target={webLinkTarget} rel="noopener noreferrer" aria-label={`${alt || 'Picture'}. Open it at ${siteOf(url)}`}>
-          <img className="pv" src={picture} alt="" draggable={false} />
+          <img className="pv" src={picture} alt="" draggable={false} onLoad={fitPicture} />
         </a>
       </div>
     )
