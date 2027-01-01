@@ -80,7 +80,7 @@ const OWN_SECTIONS = [
 // before any of its rows have data to show.
 const BLURBS = {
   appearance: 'How the console looks and moves.',
-  sidebar: 'Choose a sidebar style, search mode and shortcuts.',
+  sidebar: 'Choose how sidebar search works and which shortcuts appear above your chats.',
   startup: 'What new chats start with, and whether RMA starts with this computer.',
   window: 'What closing the window does, and whether it stays in front.',
   keyboard: 'Keys for every action.',
@@ -111,7 +111,6 @@ const ROWS = [
   row('appearance-motion', 'appearance', 'Reduce motion', 'Turns off decorative motion and picker transitions.', ['animation', 'accessibility', 'transition']),
   row('appearance-lock', 'appearance', 'App lock', 'Asks for your fingerprint, face or screen lock when you open RMA.', ['lock', 'biometric', 'fingerprint', 'face', 'unlock', 'pin', 'security', 'recent apps'], 'phone'),
   row('appearance-privacy', 'appearance', 'Privacy mode', 'Blurs titles, paths, and the transcript for recordings.', ['blur', 'recording', 'stream', 'hide', 'screen']),
-  row('sidebar-style', 'sidebar', 'Sidebar style', 'Show running and recent chats or group by project or App.', ['activity', 'layout', 'group chats']),
   row('appearance-sidebar-search', 'sidebar', 'Use inline sidebar search', 'Filter chats and projects in the sidebar instead of opening app-wide search.', ['search mode', 'global search', 'command palette', 'ctrl k', 'cmd k']),
   row('appearance-sidebar-tools', 'sidebar', 'Sidebar shortcuts', 'Choose and reorder the tools above your chats.', ['customize sidebar', 'navigation', 'hide tools', 'board', 'bots', 'skills', 'plugins', 'activity feed', 'automations', 'issues', 'machines']),
 
