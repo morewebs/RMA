@@ -833,6 +833,23 @@ html[data-reduce-motion] .cv-send-actions > .nc-send {
   line-height: 1.5;
 }
 
+.cv-compacted {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  margin-block: 0.75em;
+}
+
+.cv-compacted > svg {
+  flex: 1;
+  opacity: 0.32;
+  mask-image: linear-gradient(to right, transparent, black);
+}
+
+.cv-compacted > svg:last-child {
+  transform: scaleX(-1);
+}
+
 /* A turn that was interrupted or failed says so where it ended. The reason
    stays as quiet as any note; only the word stands out, and only a failure
    takes the failure colour. */

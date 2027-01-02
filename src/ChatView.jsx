@@ -2245,7 +2245,21 @@ export default function ChatView({
           </p>
         )
       }
-      if (item.role === 'note') return <p key={item.id} className="cv-node cv-note pv" dir="auto">{item.text}</p>
+      if (item.role === 'note') {
+        if (item.text === 'This session was compacted before this message.' || item.text === 'This session was compacted.') {
+          const rule = (
+            <svg aria-hidden="true" width="0" height="1">
+              <line x2="100%" y1=".5" y2=".5" stroke="currentColor" />
+            </svg>
+          )
+          return (
+            <div key={item.id} className="cv-node cv-note cv-compacted" role="separator" aria-label={item.text}>
+              {rule}Compacted{rule}
+            </div>
+          )
+        }
+        return <p key={item.id} className="cv-node cv-note pv" dir="auto">{item.text}</p>
+      }
       // Peer-Bot handoff messages (`bot-answer:` prefix or speaker metadata)
       // carry an explicit Bot attribution badge so group handoffs stay readable.
       const rawText = typeof item.text === 'string' ? item.text : ''
